@@ -13,6 +13,7 @@ use alloy::{
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail, ensure, eyre};
+use rise_history::HistoryError;
 use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, Versions};
 use risex_dapp::Risex;
@@ -132,13 +133,20 @@ pub fn save_and_start(
     if let Some(log) = log
         && reached == Some(at.block)
     {
-        rise_history::add_anchor::<Risex>(log, out_snapshot).wrap_err_with(|| {
-            format!(
-                "the import at block {} is not registered as an anchor of the log; an anchor is never rewritten, \
-                 so move the file this error ends with aside, with the indexer stopped, and start again (`serve` \
-                 imports again if it must, `run` needs `--import`)",
-                at.block
-            )
+        rise_history::add_anchor::<Risex>(log, out_snapshot).map_err(|error| {
+            let block = at.block;
+            // Only a block that has a different anchor is cured by moving it aside; any other error is the disk's or
+            // the snapshot's own, and says so.
+            let advice = if matches!(error, HistoryError::Anchor { store: None, .. }) {
+                "; an anchor is never rewritten, so move the file this error ends with aside, with the indexer \
+                 stopped, and start again: the start takes the kept import, or refuses it if it lies in the range of \
+                 an anchor of the old config, and then `serve` imports again and `run` needs `--import`"
+            } else {
+                ""
+            };
+            eyre::Report::new(error).wrap_err(format!(
+                "the import at block {block} is not registered as an anchor of the log{advice}"
+            ))
         })?;
     }
     let mut start = find_start(Some(out_snapshot), log)?.ok_or_else(|| {

@@ -1204,3 +1204,26 @@ fn a_refusal_beside_a_log_that_cannot_give_a_state_names_the_block_to_import_aft
     let message = said(&locate(Some(&own), None, &listed).unwrap_err());
     assert!(!message.contains("after block"), "{message}");
 }
+
+/// An error of `add_anchor` that is not a block with a different anchor (here the anchor's path is a directory) keeps
+/// its own message and gets no advice to move a file aside.
+#[test]
+fn an_io_error_of_the_import_s_anchor_gives_no_advice_about_a_file() {
+    let log = history();
+    fs::create_dir(log.path().join("anchors").join("120.snap")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.snap");
+    let save = save_and_start(
+        state(),
+        ImportReport::default(),
+        import_at(120),
+        &out,
+        Some(log.path()),
+    );
+    let message = said(&save.unwrap_err());
+    assert!(
+        message.starts_with("the import at block 120 is not registered as an anchor of the log: "),
+        "{message}"
+    );
+    assert!(!message.contains("move the file"), "{message}");
+}

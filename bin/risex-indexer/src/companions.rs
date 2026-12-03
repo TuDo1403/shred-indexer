@@ -80,7 +80,7 @@ fn pass(
     stop: &AtomicBool,
     service: &Service,
 ) {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<u64, IndexError> {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(u64, bool), IndexError> {
         let index = match index {
             Some(index) => index,
             None => index.insert(Index::open(&log.join(INDEX_DIR))?),
@@ -97,14 +97,22 @@ fn pass(
                 service.index_progressed(last);
             }
         };
-        build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
-        Ok(index
+        let report = build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
+        let covered = index
             .coverage(Table::Txh)?
             .last()
-            .map_or(0, |&(_, last)| last))
+            .map_or(0, |&(_, last)| last);
+        Ok((covered, report.inexact_failed.is_some()))
     }));
     match result {
-        Ok(Ok(covered)) => service.index_passed(covered),
+        // The event index passed, and the gauge says how far; a failed inexact pass is counted beside it, since
+        // what it was to build (`inex`, the history tables) is not built where it failed.
+        Ok(Ok((covered, inexact_failed))) => {
+            service.index_passed(covered);
+            if inexact_failed {
+                service.index_failed();
+            }
+        }
         Ok(Err(error)) => {
             warn!(%error, "an index pass failed; trying again at the next one");
             service.index_failed();

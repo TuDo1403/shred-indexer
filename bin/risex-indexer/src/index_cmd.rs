@@ -52,12 +52,19 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
         tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
             .await??;
     emit_report(&report, args.out.as_deref())?;
-    Ok(ExitCode::SUCCESS)
+    // The one pass of a script: the event index it built is in the report, and a failed inexact pass is why it exits 1.
+    Ok(if once && report.inexact_failed.is_some() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    use std::process::ExitCode;
 
     use clap::Parser;
 
@@ -83,6 +90,57 @@ mod tests {
             )
         );
         assert!(!log.exists());
+    }
+
+    /// A log of one sealed segment, blocks 101 to 110, and an anchor at block 100 that `anchor` writes.
+    fn log_with_anchor(anchor: impl FnOnce(&std::path::Path)) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = rise_log::Meta {
+            chain_id: 4153,
+            contracts: "v0.1.30".into(),
+            tracked: Vec::new(),
+        };
+        let blocks: Vec<_> = (101..=110)
+            .map(|number| rise_log::LoggedBlock {
+                number,
+                hash: alloy::primitives::B256::repeat_byte(number as u8),
+                timestamp: 1_000 + number,
+                txs: Vec::new(),
+            })
+            .collect();
+        rise_log::write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+        anchor(&rise_history::anchor_path(dir.path(), 100));
+        dir
+    }
+
+    /// What `index --once` exits with over `log`.
+    async fn exit_of_once(log: &std::path::Path) -> ExitCode {
+        let words = format!("shred-indexer index --once --log {}", log.display());
+        let Command::Index(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not an index")
+        };
+        super::index(args).await.unwrap()
+    }
+
+    /// The pass that could not be made is not a pass that was: the event index is built and the report printed,
+    /// and the exit says the inexact pass failed, which a script that runs `--once` and goes on would not see.
+    #[tokio::test]
+    async fn a_once_pass_whose_inexact_pass_failed_exits_non_zero() {
+        let log = log_with_anchor(|path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"not a snapshot").unwrap();
+        });
+        assert_eq!(exit_of_once(log.path()).await, ExitCode::FAILURE);
+    }
+
+    /// A range whose anchor another state revision wrote is set aside, which is no failure: the pass built what it can.
+    #[tokio::test]
+    async fn a_once_pass_that_set_a_range_aside_exits_zero() {
+        let log = log_with_anchor(|path| {
+            let other = "0.0.1+contracts-v0.1.30+state-3";
+            rise_store::write(path, other, 4153, 100, Default::default(), 0, &0u64).unwrap();
+        });
+        assert_eq!(exit_of_once(log.path()).await, ExitCode::SUCCESS);
     }
 
     /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.

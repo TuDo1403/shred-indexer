@@ -186,19 +186,18 @@ fn replay_inexact(
         });
         if let Some((tx_index, error)) = reported.errors.first() {
             // A checked run stops state at the first such error, so this is a log the state ranges and the
-            // replay disagree on: cover nothing past the last good block and say so. What the recorder kept
-            // of this block is dropped with it.
-            tracing::warn!(
-                block = block.number,
-                tx_index,
-                error,
-                "a reducer error ends the inexact index here"
-            );
+            // replay disagree on: cover nothing past the last good block and fail the pass, which says where.
+            // What the recorder kept of this block is dropped with it.
             recorder.discard();
             if block.number > chunk_from {
                 index.write(batch, &[(Table::Inex, chunk_from, block.number - 1)])?;
             }
-            return Ok(());
+            return Err(rise_history::HistoryError::Reducer {
+                block: block.number,
+                tx_index: *tx_index,
+                error: error.clone(),
+            }
+            .into());
         }
         recorder.commit(&mut batch)?;
         batch.header(number, &block.hash, block.timestamp);

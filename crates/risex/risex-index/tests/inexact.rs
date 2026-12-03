@@ -444,10 +444,9 @@ fn failing_block(number: u64) -> Block {
     }
 }
 
-#[test]
-fn a_reducer_error_leaves_no_changes_past_coverage() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut open = OpenSegment::open(dir.path(), &meta()).expect("open segment");
+/// Blocks 101 to 105 of one sealed segment, the anchor at 100, and a reducer error in block 103.
+fn log_failing_at_103(dir: &Path) {
+    let mut open = OpenSegment::open(dir, &meta()).expect("open segment");
     for n in 101..=105 {
         let b = if n == 103 {
             failing_block(n)
@@ -458,7 +457,29 @@ fn a_reducer_error_leaves_no_changes_past_coverage() {
             .expect("append");
     }
     open.seal(3).expect("seal");
-    anchor(dir.path(), 100);
+    anchor(dir, 100);
+}
+
+/// The log and the replay disagree there, which is a failure of the pass and is in its report, not a warning that
+/// the report does not hold.
+#[test]
+fn a_reducer_error_is_the_inexact_pass_failing_and_the_report_says_where() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    log_failing_at_103(dir.path());
+    let report = run(dir.path());
+    let failed = report.inexact_failed.expect("the pass failed");
+    assert!(failed.contains("block 103, transaction 2"), "{failed}");
+    // A pass that has nothing to fail on reports none.
+    let clean = tempfile::tempdir().expect("tempdir");
+    segment(clean.path(), 101, 105, &[(103, 7)]);
+    anchor(clean.path(), 100);
+    assert_eq!(run(clean.path()).inexact_failed, None);
+}
+
+#[test]
+fn a_reducer_error_leaves_no_changes_past_coverage() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    log_failing_at_103(dir.path());
     run(dir.path());
 
     let index = reader(dir.path());

@@ -63,6 +63,11 @@ pub struct BuildReport {
     pub seconds: u64,
     /// Blocks of sealed segments that the index still lacks when the build returns.
     pub remaining_blocks: u64,
+    /// Why the last pass's inexact pass failed, if it did: the event index is built all the same, and `inex` and the
+    /// history tables are not, where the failure was. A range set aside (its anchor is another reducer's) is not one.
+    /// Left out of the JSON of a pass that did not fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inexact_failed: Option<String>,
 }
 
 /// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
@@ -133,14 +138,18 @@ pub fn build_index_with(
             latest: None,
             progress: &mut *progress,
         };
-        // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
-        // tables from following the log: the pass is tried again at the next one.
+        // A failure here (a damaged anchor, a reducer error on the way to a block) must not stop the other
+        // tables from following the log: the pass is tried again at the next one. It is in the report, which is
+        // what a caller counts, or exits with.
         match index_inexact(index, log, &mut pass, &mut report) {
             Err(InexactError::Index(e @ IndexError::Engine(_)) | InexactError::EventPass(e)) => {
                 return Err(e);
             }
-            Err(e) => tracing::warn!(error = %e, "the inexact pass failed; the other tables go on"),
-            Ok(()) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "the inexact pass failed; the other tables go on");
+                report.inexact_failed = Some(e.to_string());
+            }
+            Ok(()) => report.inexact_failed = None,
         }
         if once || stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &pass.seen, report, started));

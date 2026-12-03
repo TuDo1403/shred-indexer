@@ -129,6 +129,8 @@ fn a_range_set_aside_is_said_once_by_the_handle_that_keeps_passing() {
     }
     let said = said.log();
     assert_eq!(said.matches("is set aside").count(), 1, "{said}");
+    // The text a fill says of the same range, which section 17 of the manual quotes.
+    assert!(said.contains(rise_history::SET_ASIDE), "{said}");
     assert!(said.contains("anchor=100"), "{said}");
     assert!(!said.contains("the inexact pass failed"), "{said}");
 }

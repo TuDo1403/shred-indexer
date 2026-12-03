@@ -6,7 +6,7 @@ use rise_source::Block;
 use tracing::warn;
 
 use crate::{
-    HistoryError, StateRange, Stop, apply_block,
+    HistoryError, SET_ASIDE, StateRange, Stop, apply_block,
     engine::{End, History},
     files::{record_stop, snapshot_blocks, write_checked, write_snapshot},
 };
@@ -168,11 +168,7 @@ impl<D: Dapp> History<D> {
                     Ok(None) => continue,
                     // Nothing a fill does gives such a range state; the ranges after it are filled.
                     Err(error) if error.other_reducer().is_some() => {
-                        warn!(
-                            anchor = range.anchor,
-                            %error,
-                            "the range of an anchor another reducer wrote is set aside"
-                        );
+                        warn!(anchor = range.anchor, %error, "{SET_ASIDE}");
                         continue;
                     }
                     Err(error) => {

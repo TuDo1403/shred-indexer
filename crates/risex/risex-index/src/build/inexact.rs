@@ -105,12 +105,7 @@ fn set_aside_or_keep(
     if error.other_reducer().is_none() {
         failed.get_or_insert(error);
     } else if index.first_aside(anchor) {
-        tracing::warn!(
-            anchor,
-            %error,
-            "the range of this anchor is set aside: nothing is indexed in it until its state is imported again at \
-             the same block"
-        );
+        tracing::warn!(anchor, %error, "{}", rise_history::SET_ASIDE);
     }
 }
 

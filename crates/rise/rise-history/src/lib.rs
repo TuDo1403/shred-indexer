@@ -36,6 +36,11 @@ pub use fill::{CheckVerdict, FillReport};
 /// Blocks between the history snapshots of a log directory unless the caller says otherwise.
 pub const DEFAULT_HISTORY_EVERY: u64 = 3_600;
 
+/// What every walker of the state ranges says of a range whose anchor another reducer wrote, which they set aside:
+/// one text, for an operator to look for (`docs/operations.md`, section 17).
+pub const SET_ASIDE: &str = "the range of this anchor is set aside: another reducer wrote it, so nothing is built in \
+                             the range until its state is imported again at the same block";
+
 /// The stops of an aborted fill, as the end of the error's text.
 fn recorded(stops: &[Stop]) -> String {
     if stops.is_empty() {

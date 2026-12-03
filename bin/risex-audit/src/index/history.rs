@@ -247,7 +247,12 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let total = size(&covered);
     eyre::ensure!(
         set_aside.is_empty() || (total > 0 && !ranges.is_empty()),
-        "no covered block lies in a state range this build has state in: {}",
+        "no covered block lies in a state range this build has state in; anchors at blocks {}: {}",
+        set_aside
+            .iter()
+            .map(|r| r.anchor.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
         rise_history::SET_ASIDE
     );
     // Only a shortcut for the draws below, and sound because an account is never removed from a state: a range whose
@@ -579,6 +584,7 @@ mod tests {
         anchor_of_another_revision(dir.path(), 200);
         let error = history(&args).unwrap_err().to_string();
         assert!(error.contains(rise_history::SET_ASIDE), "{error}");
+        assert!(error.contains("anchors at blocks 100, 200: "), "{error}");
     }
 
     /// The draws are over what `inex` covers less the set-aside ranges: one that holds nearly all of it does not spend

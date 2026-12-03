@@ -36,8 +36,9 @@ pub use fill::{CheckVerdict, FillReport};
 /// Blocks between the history snapshots of a log directory unless the caller says otherwise.
 pub const DEFAULT_HISTORY_EVERY: u64 = 3_600;
 
-/// What the builders over the state ranges (the index builder, the fills) say of a range whose anchor another reducer
-/// wrote, which they set aside: one text, for an operator to look for.
+/// What the builders over the state ranges (the index builder, the fills) and the audits of what they built say of a
+/// range whose anchor another reducer wrote, which they set aside: one text, for an operator to look for. It names no
+/// anchor: each says it beside the anchors' blocks (a field of a log line, or the list in an error).
 pub const SET_ASIDE: &str = "the range of this anchor is set aside: another reducer wrote it, so nothing is built in \
                              the range until its state is imported again at the same block";
 

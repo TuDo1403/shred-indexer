@@ -374,6 +374,7 @@ at `warn`), `rise_engine=debug` the monitor's host.
 | `the sealed queue is full: pending waits for the sealed side` | pending is held |
 | `no shred arrived while sealed blocks advance`, `pending is not ahead` | the stream is silent or lost |
 | `sealed block fetch failed`, `sealed side stalled at block N` | the JSON-RPC endpoint |
+| `the index builder is waiting for the writer to open the log`, `the writer has opened the log: the index builder starts` | the index builder's (`info`, once each): it makes no pass until `<log>` holds `segments` or `open.rxl`. The first without the second for long is a `--log` that is no log (the process makes nothing and counts no pass), or a run that has not opened it yet (an import) |
 | `snapshot write failed`, `history snapshot write failed` | disk |
 | `an index pass failed` (`warn`; `error` for a panic: `the index builder panicked`), `the inexact pass failed`, `the newest anchor cannot be read`, `the anchors cannot be listed` | the index builder's, in the `index` container's log or the indexer's with `INDEX__ENABLED=true`: each is counted in `index_failures_total` and tried again at the next pass; section 10, `IndexFailing` |
 | `feed full set write failed`, `the feed could not carry a record` | the feed's: a full set that could not be written (disk), a frame too large for the ring (once per run); section 10, `FeedFullSetFailures` and `FeedFrameLost` |

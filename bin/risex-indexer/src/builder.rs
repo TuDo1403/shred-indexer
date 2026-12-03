@@ -19,7 +19,7 @@ use risex_index::{
     INDEX_DIR, Index, IndexError, Table,
     build::{BuildReport, build_index_with},
 };
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 /// The index builder's thread, stopped by [`Builder::stop_within`].
 #[derive(Debug)]
@@ -57,8 +57,9 @@ pub fn spawn_builder(
 ///
 /// A standing builder makes no pass until the writer has opened the log (`openable`): there is nothing to index, and a
 /// pass would only make `<log>/index` and its parents. A start that still calls the directory empty tolerates that only
-/// by `DataDir::is_empty`'s exemption, and a mistyped `--log` would keep the tree. `once` does not look: `index
-/// --once` has refused a directory that is no log (`rise_log::require_log`) before it gets here.
+/// by `DataDir::is_empty`'s exemption, and a mistyped `--log` would keep the tree. It says once that it waits, and once
+/// when the log is open. `once` does not look: `index --once` has refused a directory that is no log
+/// (`rise_log::require_log`) before it gets here.
 pub fn passes(
     log: &Path,
     once: bool,
@@ -87,8 +88,20 @@ where
     // What the passes keep: the store, and the listing of the log, which a pass refreshes and does not open whole
     // again.
     let (mut index, mut listing, mut total) = (None, None, BuildReport::default());
+    let mut waiting = false;
     while once || !stop.load(Ordering::Relaxed) {
-        if once || openable(log) {
+        if !once && !openable(log) {
+            // Said once: a `--log` that is never a log makes no pass, no store and no series that moves, so this
+            // line is where it shows.
+            if !waiting {
+                info!(log = %log.display(), "the index builder is waiting for the writer to open the log");
+                waiting = true;
+            }
+        } else {
+            if waiting {
+                info!(log = %log.display(), "the writer has opened the log: the index builder starts");
+                waiting = false;
+            }
             match catch_and_count(&mut index, &mut listing, service, &mut work) {
                 Ok(report) => total.absorb(report),
                 Err(error) if once => return Err(error),
@@ -380,20 +393,52 @@ mod tests {
         assert!(report.unwrap().seconds >= 1);
     }
 
+    /// What the log said, as the test reads it.
+    #[derive(Clone, Default)]
+    struct Said(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Said {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Said {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
     /// A standing builder makes nothing until the writer has opened the log: no pass, and not the store, which a pass
     /// over a directory that is no log would make, and keep (a mistyped `--log`, or an `index` process that starts
-    /// before the run has imported). When the log is opened it makes its first pass.
+    /// before the run has imported). It says once that it waits, and once when the log is open and it makes its first
+    /// pass: a `--log` that is never a log is then in the log, and not only in a series that does not move.
     #[test]
     fn a_standing_builder_makes_no_pass_and_no_store_until_the_log_is_open() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("log");
-        let (service, stop) = (Service::default(), AtomicBool::new(false));
+        let (service, stop, said) = (Service::default(), AtomicBool::new(false), Said::default());
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer({
+                let said = said.clone();
+                move || said.clone()
+            })
+            .finish();
         let (early, passed) = std::thread::scope(|scope| {
-            let builder =
-                scope.spawn(|| passes(&log, false, Duration::from_millis(10), &stop, &service));
+            let (log, service, stop) = (&log, &service, &stop);
+            let builder = scope.spawn(move || {
+                tracing::subscriber::with_default(subscriber, || {
+                    passes(log, false, Duration::from_millis(10), stop, service)
+                })
+            });
             // Some thirty idles, with the directory not even there.
             std::thread::sleep(Duration::from_millis(300));
-            let early = (service.figures().index_passes, log.exists());
+            let early = (service.figures().index_passes, log.exists(), said.text());
             std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
             let passed = until(|| service.figures().index_passes >= 1);
             stop.store(true, Ordering::Relaxed);
@@ -401,10 +446,28 @@ mod tests {
             (early, passed)
         });
         assert_eq!(
-            early,
+            (early.0, early.1),
             (0, false),
             "a pass or the directory before the log was open"
         );
+        let said = said.text();
+        let count = |words: &str, text: &str| text.matches(words).count();
+        assert_eq!(
+            count("waiting for the writer to open the log", &early.2),
+            1,
+            "{said}"
+        );
+        assert_eq!(
+            count("waiting for the writer to open the log", &said),
+            1,
+            "{said}"
+        );
+        assert_eq!(
+            count("the writer has opened the log", &early.2),
+            0,
+            "{said}"
+        );
+        assert_eq!(count("the writer has opened the log", &said), 1, "{said}");
         assert!(passed, "no pass was made once the log was open");
         assert!(log.join(INDEX_DIR).is_dir());
     }

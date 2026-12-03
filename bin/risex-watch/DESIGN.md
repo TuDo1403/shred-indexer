@@ -2,7 +2,7 @@
 
 `feed-watch` is the first consumer of the feed: a separate process that follows the ring `shred-indexer run --monitor
 --feed <path>` writes, keeps its own risk `Shard` (a `RiskWorker`) through `rise_feed::Mirror`, and prints one JSON
-line per change. It is the fast signal the slower gauge `accounts_negative_equity` backs up.
+line per change. It is the fast signal the slower gauge `shred_indexer_accounts_negative_equity` backs up.
 
 | File | Responsibility |
 |---|---|

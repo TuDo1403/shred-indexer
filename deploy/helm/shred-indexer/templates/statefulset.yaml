@@ -53,7 +53,7 @@ spec:
       containers:
       - name: {{ .Values.name }}
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
-        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        imagePullPolicy: {{ include "image_pull_policy" . }}
         # The image's entrypoint is `shred-indexer` and its command `serve`.
         args: ["serve"]
         {{- with .Values.resources }}
@@ -113,7 +113,7 @@ spec:
       # which the history service reads. Never beside INDEX__ENABLED=true: one writer of the store.
       - name: index
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
-        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        imagePullPolicy: {{ include "image_pull_policy" . }}
         args: ["index", "--log", "{{ include "data_dir" . }}/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
         # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
         ports:

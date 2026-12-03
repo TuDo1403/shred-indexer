@@ -92,3 +92,9 @@ here. Rendering fails with these messages when a values file leaves one out whil
 {{- define "monitor_path" -}}
 {{- required "serviceMonitor.endpoint.path is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.serviceMonitor.endpoint.path -}}
 {{- end -}}
+
+{{/*
+The pull policy of both containers, written once. The values file may set `imagePullPolicy`; with none, a tag the node
+has is not pulled again.
+*/}}
+{{- define "image_pull_policy" -}}{{ .Values.imagePullPolicy | default "IfNotPresent" }}{{- end -}}

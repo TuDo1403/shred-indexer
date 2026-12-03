@@ -86,7 +86,7 @@ since, an address that moved) is refused like another reducer's, but not at the 
 anchor are set aside (ignored, and left where they are) when they are read, and an older snapshot of this build that fits, outside
 every range of the log, is then taken. A snapshot of another config is set aside when it is read; the log's state is checked when it
 is chosen, and no older snapshot takes its place: a run from one re-applies blocks the log already holds, recorded under the config
-the log's state is refused for, and the writer keeps the log's copy of them. A snapshot inside a range of the log (below its last
+the log's state is refused for, and the writer keeps the log's copy of them. A snapshot inside a range of the log (up to its last
 block, such as one `risex-audit bootstrap --block` wrote) is the log's state only if the anchor of that range is this config's
 too, which the start reads once and checks: if it is not (another config's, or another reducer's) the snapshot is set aside, and
 the start refuses it naming its block, the log's last block and the anchor, so a bootstrap for a config release is made after the
@@ -95,7 +95,8 @@ either kind fails the start naming the snapshot set aside and the log, and besid
 whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's is. A snapshot that is there and
 cannot be read (another `SCHEMA_VERSION`, a checksum, a cut file, a permission) is damage, not a refusal: with no state to start from
 instead the start fails leading with its path and why (`serve` parks with it as the reason), and `run --import` does not import over
-it, as it does not over a damaged log; with the log's state to start from it is set aside with a warning. When the refusal leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
+it, as it does not over a damaged log; with the log's state to start from it is set aside with a warning. When the refusal
+leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
 differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import`
 refuses it, naming the state refused and what differs. `risex-audit views` checks a snapshot against the config and fails naming
 what differs; `backfill --replay` and the other `risex-audit` readers of a snapshot (`shadow`, `shreds check`, `diff-snapshots`,
@@ -104,27 +105,34 @@ config that changes the tracked list (a token added or removed, a contract moved
 writer refuse `log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
 
 An import starts from the state it imported or fails. When the log's last state block is past the import's (the node it read is
-behind the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming
-both blocks and saying the node is behind the log, and `run --import` fails with it. `state.snap` is as it was, and a state refused is
-already kept as above. Start again against a node that has caught up: the start finds the same refused state, keeps no second
-copy under the same name, and imports. A re-import after a stop (`RECOVERY__REIMPORT=true`) is counted in `recovery.json` before its
-import begins, so one a lagging node refuses spends one of the `RECOVERY__REIMPORTS_PER_DAY`: start again once the node has caught
-up, with that setting raised for the start if the budget is spent, or when the oldest unit is 24 hours old. The import is an anchor
-of the log: the start that follows registers it when it is past the log's last block, and the import registers it itself when it is
-at that block (inside the last range, whose anchor is the old config's, which would run on through the run's blocks). A block that
-already has an anchor, another reducer's say, is not written over: the import fails saying so, `state.snap` holds the import, and the
-anchor is moved aside with `serve` stopped (section 17) before the next start.
+behind the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...`
+naming both blocks and saying the node is behind the log, and `run --import` fails with it. `state.snap` is as it was, and a state
+refused is already kept as above. Start again against a node that has caught up: the start finds the same refused state, keeps no
+second copy under the same name, and imports. A re-import after a stop (`RECOVERY__REIMPORT=true`) is counted in `recovery.json`
+before its import begins, so one a lagging node refuses spends one of the `RECOVERY__REIMPORTS_PER_DAY`: start again once the node
+has caught up, with that setting raised for the start if the budget is spent, or when the oldest unit is 24 hours old. The import is
+an anchor of the log: the start that follows registers it when it is past the log's last block, and the import registers it itself
+when it is at that block (inside the last range, whose anchor is the old config's, which would run on through the run's blocks). A
+block that already has an anchor, another reducer's say, is not written over: the import fails saying so, and `state.snap` holds the
+import. Move that anchor aside with `serve` stopped (section 17) and start again: the start takes the snapshot, or, inside the range
+of an anchor of the old config, refuses it, and `serve` imports again (`run` needs `--import`), which registers the import. An
+import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
+`inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`the anchors changed under the inexact
+index; it is built again`): the replay pass again, section 17 gives its cost.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
 order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
 state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
-nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log with no own snapshot that reads and fits to start from instead (also beside a state of another reducer or
-config, which is not imported over it), an own snapshot that is there and cannot be read when nothing else gives a state (the reason leads with its
-path), an unreadable `coverage.json` or `recovery.json`, an error of the event log's writer at its open (a damaged `open.rxl`, or one written for
-another tracked list: `the run cannot begin: starting the event log: ...`) and a failed import are errors of the start, and park with the error as the
-reason: an exit would only be restarted into the same thing. Beside an own snapshot that reads and fits, a damaged sealed segment of the log is run past
-with a warning, the snapshot being the start (the blocks of the log it re-applies are skipped as known); `run` exits with the writer's error as it is.
+nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet.
+A damaged log with no own snapshot that reads and fits to start from instead (also beside a state of another reducer or config,
+which is not imported over it), an own snapshot that is there and cannot be read when nothing else gives a state (the reason leads
+with its path), an unreadable `coverage.json` or `recovery.json`, an error of the event log's writer at its open (a damaged
+`open.rxl`, or one written for another tracked list: `the run cannot begin: starting the event log: ...`) and a failed import are
+errors of the start, and park with the error as the reason: an exit would only be restarted into the same thing. Beside an own
+snapshot that reads and fits, a damaged sealed segment of the log is run past with a warning (the snapshot is the start, and the
+blocks of the log it re-applies are skipped as known), unless the snapshot is at or past the log's end: then the log is not asked
+for a state and no warning is given. `run` exits with the writer's error as it is.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
 `shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while
@@ -160,7 +168,8 @@ bootstrap` (15 to 25 minutes):
      --rpc https://archive.rpc.risechain.com --block <BLOCK> --out /data/state.snap
    ```
 
-   It exits 1, and writes no snapshot, when a book failed to import. It takes `/data/state.snap.lock` first, so it is
+   After a config release `--block` must be after the last block of `log/`: a snapshot inside the range of an anchor of the old config,
+   the log's last block included, is refused (`run` names the block). `bootstrap` exits 1, and writes no snapshot, when a book failed to import. It takes `/data/state.snap.lock` first, so it is
    refused while a run holds that snapshot: stop the service before bootstrapping into its volume.
 
 A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the start state` (saying where it came from: the snapshot, the log or the import),
@@ -573,7 +582,7 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
   `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
   after the first block of the new list. The start does not mix them for the live run: it refuses an own snapshot of the new config that lies inside
-  a range of an anchor of the old one (a `risex-audit bootstrap --block` below the log's last block), and `run`'s refusal of the log's state says
+  a range of an anchor of the old one (a `risex-audit bootstrap --block` at or below the log's last block), and `run`'s refusal of the log's state says
   to import after that block.
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
   are configuration, and a state follows only the tokens its import was made with. The release makes the next start import again
@@ -601,9 +610,10 @@ new snapshot with `risex-audit history anchor`, run `risex-audit history snapsho
 and start the builder again: it indexes the log from the start and replays the range's `inex` and history tables from the new anchor. That
 last step is needed and has no narrower form in the code: an anchor at the same block moves no range, so the builder keeps what it built from
 the old anchor (it drops `inex` and the history tables only when an anchor appears inside what they cover, or the builder version changes),
-and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept. The cost is the whole
-index again: the audit measured a whole build of 68,369 blocks at 119 s, event tables and replay pass, about 30 minutes for each million
-sealed blocks (`docs/audit/2026-11-state-changes.md`, section 2), and puts the replay pass's own cost, a builder-version rebuild of the history tables, at about an hour for each million: plan with the hour.
+and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept.
+The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass took 32,367
+blocks (`docs/audit/2026-11-state-changes.md`, section 2), and the replay pass alone at 234 to 545 blocks a second, 30 to 70 minutes
+for each million blocks it replays; the two are for different mixes of blocks, so plan with the hour for each million sealed blocks.
 The history port answers from what is rebuilt by then. Or leave the range as it is, which
 costs nothing but its queries, and the history tables and `inex` for its blocks.
 `backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It stops a range on all four causes the live run stops on (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation `--versions` (default `config/versions.toml`) does not list, a market grid the node does not store), so blocks behind an anchor added by hand stop at the block a live run would have stopped at (a block with several causes records the live run's choice among the undecodable log and the upgrade, the earliest transaction's; a reducer error is recorded before them, the grid after). It takes the live run's lock on the log directory (`log/LOCK`) as the history files are the live run's too, and is refused while a run holds it; it refuses a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`) before it takes any lock, as the locks would make the directory; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.

@@ -268,9 +268,8 @@ impl Drop for Builder {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use std::sync::atomic::AtomicU32;
 
     use rise_log::SEGMENTS_DIR;

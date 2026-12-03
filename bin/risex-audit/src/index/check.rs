@@ -53,6 +53,10 @@ pub struct CheckReport {
     pub difference_count: u64,
     /// The first of them.
     pub differences: Vec<String>,
+    /// Said when the newest anchor is another reducer's: the check cannot read it, so it expects the addresses of
+    /// events alone, and an index that a build which read the anchor seeded differs by the anchor's registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_set_aside: Option<String>,
 }
 
 struct Diffs {
@@ -132,23 +136,44 @@ struct Scan {
     pend: Vec<Pending>,
     txh: Vec<([u8; 8], u32, u16)>,
     blocks: u64,
+    /// See [`Registry::set_aside`].
+    set_aside: Option<String>,
+}
+
+/// What `registry` found besides the table.
+struct Registry {
+    users: HashMap<Address, u32>,
+    /// Registrations that disagree with an earlier source for the same address.
+    conflicts: Vec<String>,
+    /// What is said of a newest anchor that another reducer wrote, which was not read.
+    set_aside: Option<String>,
 }
 
 /// The address table of the log: the registry of the newest anchor first, then the registration events, two
 /// sources of one table, with the registrations that disagree with an earlier source.
-fn registry(
-    log: &Path,
-    reader: &Reader,
-    ranges: &[(u64, u64)],
-) -> eyre::Result<(HashMap<Address, u32>, Vec<String>)> {
+fn registry(log: &Path, reader: &Reader, ranges: &[(u64, u64)]) -> eyre::Result<Registry> {
     let mut users: HashMap<Address, u32> = HashMap::new();
     let mut conflicts = Vec::new();
-    // The builder's seed sets another reducer's anchor aside from its header, with no registry and no failure, and so
-    // does this: the table the index holds has the addresses of events alone. A damaged anchor is a failure here too.
-    if let Some(block) = newest_anchor(log)?
-        && rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, block).is_none()
-    {
-        users.extend(anchor_registry(log, block)?);
+    let mut set_aside = None;
+    // The builder's seed sets another reducer's anchor aside from its header, with no failure, and so does this: its
+    // registry is not read, and the table expected has the addresses of events alone. An index that a build which could
+    // read the anchor seeded holds that registry too, and differs by it: nothing here can tell those addresses from a
+    // real difference (the anchor is not decoded), so the report says it. A damaged anchor is a failure here too.
+    if let Some(block) = newest_anchor(log)? {
+        match rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, block) {
+            None => users.extend(anchor_registry(log, block)?),
+            Some(refusal) => {
+                let reducer = refusal
+                    .other_reducer()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                set_aside = Some(format!(
+                    "the newest anchor, at block {block}, is set aside ({reducer}): the addresses of its registry \
+                     that a build which read it seeded show as \"in the index and not in the log\" until the index \
+                     is rebuilt"
+                ));
+            }
+        }
     }
     for &(from, to) in ranges {
         for block in reader.blocks(from, to) {
@@ -170,15 +195,24 @@ fn registry(
             }
         }
     }
-    Ok((users, conflicts))
+    Ok(Registry {
+        users,
+        conflicts,
+        set_aside,
+    })
 }
 
 fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
     let reader = Reader::open(log)?;
-    let (users, conflicts) = registry(log, &reader, ranges)?;
+    let Registry {
+        users,
+        conflicts,
+        set_aside,
+    } = registry(log, &reader, ranges)?;
     let mut s = Scan {
         users,
         conflicts,
+        set_aside,
         acct: Vec::new(),
         pend: Vec::new(),
         txh: Vec::new(),
@@ -443,5 +477,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         absent_checked,
         difference_count: diffs.count,
         differences: diffs.first,
+        anchor_set_aside: s.set_aside,
     })
 }

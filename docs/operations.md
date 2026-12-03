@@ -612,8 +612,11 @@ damaged anchor is no such range: it is an error, returned after the ranges after
 names the stops it recorded meanwhile in that error), and a damaged newest anchor, whose registry the builder reads, is a failed pass as the
 inexact pass's failure is. The audit commands and `replay` ask the same decision: `risex-audit history status` lists such a range under
 `set_aside_ranges`, not among `state_ranges`; `index history` draws no point in it and says how many ranges and blocks it left out
-(`left_out_ranges`, `left_out_blocks`); `index check` sets a newest anchor of another revision aside as the builder's seed does, and
-fails on a damaged one; `shred-indexer replay` does not list it as a range state is held for. To have state in an
+(`left_out_ranges`, `left_out_blocks`); `index check` sets a newest anchor of another revision aside as the builder's seed does (it
+expects the addresses of events alone, and says so in the report's `anchor_set_aside`: an index that a build which read that anchor seeded
+shows the anchor's addresses as "in the index and not in the log" until the index is rebuilt, which the check cannot tell from a real
+difference, as it does not decode the anchor), and fails on a damaged one; `shred-indexer replay` does not list it as a range state is
+held for. To have state in an
 old range again, import the chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
 `log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
 new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve` and `index` stopped, remove `log/index`

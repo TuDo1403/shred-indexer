@@ -281,10 +281,46 @@ fn check_sets_aside_a_newest_anchor_another_reducer_wrote_as_the_builder_does() 
     };
     let report = check(&args).unwrap();
     assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    assert!(
+        report.anchor_set_aside.is_some(),
+        "the report says the anchor is set aside"
+    );
 
     std::fs::write(&path, b"junk").unwrap();
     let error = check(&args).unwrap_err();
     assert!(format!("{error:#}").contains("9.snap"), "{error:#}");
+}
+
+/// An index that a build which could read the newest anchor seeded, audited once that anchor is another reducer's (an
+/// archived log checked by a newer build): the registry the build seeded cannot be told from a real difference, since
+/// the anchor is not decoded, so the report says the anchor is set aside and what that does to the differences.
+#[test]
+fn check_says_a_set_aside_newest_anchor_over_an_index_seeded_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
+    anchor_with_user_six(dir.path());
+    let built = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    assert_eq!(built.seeded, 1);
+    let path = rise_history::anchor_path(dir.path(), 9);
+    std::fs::remove_file(&path).unwrap();
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    rise_store::write(&path, old, 4153, 9, B256::repeat_byte(9), 1_009, &0u64).unwrap();
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert!(report.difference_count > 0, "the seeded addresses differ");
+    // Read through the JSON, which the command prints: the field is only there when something is said.
+    let said = serde_json::to_value(&report).unwrap();
+    let said = said["anchor_set_aside"]
+        .as_str()
+        .expect("the report says the anchor is set aside");
+    assert!(said.contains("block 9") && said.contains(old), "{said}");
+    assert!(said.contains("in the index and not in the log"), "{said}");
 }
 
 #[test]

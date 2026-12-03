@@ -10,7 +10,7 @@ use std::{collections::HashMap, path::Path};
 use alloy::primitives::Address;
 use rise_history::HistoryError;
 
-use super::{BuildReport, adopt, resolve};
+use super::{BuildReport, register};
 use crate::{Index, IndexError};
 
 /// The block of the log's newest anchor, if it has one. The registry only grows, so the newest anchor's holds
@@ -107,26 +107,14 @@ pub(in crate::build) fn seed_from_anchor(
         }
     };
     let mut batch = index.batch();
-    let mut known: HashMap<Address, Option<u32>> = HashMap::new();
-    let mut learned = 0u64;
-    for &(address, user) in &registry {
-        match resolve(index, &mut known, address)? {
-            None => {
-                known.insert(address, Some(user));
-                adopt(index, &mut batch, address, user, report)?;
-                learned += 1;
-            }
-            Some(stored) if stored != user => {
-                return Err(IndexError::RegistryConflict {
-                    address,
-                    stored,
-                    found: user,
-                    origin: format!("the anchor at block {newest}"),
-                });
-            }
-            Some(_) => {}
-        }
-    }
+    let learned = register(
+        index,
+        &mut batch,
+        &mut HashMap::new(),
+        &registry,
+        || format!("the anchor at block {newest}"),
+        report,
+    )?;
     if learned > 0 {
         index.write(batch, &[])?;
     }

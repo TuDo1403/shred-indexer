@@ -356,26 +356,15 @@ fn index_range(
 
     let mut batch = index.batch();
     // Addresses registered in this range, beside what the store already knows (earlier events, an anchor).
-    // The registry never gives an address a second id, so a registration that disagrees with what is known
-    // is an error naming both, not a choice between them.
     let mut known: HashMap<Address, Option<u32>> = HashMap::new();
-    for &(address, user) in &registrations {
-        match resolve(index, &mut known, address)? {
-            None => {
-                known.insert(address, Some(user));
-                adopt(index, &mut batch, address, user, report)?;
-            }
-            Some(stored) if stored != user => {
-                return Err(IndexError::RegistryConflict {
-                    address,
-                    stored,
-                    found: user,
-                    origin: format!("a registration event in blocks {from}..={to}"),
-                });
-            }
-            Some(_) => {}
-        }
-    }
+    register(
+        index,
+        &mut batch,
+        &mut known,
+        &registrations,
+        || format!("a registration event in blocks {from}..={to}"),
+        report,
+    )?;
     for tx in &txs {
         batch.txh(&tx.hash, tx.pos);
         report.txh += 1;
@@ -411,29 +400,50 @@ fn index_range(
     Ok(())
 }
 
-/// Registers `address` as `user` in `batch`, and moves what was pending under it to the user's timeline:
-/// everything indexed earlier that named this address now belongs to the user.
-fn adopt(
+/// Registers each `(address, user)` of `pairs` that `known` and the store do not know yet, in `batch`, and returns how
+/// many. The registry never gives an address a second id, so a pair that disagrees with what is known is an error
+/// naming both and `origin`, not a choice between them. The event pass and the seed both register here, so a log whose
+/// registrations come from an anchor resolves as one whose come from events does. What was pending under a registered
+/// address (everything indexed earlier that named it) moves to the user's timeline.
+fn register(
     index: &Index,
     batch: &mut Batch<'_>,
-    address: Address,
-    user: u32,
+    known: &mut HashMap<Address, Option<u32>>,
+    pairs: &[(Address, u32)],
+    origin: impl Fn() -> String,
     report: &mut BuildReport,
-) -> Result<(), IndexError> {
-    batch.addr(address, user);
-    for (pos, value) in index.pending(address)? {
-        let extra = records(&value)?
-            .iter()
-            .filter(|users| !users.contains(&user))
-            .count();
-        if extra > 0 {
-            let now = usize::from(index.acct_count(user, pos)?) + extra;
-            batch.acct(user, pos, u8::try_from(now).unwrap_or(u8::MAX));
-            report.acct += 1;
+) -> Result<u64, IndexError> {
+    let mut registered = 0;
+    for &(address, user) in pairs {
+        match resolve(index, known, address)? {
+            Some(stored) if stored != user => {
+                return Err(IndexError::RegistryConflict {
+                    address,
+                    stored,
+                    found: user,
+                    origin: origin(),
+                });
+            }
+            Some(_) => continue,
+            None => {}
         }
-        batch.delete_pend(address, pos);
+        known.insert(address, Some(user));
+        batch.addr(address, user);
+        for (pos, value) in index.pending(address)? {
+            let extra = records(&value)?
+                .iter()
+                .filter(|users| !users.contains(&user))
+                .count();
+            if extra > 0 {
+                let now = usize::from(index.acct_count(user, pos)?) + extra;
+                batch.acct(user, pos, u8::try_from(now).unwrap_or(u8::MAX));
+                report.acct += 1;
+            }
+            batch.delete_pend(address, pos);
+        }
+        registered += 1;
     }
-    Ok(())
+    Ok(registered)
 }
 
 /// The user of an address: registered in this range, or earlier.

@@ -361,9 +361,11 @@ fn a_plugin_that_is_unknown_or_given_options_is_refused_with_what_is_known() {
     assert!(run("risk:shards=2").contains("--shards"));
 }
 
-/// The documented table: every variable, its flag and its default.
+/// Every `serve` variable has the flag its name gives and the default this table lists. The table is typed here and
+/// `docs/operations.md` section 2 copies it: this test does not read the document, whose rows are prose ("required",
+/// "unset (no feed)", two variables in one row) that a parser would have to guess at.
 #[test]
-fn every_variable_is_documented_with_its_default() {
+fn every_serve_variable_has_its_flag_and_default() {
     let table: [(&str, Option<&str>); 15] = [
         ("APP_ENV", Some("mainnet")),
         ("RPC__HTTP_URL", None),

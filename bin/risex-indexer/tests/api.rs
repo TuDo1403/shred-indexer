@@ -443,8 +443,11 @@ async fn a_limit_above_the_maximum_is_clamped_and_said() {
     );
 }
 
+/// `openapi.json` and [`ROUTES`] name the same paths, and each is a `GET`. `ROUTES` is a list kept beside the router's
+/// `match` and read by no code but this test, and the `match` cannot be enumerated: a path added to it alone is served
+/// and undocumented with this test green.
 #[test]
-fn every_route_is_in_openapi_json_and_the_reverse() {
+fn openapi_json_and_the_routes_list_name_the_same_paths_and_each_is_a_get() {
     let spec: Value = serde_json::from_str(OPENAPI).unwrap();
     let mut documented: Vec<&str> = spec["paths"]
         .as_object()

@@ -37,7 +37,7 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
+    "w": 6,
     "x": 0,
     "y": 1
    },
@@ -70,8 +70,8 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
-    "x": 8,
+    "w": 6,
+    "x": 6,
     "y": 1
    },
    "fieldConfig": {
@@ -103,8 +103,8 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
-    "x": 16,
+    "w": 6,
+    "x": 12,
     "y": 1
    },
    "fieldConfig": {
@@ -136,6 +136,39 @@
      "refId": "C",
      "expr": "rate(shred_indexer_stream_first_copies_differing_total[5m])",
      "legendFormat": "first copies differing",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Shreds without stateChanges (rate)",
+   "id": 31,
+   "description": "Shreds delivered without the text of their stateChanges to a run that settles marks from it: the marks they raised are given up. 0 is what a healthy endpoint gives.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 6,
+    "x": 18,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "rate(shred_indexer_stream_missing_state_changes_total[5m])",
+     "legendFormat": "missing",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -624,7 +657,7 @@
    "type": "timeseries",
    "title": "Snapshot failures",
    "id": 18,
-   "description": "",
+   "description": "SnapshotFailures (1 h) and HistorySnapshotFailures (3 h) fire on any failure and resolve when their window empties.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -645,7 +678,16 @@
     {
      "refId": "A",
      "expr": "increase(shred_indexer_snapshot_failures_total[1h])",
-     "legendFormat": "last hour",
+     "legendFormat": "periodic, last hour",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "increase(shred_indexer_history_snapshot_failures_total[3h])",
+     "legendFormat": "history, last 3 hours",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -1054,6 +1096,191 @@
      "refId": "B",
      "expr": "shred_indexer_cleared_block",
      "legendFormat": "cleared",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Index builder",
+   "id": 32,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 63
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Index passes (rate)",
+   "id": 33,
+   "description": "Passes the builder finished, from the process that builds: the `index` process's endpoint, or the indexer's with INDEX__ENABLED=true. A flat line while sealed blocks arrive: the builder is stopped. Each process is a series (`instance`): the indexer's is 0 where the `index` process builds.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 0,
+    "y": 64
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "rate(shred_indexer_index_passes_total[5m])",
+     "legendFormat": "passes {{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Index covered block against the next sealed block",
+   "id": 34,
+   "description": "The highest block the account index covers; far behind the sealed block for long: the builder is behind or stopped (a rebuild's inexact pass can take an hour).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 12,
+    "y": 64
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "shred_indexer_index_covered_block",
+     "legendFormat": "index covered {{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "shred_indexer_next_sealed_block",
+     "legendFormat": "next sealed",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Feed",
+   "id": 35,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 71
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Feed full set block against the next sealed block",
+   "id": 36,
+   "description": "The block of the last full set written beside the ring (every 10 sealed blocks). Far behind the sealed block: a reader that starts late waits (0 without a feed).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 0,
+    "y": 72
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "shred_indexer_feed_full_block",
+     "legendFormat": "full set",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "shred_indexer_next_sealed_block",
+     "legendFormat": "next sealed",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Feed failures and losses (10 m)",
+   "id": 37,
+   "description": "FeedFullSetFailures fires on two failures within 10 minutes held for 5; FeedFrameLost on the first loss.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 12,
+    "y": 72
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "increase(shred_indexer_feed_full_failures_total[10m])",
+     "legendFormat": "full set failures",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "increase(shred_indexer_feed_lost_total[10m])",
+     "legendFormat": "frames lost",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"

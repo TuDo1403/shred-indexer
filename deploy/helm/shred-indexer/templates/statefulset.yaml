@@ -30,8 +30,8 @@ spec:
         namespace: {{ .Values.namespace }}
         imageVersion: {{ .Values.imageVersion | quote }}
     spec:
-      # SIGTERM ends the process in every phase within 90 s: the run's drain takes up to 60 s, the rest is
-      # the index builder and the history service. docs/operations.md section 2.
+      # SIGTERM ends the process in every phase within the grace period, which must be longer than that: the run's drain
+      # takes up to 60 s, the rest is the index builder and the history service. docs/operations.md section 2.
       terminationGracePeriodSeconds: {{ required "terminationGracePeriodSeconds is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.terminationGracePeriodSeconds }}
       # The image runs as uid 10001; the volume must be writable by it.
       securityContext:

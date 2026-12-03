@@ -32,7 +32,8 @@ storage:
 # The account index builder as a second container of the pod, on the same volume.
 indexSidecar:
   enabled: true
-  # Where the container serves its counters (`index --metrics`); the Service and the ServiceMonitor name it `index-metric`.
+  # Where the container serves its counters (`index --metrics`); the Service and the ServiceMonitor name the port with the
+  # `index_metrics_port_name` helper (templates/_helpers.tpl).
   # This file owns the port: the templates have no default for it, and `helm template` fails with a message without it.
   metricsPort: 9091
   resources:

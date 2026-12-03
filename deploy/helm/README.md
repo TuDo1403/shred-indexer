@@ -6,13 +6,15 @@ the argocd repository. It follows the bridge (`apps/rise-bridge`, `helm-common-c
 this chart carries its own beside copies of the common chart's `envvar_inject` helper and its ServiceMonitor.
 
 What it deploys: one StatefulSet (one replica, never more: two processes on one `/data` are refused by a lock), one
-500Gi `rise-standard-rwo` volume (gp3, Retain, `ReadWriteOnce`; never EFS), a headless Service with the metric port
-9090, the history port 8080 and `index-metric` 9091, a ServiceMonitor on `metric` and `index-metric` (path `/metrics`,
-10 s), and a second container, `index`, that builds the account index on the same volume (`INDEX__ENABLED` is off by
-default: the in-process builder was not shown to leave the live loop alone). The `index` container serves its own
-counters (`index_*`, which `IndexFailing` and `IndexStalled` read) on 9091, `indexSidecar.metricsPort`; the indexer
-publishes none while it is the container that builds. The port is the values file's alone: the templates have no default
-for it, and with the sidecar on `helm template` fails with a message when a values file leaves it out.
+volume of the class and size `storage.className` and `storage.size` give (gp3, Retain, `ReadWriteOnce`; never EFS), a
+headless Service with the metrics port, the history port and the `index` container's port (`ports.metrics`, `ports.api`
+and `indexSidecar.metricsPort`), a ServiceMonitor on the metrics port and the `index` container's (path and interval
+from `serviceMonitor.endpoint`), and a second container, `index`, that builds the account index on the same volume
+(`INDEX__ENABLED` is off by default: the in-process builder was not shown to leave the live loop alone). The `index`
+container serves its own counters (`index_*`, which `IndexFailing` and `IndexStalled` read) on
+`indexSidecar.metricsPort`; the indexer publishes none while it is the container that builds. The port is the values
+file's alone: the templates have no default for it, and with the sidecar on `helm template` fails with a message when a
+values file leaves it out.
 The data path is the values file's alone too: `DATA__DIR` in `env` is read by the indexer's volume mount, the `index`
 container's, and its `--log` (`<DATA__DIR>/log`), so that the builder never waits for a log the indexer does not write
 (`IndexStalled` pages that). The template fails with a message when `env` has no `DATA__DIR`.
@@ -27,11 +29,12 @@ fails with a message when one is missing.
 | liveness | `/livez` | 200 whenever the process answers, also while importing or parked: a pod waiting for a person is not killed |
 | readiness | `/healthz` | 503 while importing, parked or unhealthy: alive and not ready |
 
-`terminationGracePeriodSeconds` is 90: SIGTERM ends the process in every phase within it. It, `storage.className` and
-`owner` are the values file's alone as well: the templates have no default for any of them (a missing class would let
-the cluster's default, perhaps EFS, take the volume), and `helm template` fails with a message when a values file leaves
-one out. The Service sets `publishNotReadyAddresses` so that Prometheus scrapes the pod while it is importing or parked,
-which is when `shred_indexer_parked` matters.
+`terminationGracePeriodSeconds` must be longer than a stop takes (`docs/operations.md` section 2): SIGTERM ends the
+process in every phase within that period. It, `storage.className` and `owner` are the values file's alone as well: the
+templates have no default for any of them (a missing class would let the cluster's default, perhaps EFS, take the
+volume), and `helm template` fails with a message when a values file leaves one out. The Service sets
+`publishNotReadyAddresses` so that Prometheus scrapes the pod while it is importing or parked, which is when
+`shred_indexer_parked` matters.
 
 ## What to add to argocd (for the owner to apply)
 

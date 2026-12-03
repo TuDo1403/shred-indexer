@@ -889,9 +889,12 @@ fn an_import_at_a_block_that_has_another_anchor_is_refused_and_says_what_to_do()
     let message = format!("{error:#}");
     assert!(
         message.contains("block 120 already has a different anchor")
-            && message.contains("move it aside"),
+            && message.contains("move the file this error ends with aside")
+            && message.contains("`run` needs `--import`"),
         "{message}"
     );
+    // The anchor's own error stays in the chain, as the source of the message.
+    assert!(error.chain().count() > 1, "{error:?}");
     assert_eq!(fs::read(&anchor).unwrap(), kept);
     assert_eq!(anchors(log.path()), [100, 120]);
     assert!(

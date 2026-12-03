@@ -106,10 +106,11 @@ fn refuse_behind_the_log(log: Option<&Path>, block: u64) -> eyre::Result<Option<
 ///
 /// An import is the chain's state, which an anchor is. `find_start` registers one that no state range holds, which is
 /// every import past the log's end; one at exactly that end is inside the last range, whose anchor is the old config's,
-/// so it is registered here: the old range would run on through the blocks of this run, and `find_start` would refuse
-/// the snapshot as one inside the range of another config's anchor. A block that already has an anchor of the log is
-/// not written over (an anchor is never rewritten): the import fails saying so, with its snapshot kept in
-/// `out_snapshot`.
+/// so it is registered here: the old range would run on through the blocks of this run, and the live start that follows
+/// (`locate`, which checks a snapshot inside a range against the range's anchor; `find_start` checks no config) would
+/// refuse it. A block that already has an anchor of the log is not written over (an anchor is never rewritten): the
+/// import fails saying so, with its snapshot kept in `out_snapshot`, and once the anchor is moved aside the next start
+/// takes it (or, inside the old range, refuses it, and `serve` imports again, which registers).
 pub fn save_and_start(
     state: State,
     report: ImportReport,
@@ -131,10 +132,11 @@ pub fn save_and_start(
     if let Some(log) = log
         && reached == Some(at.block)
     {
-        rise_history::add_anchor::<Risex>(log, out_snapshot).map_err(|error| {
-            eyre!(
-                "the import at block {} cannot be registered as an anchor of the log: {error}; an anchor is never \
-                 rewritten: move it aside, with the indexer stopped, and import again",
+        rise_history::add_anchor::<Risex>(log, out_snapshot).wrap_err_with(|| {
+            format!(
+                "the import at block {} is not registered as an anchor of the log; an anchor is never rewritten, \
+                 so move the file this error ends with aside, with the indexer stopped, and start again (`serve` \
+                 imports again if it must, `run` needs `--import`)",
                 at.block
             )
         })?;

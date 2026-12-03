@@ -338,6 +338,12 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
     };
     let report = check(&args).unwrap();
     assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    // An anchor this build reads is not set aside, so the report has no line about it.
+    assert!(
+        report.anchor_set_aside.is_none(),
+        "{:?}",
+        report.anchor_set_aside
+    );
     // `0x06` is user 6 now: its transaction is on the timeline and nothing waits under its address.
     assert_eq!(report.expected.pend, 0);
     assert_eq!(report.expected.addr, 2);

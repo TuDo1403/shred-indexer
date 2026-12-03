@@ -45,7 +45,7 @@ pub struct RecordArgs {
     /// The shred stream, as the indexer's `--ws`.
     #[arg(long)]
     pub ws: url::Url,
-    /// How long to record; from 1 to 2^62 (about 146 billion years: the clock's range is the only limit).
+    /// How long to record; from 1 to 2^62 (about 146 billion years: half the clock's range, a margin for its uptime).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=LONGEST_RECORDING))]
     pub seconds: u64,
     /// Directory the frames are written to (`frames.jsonl`).

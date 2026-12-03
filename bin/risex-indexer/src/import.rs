@@ -102,9 +102,10 @@ fn refuse_behind_the_log(log: Option<&Path>, block: u64) -> eyre::Result<Option<
 ///
 /// An import is the chain's state, which an anchor is. `find_start` registers one that no state range holds, which is
 /// every import past the log's end; one at exactly that end is inside the last range, whose anchor is the old config's,
-/// so it is registered here: the old range would run on through the blocks of this run. A block that already has an
-/// anchor of the log is not written over (an anchor is never rewritten): the import fails saying so, with its snapshot
-/// kept in `out_snapshot`.
+/// so it is registered here: the old range would run on through the blocks of this run, and `find_start` would refuse
+/// the snapshot as one inside the range of another config's anchor. A block that already has an anchor of the log is
+/// not written over (an anchor is never rewritten): the import fails saying so, with its snapshot kept in
+/// `out_snapshot`.
 pub fn save_and_start(
     state: State,
     report: ImportReport,

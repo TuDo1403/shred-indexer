@@ -845,3 +845,106 @@ fn an_import_at_a_block_that_has_another_anchor_is_refused_and_says_what_to_do()
         "the import is kept for the start that follows"
     );
 }
+
+/// An own snapshot is the log's state, which history may be offered, only when the anchor of the range that holds it is
+/// the config's: an import under another config, below the log's end, is not replayed over the blocks the old config
+/// recorded. The start refuses it naming its block, the log's reach and the anchor, as it refuses an import behind
+/// the log; and `--import` imports in its place.
+#[test]
+fn a_snapshot_that_fits_inside_a_range_whose_anchor_does_not_is_refused_naming_both_blocks() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 110, &state_with_dai());
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let (found, refused) = locate(Some(&own), Some(log.path()), &listed).unwrap();
+    assert!(
+        found.is_none(),
+        "started from block {:?}",
+        found.map(|start| (start.header.block, start.from))
+    );
+    let Some(Unusable::Config {
+        own: true,
+        block: 110,
+        why,
+    }) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    for named in ["110", "120", "100", &DAI.to_string()] {
+        assert!(why.contains(named), "{named}: {why}");
+    }
+    assert_eq!(anchors(log.path()), [100]);
+    let message = said(&refusal(run_start(
+        Some(&own),
+        Some(log.path()),
+        &listed,
+        false,
+    )));
+    assert!(
+        message.starts_with("the indexer's own snapshot cannot be used"),
+        "{message}"
+    );
+    assert!(matches!(
+        run_start(Some(&own), Some(log.path()), &listed, true),
+        Next::Import
+    ));
+}
+
+/// An anchor another reducer wrote is no state of this build's, so a snapshot inside its range is no more the log's.
+#[test]
+fn a_snapshot_inside_a_range_whose_anchor_another_reducer_wrote_is_refused() {
+    let log = history();
+    let b = block(100);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    let anchor = log.path().join("anchors").join("100.snap");
+    rise_store::write(&anchor, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 110, &replayed(101, 110));
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    assert!(found.is_none());
+    let Some(Unusable::Config {
+        own: true,
+        block: 110,
+        why,
+    }) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    assert!(why.contains(other) && why.contains("120"), "{why}");
+}
+
+/// The normal restart: the own snapshot lies inside the range of the anchor the run's own import registered, which
+/// fits, so history is offered it and replays the log from it to the end.
+#[test]
+fn a_restart_inside_the_range_of_its_own_runs_anchor_is_offered_to_history() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 110, &replayed(101, 110));
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let start = found.expect("the anchor fits the config");
+    assert_eq!(
+        (start.header.block, start.from, start.replayed),
+        (120, StartFrom::History, 10)
+    );
+    assert_eq!(start.state, replayed(101, 120));
+    assert_eq!(refused, None);
+    assert_eq!(anchors(log.path()), [100]);
+}
+
+/// An anchor that is damaged cannot say whether the snapshot is the log's: history is not offered the snapshot, and the
+/// snapshot is not refused for it either. It competes by its block alone, as one outside every range does.
+#[test]
+fn a_snapshot_inside_a_range_whose_anchor_is_damaged_is_not_offered_and_not_refused() {
+    let log = history();
+    fs::write(log.path().join("anchors").join("100.snap"), b"damaged").unwrap();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 110, &replayed(101, 110));
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let start = found.expect("a damaged log does not keep an own snapshot from starting");
+    assert_eq!(
+        (start.header.block, start.from, start.replayed),
+        (110, StartFrom::Own, 0)
+    );
+    assert_eq!(refused, None);
+}

@@ -9,7 +9,7 @@ use std::{fmt, path::Path, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::bail;
-use rise_history::{History, HistoryError};
+use rise_history::{History, HistoryError, StateRange};
 use rise_plugin::Dapp;
 use rise_store::{Header, SCHEMA_VERSION, StoreError};
 use tracing::{error, info, warn};
@@ -39,11 +39,12 @@ pub struct Start<S> {
     pub replayed: u64,
 }
 
-/// A whole state this run cannot use. It is not damage: the files are whole and a person has nothing to look at;
-/// what the run needs is the state of this build under this config, which an import makes. [`locate`] knows it:
-/// another reducer's state when it reads the own snapshot or an anchor of the log, and one the app's check refuses when
-/// it reads the own snapshot or chooses the log's state. A run that has no `--import` refuses to start naming it (the
-/// error holds it for `downcast_ref`), and `serve` imports again instead.
+/// A whole state this run cannot use. It is not damage: the files are whole and a person has nothing to look at; what
+/// the run needs is the state of this build under this config, which an import makes. [`locate`] knows it: another
+/// reducer's state when it reads the own snapshot or an anchor of the log, and one the app's check refuses when it
+/// reads the own snapshot or chooses the log's state; and an own snapshot inside a state range whose anchor is neither
+/// this reducer's nor this config's, which is not the log's state. A run that has no `--import` refuses to start naming
+/// it (the error holds it for `downcast_ref`), and `serve` imports again instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
     /// Another reducer wrote it: a build with another state's meaning cannot read it.
@@ -55,13 +56,14 @@ pub enum Unusable {
         /// This build's.
         expected: String,
     },
-    /// It was imported under another config than the one this run has.
+    /// It was imported under another config than the one this run has, or, for an own snapshot inside a state range of
+    /// the log, so was the anchor of that range.
     Config {
         /// Whether it is the indexer's own snapshot; otherwise it is the state the log gives.
         own: bool,
         /// The block of the state refused.
         block: u64,
-        /// What the app's check found different.
+        /// What the app's check found different, or why the anchor of the range cannot be used.
         why: String,
     },
 }
@@ -186,6 +188,49 @@ fn read_own<D: Dapp>(
     }
 }
 
+/// Offers `history` the own snapshot `snapshot` when it is inside a state range, and `Err` with the refusal when it is
+/// not the log's. History takes the caller's word that an offered state is the one the log gives, and replays the log
+/// from it; so the anchor of the range that holds it, which the log was recorded from, must be this config's too: one
+/// read of that anchor's state and one `fits`. Another reducer's anchor is no state of this build's, and an anchor that
+/// `fits` refuses is another config's: a snapshot imported under this one, below the log's end, would be replayed over
+/// blocks the log recorded under the old list. An anchor that cannot be read says nothing: the snapshot is neither
+/// offered nor refused, and competes by its block alone, as one outside every range does.
+fn offer_to_history<D: Dapp>(
+    history: &History<D>,
+    ranges: &[StateRange],
+    (header, state): &(Header, D::State),
+    fits: &impl Fn(&D::State) -> Result<(), String>,
+) -> Result<(), Unusable> {
+    let Some(range) = ranges
+        .iter()
+        .find(|r| r.anchor <= header.block && header.block <= r.last)
+    else {
+        return Ok(());
+    };
+    let reason = match history.state_at(range.anchor, None) {
+        Ok(at) => match fits(&at.state) {
+            Ok(()) => {
+                history.offer(header, state);
+                return Ok(());
+            }
+            Err(why) => why,
+        },
+        Err(error) if error.other_reducer().is_some() => error.to_string(),
+        Err(error) => {
+            warn!(anchor = range.anchor, %error, "the anchor of the range holding the own snapshot cannot be read");
+            return Ok(());
+        }
+    };
+    let reach = ranges.last().map_or(range.last, |last| last.last);
+    let why = format!(
+        "its block {} is inside the log's blocks after the anchor at block {}, which cannot be used ({reason}); the \
+         log reaches block {reach}, and its blocks up to there were recorded under that anchor, so they are not \
+         replayed over this state",
+        header.block, range.anchor
+    );
+    Err(refused_by_config(true, header.block, why))
+}
+
 /// [`find_start`] with the app's check, and when there is no state to start from, whether a state was refused: that
 /// is no damage, and a person has nothing to look at. `fits` is the app's check of a state against the config this
 /// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
@@ -197,10 +242,13 @@ fn read_own<D: Dapp>(
 /// is not registered as an anchor, and the choice is made without it. So a log that cannot give a state still fails the
 /// start (naming the snapshot set aside and the log), and a history that fits is taken though the snapshot was newer.
 ///
-/// Another reducer's log state leaves an older own snapshot that fits to be taken. A history state that `fits` refuses
-/// is no state and the refusal, and an older own snapshot that fits is not taken in its place: the code writes none
-/// (an import refuses a node behind the log), so the start refuses rather than guess, and `serve` imports at the tip.
-/// Of several refusals the first is kept.
+/// An own snapshot inside a state range is the log's state only when the anchor of that range is this config's
+/// (`offer_to_history`): history is offered it then, and it is refused naming its block, the log's reach and the anchor
+/// when not, as an import behind the log is. Another reducer's log state leaves an older own snapshot that fits,
+/// outside every range, to be taken. A history state that `fits` refuses is no state and the refusal, and such a
+/// snapshot is not taken in its place: a run from it re-applies blocks the log already holds, recorded under the config
+/// the state is refused for, and the writer keeps the log's copy of them. So the start refuses rather than guess, and
+/// `serve` imports at the tip. Of several refusals the first is kept.
 pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
@@ -211,7 +259,7 @@ pub fn locate<D: Dapp>(
     let began = Instant::now();
     // What refused a state (another reducer wrote it, or the config check), apart from what is damaged.
     let mut other = None;
-    let held = own.and_then(|path| read_own::<D>(path, &fits, &mut other));
+    let mut held = own.and_then(|path| read_own::<D>(path, &fits, &mut other));
     let mut failed = None;
     // A history that cannot give a state: another reducer's anchor is a refusal (the first is kept), anything else is
     // damage.
@@ -231,10 +279,13 @@ pub fn locate<D: Dapp>(
         .map(History::<D>::state_ranges)
         .unwrap_or_default();
     let in_a_range = |block: u64| ranges.iter().any(|r| r.anchor <= block && block <= r.last);
-    if let (Some(history), Some((header, state))) = (&history, &held)
-        && in_a_range(header.block)
+    // An own snapshot that history is not offered is not the log's: it is refused, and the choice is made without it.
+    let mut own_refused = None;
+    if let (Some(history), Some(snapshot)) = (&history, &held)
+        && let Err(refused) = offer_to_history(history, &ranges, snapshot, &fits)
     {
-        history.offer(header, state);
+        own_refused = Some(refused);
+        held = None;
     }
     let reached = history.as_ref().and_then(|history| match history.latest() {
         Ok(at) => Some(at),
@@ -246,6 +297,7 @@ pub fn locate<D: Dapp>(
         }
     });
 
+    other = own_refused.or(other);
     // The own snapshot wins a tie and anything newer than history.
     let own_wins = held
         .as_ref()

@@ -33,8 +33,8 @@ pub struct HistoryService {
 }
 
 /// What the history port answers until the log is open. The body names both things the service waits for, since it is
-/// the same for every wait: the writer to open the log, an index that is a store, and an open that failed and is tried
-/// again.
+/// the same for every wait: the writer to open the log, an index that is a store, an open that failed and is tried
+/// again, and, for good, a refresher thread that did not start after both were opened (the `error` line says so).
 fn starting() -> Reply {
     Reply {
         code: "503 Service Unavailable",

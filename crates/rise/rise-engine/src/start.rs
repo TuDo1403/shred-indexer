@@ -108,14 +108,6 @@ impl Unusable {
     }
 }
 
-/// Whether a history that cannot give a state fails on an anchor of another reducer, which is no damage
-/// ([`HistoryError::other_reducer`] is the one rule).
-fn other_reducer(error: &HistoryError) -> Option<Unusable> {
-    error
-        .other_reducer()
-        .and_then(|error| Unusable::of(error, false))
-}
-
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory the writer has not opened as a log
 /// ([`rise_log::is_log`]), a new log and not a problem; `Err` with why when the directory cannot be looked at, or the
 /// log is there and cannot be read.
@@ -301,8 +293,11 @@ pub fn locate<D: Dapp>(
     }
     let mut failed = None;
     // A history that cannot give a state: another reducer's anchor is a refusal (the first is kept), anything else is
-    // damage.
-    let mut cannot_give = |error: &HistoryError| match other_reducer(error) {
+    // damage. `HistoryError::other_reducer` is the one rule that tells them apart.
+    let mut cannot_give = |error: &HistoryError| match error
+        .other_reducer()
+        .and_then(|error| Unusable::of(error, false))
+    {
         Some(found) => other = other.take().or(Some(found)),
         None => failed = Some(error.to_string()),
     };

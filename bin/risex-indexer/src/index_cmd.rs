@@ -102,7 +102,7 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
     let _metrics = args
         .metrics
         .map(|addr| {
-            crate::serve_metrics(addr, "/metrics", |listener| {
+            crate::serve_metrics("--metrics", addr, "/metrics", |listener| {
                 serve_index_on_thread(listener, Arc::clone(&service))
             })
         })

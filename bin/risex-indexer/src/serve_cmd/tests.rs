@@ -39,8 +39,8 @@ fn the_engine_of_serve_refuses_a_state_that_is_not_the_configs() {
     assert!(error.contains(&token.to_string()), "{error}");
 }
 
-/// An address in use ends `serve`'s start at once, as it ends every command's `--metrics`: the error names the address
-/// (`serve_metrics` owns the bind, the log line and the error for all of them).
+/// An address in use ends `serve`'s start at once, as it ends every command's `--metrics`: the error names the
+/// setting and the address (`serve_metrics` owns the bind, the log line and the error for all of them).
 #[tokio::test]
 async fn a_metrics_address_in_use_ends_the_start_naming_it() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -60,7 +60,7 @@ async fn a_metrics_address_in_use_ends_the_start_naming_it() {
     let error = super::serve(args).await.unwrap_err();
     let said = format!("{error:#}");
     assert!(
-        said.starts_with(&format!("binding the metrics address {addr}")),
+        said.starts_with(&format!("binding LISTEN__METRICS {addr}")),
         "{said}"
     );
 }

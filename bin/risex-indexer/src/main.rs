@@ -222,16 +222,18 @@ fn live_with(
     ))
 }
 
-/// Binds the metrics address `addr`, says where it is bound (`:0` says its port) and has `serve` serve it, on a
-/// thread of its own: the bind, the line and the errors of every command that serves metrics (`--metrics`, or `serve`'s
-/// `LISTEN__METRICS`). Bound before the work starts: an address in use is an error now, not a missing series later.
+/// Binds the metrics address `addr`, given by `setting` (`--metrics`, or `serve`'s `LISTEN__METRICS`: an error names
+/// it), says where it is bound (`:0` says its port) and has `serve` serve it, on a thread of its own: the bind, the
+/// line and the errors of every command that serves metrics. Bound before the work starts: an address in use is an
+/// error now, not a missing series later.
 fn serve_metrics<G>(
+    setting: &str,
     addr: std::net::SocketAddr,
     says: &str,
     serve: impl FnOnce(std::net::TcpListener) -> std::io::Result<G>,
 ) -> eyre::Result<G> {
-    let listener = std::net::TcpListener::bind(addr)
-        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
+    let listener =
+        std::net::TcpListener::bind(addr).wrap_err_with(|| format!("binding {setting} {addr}"))?;
     info!(addr = %listener.local_addr()?, "serving {says}");
     serve(listener).wrap_err("starting the metrics listener")
 }

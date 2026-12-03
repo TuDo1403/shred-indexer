@@ -193,7 +193,7 @@ fn start_metrics(
 ) -> eyre::Result<Option<(Arc<Status>, ListenerGuard)>> {
     let Some(addr) = addr else { return Ok(None) };
     let status = Arc::new(Status::new(Arc::clone(stats), risex_state::CONTRACTS_TAG));
-    let guard = crate::serve_metrics(addr, "/metrics and /healthz", |listener| {
+    let guard = crate::serve_metrics("--metrics", addr, "/metrics and /healthz", |listener| {
         serve_on_thread(listener, Arc::clone(&status), limits)
     })?;
     Ok(Some((status, guard)))

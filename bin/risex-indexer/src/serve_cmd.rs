@@ -377,6 +377,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         .wrap_err_with(|| format!("creating DATA__DIR {}", data.0.display()))?;
     let service = Arc::new(Service::new(CONTRACTS_TAG));
     let guard = crate::serve_metrics(
+        "LISTEN__METRICS",
         args.listen_metrics,
         "/livez, /healthz and /metrics",
         |listener| {

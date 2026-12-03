@@ -641,7 +641,7 @@ right), and it is an error, returned after the ranges after it are built (a chec
 names the stops it recorded meanwhile in that error), and a damaged newest anchor, whose registry the builder reads, is a failed pass as the
 inexact pass's failure is. The audit commands and `replay` ask the same decision: `risex-audit history status` lists such a range under
 `set_aside_ranges`, not among `state_ranges`; `index history` draws no point in it and says how many ranges and blocks it set aside
-(`set_aside_ranges`, `set_aside_blocks`); `index check` sets a newest anchor of another revision aside as the builder's seed does (it
+(`set_aside_range_count`, `set_aside_blocks`); `index check` sets a newest anchor of another revision aside as the builder's seed does (it
 expects the addresses of events alone, and says so in the report's `set_aside_anchor`: an index that a build which read that anchor seeded
 shows the anchor's addresses as "in the index and not in the log" until the index is rebuilt, which the check cannot tell from a real
 difference, as it does not decode the anchor; the exit is 1 on any difference, those too, and the line says why), and fails on a

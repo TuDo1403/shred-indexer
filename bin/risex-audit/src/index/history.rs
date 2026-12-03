@@ -59,9 +59,10 @@ pub struct HistoryReport {
     pub different: u64,
     /// The first differences.
     pub differences: Vec<Difference>,
-    /// State ranges set aside because another reducer wrote their anchors: this build has no state there to compare
-    /// with ([`rise_history::SET_ASIDE`]), so no point is drawn in them.
-    pub set_aside_ranges: u64,
+    /// How many state ranges were set aside because another reducer wrote their anchors: this build has no state there
+    /// to compare with ([`rise_history::SET_ASIDE`]), so no point is drawn in them. (`history status` lists them, as
+    /// `set_aside_ranges`.)
+    pub set_aside_range_count: u64,
     /// The blocks `inex` covers after the anchors of those ranges, which no sample could be drawn from.
     pub set_aside_blocks: u64,
 }
@@ -278,7 +279,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         index: &index,
         engine: &engine,
         report: HistoryReport {
-            set_aside_ranges: set_aside.len() as u64,
+            set_aside_range_count: set_aside.len() as u64,
             set_aside_blocks: covered_all - total,
             ..HistoryReport::default()
         },
@@ -292,7 +293,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
             "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws{}",
             run.report.samples,
             args.samples,
-            set_aside_clause(run.report.set_aside_ranges)
+            set_aside_clause(run.report.set_aside_range_count)
         );
         draws += 1;
         let mut offset = draw.below(total);
@@ -336,7 +337,7 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
             "compared": report.compared,
             "fell_back": report.fell_back,
             "different": report.different,
-            "set_aside_ranges": report.set_aside_ranges,
+            "set_aside_range_count": report.set_aside_range_count,
             "set_aside_blocks": report.set_aside_blocks,
         })
     );

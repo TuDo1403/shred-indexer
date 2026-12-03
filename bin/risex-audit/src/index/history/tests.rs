@@ -236,7 +236,7 @@ fn a_range_whose_anchor_another_reducer_wrote_is_set_aside_and_said() {
     let report = history(&args).unwrap();
     assert_eq!((report.samples, report.different), (40, 0), "{report:?}");
     let said = serde_json::to_value(&report).unwrap();
-    assert_eq!(said["set_aside_ranges"], 1, "{said}");
+    assert_eq!(said["set_aside_range_count"], 1, "{said}");
     // The ten blocks `inex` covers after the anchor at 100.
     assert_eq!(said["set_aside_blocks"], 10, "{said}");
 

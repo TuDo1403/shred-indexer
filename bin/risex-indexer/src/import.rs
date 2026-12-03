@@ -143,7 +143,7 @@ pub fn save_and_start(
     })?;
     ensure!(
         start.from == StartFrom::Own && start.header.block == at.block,
-        "the imported snapshot {} is not the state to start from: the start is block {} from {:?}, the import is \
+        "the imported snapshot {} is not the state to start from: the start is block {} from {}, the import is \
          block {}",
         out_snapshot.display(),
         start.header.block,

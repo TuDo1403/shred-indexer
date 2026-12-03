@@ -25,6 +25,16 @@ pub enum StartFrom {
     Import,
 }
 
+impl fmt::Display for StartFrom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Own => "the indexer's own snapshot",
+            Self::History => "the log's state",
+            Self::Import => "the state imported from the chain",
+        })
+    }
+}
+
 /// The state a run starts from, as of the end of `header.block`.
 #[derive(Debug)]
 pub struct Start<S> {

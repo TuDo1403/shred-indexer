@@ -850,6 +850,21 @@ fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
     assert!(error.contains("the log:"), "{error}");
 }
 
+/// What the read-back's error says of where a start came from is in the words of the docs: the snapshot, the log, the
+/// chain.
+#[test]
+fn a_start_is_said_to_come_from_the_snapshot_the_log_or_the_chain() {
+    let said = [StartFrom::Own, StartFrom::History, StartFrom::Import].map(|from| from.to_string());
+    assert_eq!(
+        said,
+        [
+            "the indexer's own snapshot",
+            "the log's state",
+            "the state imported from the chain"
+        ]
+    );
+}
+
 /// An import at a block where the log already has an anchor is not registered over it: an anchor is never rewritten.
 /// The import is refused naming the block and what to do; its snapshot is written, so that the minutes of reads are not
 /// lost, and the anchor is as it was.

@@ -1,8 +1,11 @@
 //! Coverage: which blocks have state, given the anchors, the stops and what the log holds.
 #![allow(missing_docs, clippy::unwrap_used)]
 
+mod common;
+
 use std::{fs, path::Path};
 
+use common::{history, write_blocks};
 use rise_history::{Coverage, StateRange, record_stop};
 use rise_log::{Misnamed, warn_misnamed};
 
@@ -16,10 +19,13 @@ fn dir_with_anchors(anchors: &[u64]) -> tempfile::TempDir {
     dir
 }
 
+/// The state ranges the engine gives over `dir` once the log holds `log`.
 fn ranges(dir: &Path, log: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    Coverage::load(dir)
-        .unwrap()
-        .state_ranges(log)
+    for &(first, last) in log {
+        write_blocks(dir, first, last);
+    }
+    history(dir)
+        .state_ranges()
         .into_iter()
         .map(|StateRange { anchor, last }| (anchor, last))
         .collect()
@@ -91,8 +97,7 @@ fn a_missing_coverage_file_is_rebuilt_from_the_anchors_with_no_stops() {
 #[test]
 fn a_directory_without_anchors_has_no_range() {
     let dir = tempfile::tempdir().unwrap();
-    let coverage = Coverage::load(dir.path()).unwrap();
-    assert!(coverage.state_ranges(&[(1, 10)]).is_empty());
+    assert!(ranges(dir.path(), &[(1, 10)]).is_empty());
 }
 
 #[test]
@@ -200,11 +205,7 @@ fn a_stray_anchor_name_that_parses_as_a_block_is_not_listed() {
     fs::write(only_stray.path().join("anchors/0027065178.snap"), b"").unwrap();
     let coverage = Coverage::load(only_stray.path()).unwrap();
     assert!(coverage.anchors().is_empty());
-    assert!(
-        coverage
-            .state_ranges(&[(27_065_179, 27_065_200)])
-            .is_empty()
-    );
+    assert!(ranges(only_stray.path(), &[(27_065_179, 27_065_200)]).is_empty());
 }
 
 /// An anchor under a padded name is said, as a misnamed segment is, by the one place that lists the anchors, once

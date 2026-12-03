@@ -255,17 +255,23 @@ fn an_anchor_whose_header_is_of_another_block_is_refused_before_its_state_is_rea
     );
 }
 
-/// The listing asks the header alone: another reducer's anchor is not read, and what is damaged or missing is
-/// still `true`, for the read to say why not.
+/// The split asks the header alone: another reducer's anchor is not read, and what is damaged or missing is
+/// still held, for the read to say why not.
 #[test]
 fn an_anchor_is_read_by_this_build_unless_its_header_says_another_reducer_wrote_it() {
     let dir = old_range_then_new();
     std::fs::write(dir.path().join("anchors/300.snap"), b"junk").unwrap();
+    std::fs::write(dir.path().join("anchors/400.snap"), b"junk").unwrap();
     let history = history(dir.path());
-    assert!(!history.reads_anchor(100), "another reducer's");
-    assert!(history.reads_anchor(200), "this build's");
-    assert!(history.reads_anchor(300), "damaged: the read says so");
-    assert!(history.reads_anchor(400), "missing");
+    std::fs::remove_file(dir.path().join("anchors/400.snap")).unwrap();
+    let (held, set_aside) = history.held_and_set_aside();
+    let anchors = |ranges: Vec<StateRange>| ranges.iter().map(|r| r.anchor).collect::<Vec<_>>();
+    assert_eq!(anchors(set_aside), [100], "another reducer's");
+    assert_eq!(
+        anchors(held),
+        [200, 300, 400],
+        "this build's, damaged (the read says so) and missing"
+    );
 }
 
 /// The ranges are split by their anchors' headers: another reducer's is set aside, and one that is damaged is held, for
@@ -292,11 +298,10 @@ fn a_misnamed_anchor_is_damage_in_the_listing_and_the_query_alike() {
     )
     .unwrap();
     let history = history(dir.path());
-    assert!(!history.reads_anchor(100), "another reducer's");
-    assert!(
-        history.reads_anchor(150),
-        "misnamed: damage, which is listed"
-    );
+    let (held, set_aside) = history.held_and_set_aside();
+    let anchors = |ranges: Vec<StateRange>| ranges.iter().map(|r| r.anchor).collect::<Vec<_>>();
+    assert_eq!(anchors(set_aside), [100], "another reducer's");
+    assert_eq!(anchors(held), [150], "misnamed: damage, which is listed");
     let error = history.state_at(160, Some(0)).unwrap_err();
     assert!(error.other_reducer().is_none(), "{error}");
 }

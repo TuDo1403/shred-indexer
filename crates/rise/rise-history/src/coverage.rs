@@ -123,7 +123,7 @@ impl Coverage {
     /// before the block after it, so a gap ends it. It is cut at the block before the first stop after the
     /// anchor, and at the block before the next anchor. An anchor the log does not follow is a range of one
     /// block.
-    pub fn state_ranges(&self, log: &[(u64, u64)]) -> Vec<StateRange> {
+    pub(crate) fn state_ranges(&self, log: &[(u64, u64)]) -> Vec<StateRange> {
         self.anchors
             .iter()
             .enumerate()

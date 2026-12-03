@@ -221,13 +221,13 @@ impl<D: Dapp> History<D> {
     /// range one this build sets aside. An anchor that is damaged or missing is `true`, though nothing can be read from
     /// it: it is no refusal of this build's, and a query in its range says what is wrong. From the header alone, for a
     /// listing made at every refresh that cannot decode each anchor.
-    pub fn reads_anchor(&self, anchor: u64) -> bool {
+    pub(crate) fn reads_anchor(&self, anchor: u64) -> bool {
         self.other_reducers_refusal(anchor).is_none()
     }
 
     /// The state ranges split by what this build does with their anchors: the ranges it has state in, and then the
-    /// ranges it sets aside because another reducer wrote their anchors (`false` of [`Self::reads_anchor`], one
-    /// header read each). A range whose anchor is damaged is held. Every lister of the ranges asks this one split, so
+    /// ranges it sets aside because another reducer wrote their anchors ([`other_reducers_refusal`], one header read
+    /// each). A range whose anchor is damaged is held. Every lister of the ranges asks this one split, so
     /// that none gives a set-aside range as one that holds state. [`Self::state_ranges`] is the log's own ranges: a
     /// start or a query that must be refused in a set-aside range reads those.
     pub fn held_and_set_aside(&self) -> (Vec<StateRange>, Vec<StateRange>) {

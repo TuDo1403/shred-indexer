@@ -98,14 +98,19 @@ pub fn anchor_of_another_reducer(dir: &Path, block: u64) {
     rise_store::write_atomic(&path, &bytes).unwrap();
 }
 
+/// Writes blocks `first ..= last` into the log directory `dir`, in segments of 100.
+pub fn write_blocks(dir: &Path, first: u64, last: u64) {
+    for from in (first..=last).step_by(100) {
+        let blocks: Vec<_> = (from..=last.min(from + 99)).map(block).collect();
+        write_segment(dir, &meta(), &blocks, 3).unwrap();
+    }
+}
+
 /// A log directory holding blocks `anchor + 1 ..= last` in segments of 100, and the anchor at `anchor`.
 pub fn log_dir(anchor_block: u64, last: u64) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     anchor(dir.path(), anchor_block);
-    for first in (anchor_block + 1..=last).step_by(100) {
-        let blocks: Vec<_> = (first..=last.min(first + 99)).map(block).collect();
-        write_segment(dir.path(), &meta(), &blocks, 3).unwrap();
-    }
+    write_blocks(dir.path(), anchor_block + 1, last);
     dir
 }
 

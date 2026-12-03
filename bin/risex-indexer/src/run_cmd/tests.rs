@@ -83,6 +83,66 @@ async fn run_starts_only_from_a_state_imported_under_its_config() {
     );
 }
 
+/// The writer's open is where a run ends on a log it cannot append to (a damaged `open.rxl`): the error holds
+/// [`CannotBegin`], which `serve` parks on, and says "starting the event log" first, which `run` exits with as it is.
+#[tokio::test]
+async fn a_log_the_writer_cannot_open_ends_the_run_with_an_error_serve_parks_on() {
+    use rise_engine::service::CannotBegin;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    std::fs::create_dir_all(&log).unwrap();
+    std::fs::write(log.join("open.rxl"), b"damaged").unwrap();
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let flag = |name: &str, path: &std::path::Path| format!("--{name}={}", path.display());
+    let Command::Run(args) = Cli::try_parse_from([
+        "x".to_owned(),
+        "run".to_owned(),
+        "--config=config/mainnet.toml".to_owned(),
+        "--ws=ws://127.0.0.1:1".to_owned(),
+        "--rpc=http://127.0.0.1:1".to_owned(),
+        flag("versions", &manifest.join("../../config/versions.toml")),
+        flag("snapshot", &dir.path().join("own.snap")),
+        flag("out-snapshot", &dir.path().join("own.snap")),
+        flag("out", &dir.path().join("out")),
+        flag("log", &log),
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("not `run`")
+    };
+    let (emitters, state) = mainnet();
+    let ctx = offline(&args, emitters);
+    rise_store::write(
+        &dir.path().join("own.snap"),
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        B256::ZERO,
+        0,
+        &state,
+    )
+    .unwrap();
+    // No log is read here: the snapshot is the start, and the writer is what fails.
+    let start = starting_state(&args, &ctx).await.unwrap();
+    let (_signal, signals) = tokio::sync::watch::channel(0u32);
+    let error = live_run(
+        &args,
+        &ctx,
+        start,
+        Arc::new(StreamStats::default()),
+        None,
+        signals,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.downcast_ref::<CannotBegin>().is_some(), "{error:#}");
+    assert!(
+        format!("{error:#}").starts_with("starting the event log: "),
+        "{error:#}"
+    );
+}
+
 /// A replay runs the monitor as a run with no flags does (`plugins::for_replay`): the shards and the wake filter
 /// `run`'s flags default to are the figures the replay reads from their owners.
 #[test]

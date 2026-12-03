@@ -21,7 +21,7 @@ use common::{
 use rise_engine::{
     recovery::{Begin, Budget, Policy, begin},
     run::RunPaths,
-    service::{DataDir, Engine, Service, ServicePhase, counted, serve},
+    service::{CannotBegin, DataDir, Engine, Service, ServicePhase, counted, serve},
 };
 use rise_history::{Stop, record_stop};
 use rise_source::{Block, BlockSource, SourceError};
@@ -298,7 +298,10 @@ impl Engine for Fixture {
                 () = past.notified() => {}
             }
         };
-        let log = rise_log::spawn(common::log_config(&self.data.0)).unwrap();
+        // As the real engine opens it: an error here is one a restart meets again.
+        let log = rise_log::spawn(common::log_config(&self.data.0)).map_err(|error| {
+            eyre::Report::new(error).wrap_err(CannotBegin("starting the event log"))
+        })?;
         let report = common::run_started(
             &paths,
             start,
@@ -1003,4 +1006,33 @@ async fn an_own_snapshot_that_cannot_be_read_parks_leading_with_it() {
     );
     assert!(why.starts_with(&lead), "{why}");
     assert!(run.imports.lock().unwrap().is_empty());
+}
+
+/// An error of the writer's open (a damaged `open.rxl`) is one a restart meets again, so `serve` parks with it as the
+/// reason, as for a start it cannot decide, and does not end the process with it into a restart loop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_open_segment_parks_with_the_error_of_the_writers_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(first.imports.lock().unwrap().len(), 1);
+    std::fs::write(dir.path().join("log").join("open.rxl"), b"damaged").unwrap();
+
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let (code, second) = start_of(dir.path(), blocks(6), clean_import(), OFF, move |s| {
+        *slot.lock().unwrap() = Some(s.phase());
+    })
+    .await;
+    assert_eq!(code, 0);
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked: {:?}", second.service.phase())
+    };
+    assert!(
+        why.starts_with("the run cannot begin: starting the event log: "),
+        "{why}"
+    );
+    // The run was begun from the state on disk, and never imported.
+    assert_eq!(*second.runs.lock().unwrap(), [START + 3]);
+    assert!(second.imports.lock().unwrap().is_empty());
 }

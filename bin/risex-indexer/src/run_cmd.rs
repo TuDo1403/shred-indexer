@@ -16,6 +16,7 @@ use rise_engine::{
     host::BATCH,
     run::RunOptions,
     serve::{ListenerGuard, serve_on_thread},
+    service::CannotBegin,
     status::{HealthLimits, Status},
 };
 use rise_plugin::Partition;
@@ -282,7 +283,7 @@ pub(crate) async fn live_run(
                 queue: usize::try_from(args.log_queue)?,
                 level: rise_log::DEFAULT_LEVEL,
             })
-            .wrap_err("starting the event log")
+            .wrap_err(CannotBegin("starting the event log"))
         })
         .transpose()?;
     let exact = match (&args.layout, &args.roots) {

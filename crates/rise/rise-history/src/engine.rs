@@ -309,12 +309,14 @@ impl<D: Dapp> History<D> {
             .map_err(|error| HistoryError::Anchor {
                 path: path.clone(),
                 why: error.to_string(),
+                store: Some(error),
             })?;
         // Anchors come from the file names, so a copied file would start the range with another block's state.
         if header.block != range.anchor {
             return Err(HistoryError::Anchor {
                 path,
                 why: format!("its header is of block {}", header.block),
+                store: None,
             });
         }
         Ok(End {

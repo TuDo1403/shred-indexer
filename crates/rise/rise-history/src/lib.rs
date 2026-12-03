@@ -96,6 +96,10 @@ pub enum HistoryError {
         path: PathBuf,
         /// What is wrong with it.
         why: String,
+        /// The store's refusal, when the file was read and the store refused it: what tells another reducer's
+        /// anchor from a damaged one ([`HistoryError::other_reducer`]). `None` when the refusal is not the
+        /// store's: the header names another block, or the block has a different anchor.
+        store: Option<StoreError>,
     },
     /// `coverage.json` does not parse. Its stops cannot be guessed, so it is not replaced silently.
     #[error("{}: {why}", path.display())]
@@ -105,4 +109,21 @@ pub enum HistoryError {
         /// What is wrong with it.
         why: String,
     },
+}
+
+impl HistoryError {
+    /// The store's refusal of a snapshot that another reducer wrote, when this error is that: an anchor this
+    /// build does not read, because the state it holds may mean something else. It is no damage, and a walker of the
+    /// state ranges can only set its range aside. A checksum, a file cut short, a header of another block and a disk
+    /// error are damage, and are `None`.
+    #[must_use]
+    pub const fn other_reducer(&self) -> Option<&StoreError> {
+        match self {
+            Self::Store(error)
+            | Self::Anchor {
+                store: Some(error), ..
+            } if matches!(error, StoreError::Reducer { .. }) => Some(error),
+            _ => None,
+        }
+    }
 }

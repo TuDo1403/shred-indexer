@@ -5,8 +5,8 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::{RELEASE, anchor, history, log_dir};
-use rise_history::{CheckVerdict, History};
+use common::{RELEASE, anchor, anchor_of_another_reducer, history, log_dir};
+use rise_history::{CheckVerdict, History, HistoryError};
 
 /// Anchor to the block of its marker, whichever build wrote it.
 fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
@@ -121,4 +121,70 @@ fn a_history_made_from_a_reader_is_the_one_open_makes() {
     .unwrap();
     assert_eq!(made.state_ranges(), history(dir.path()).state_ranges());
     assert_eq!(made.state_at(240, None).unwrap().state, 140);
+}
+
+/// What `state_at` says of block 150 over the anchor at 100, which `spoil` has made as it likes.
+fn why_not(spoil: impl FnOnce(&std::path::Path)) -> HistoryError {
+    let dir = log_dir(100, 250);
+    spoil(dir.path());
+    history(dir.path()).state_at(150, None).unwrap_err()
+}
+
+/// Another reducer's anchor is told from damage by the store's own refusal, which the error carries: a walker that
+/// sets the range aside must not set aside a range whose anchor is damaged.
+#[test]
+fn only_an_anchor_another_reducer_wrote_is_another_reducers() {
+    let other = why_not(|dir| anchor_of_another_reducer(dir, 100));
+    assert!(other.other_reducer().is_some(), "{other}");
+
+    for what in [
+        "a checksum",
+        "a file cut short",
+        "not a snapshot",
+        "a disk error",
+    ] {
+        let error = why_not(|dir| {
+            let path = dir.join("anchors/100.snap");
+            let mut bytes = std::fs::read(&path).unwrap();
+            match what {
+                "a checksum" => *bytes.last_mut().unwrap() ^= 0xff,
+                "a file cut short" => bytes.truncate(8),
+                "not a snapshot" => bytes = b"junk".to_vec(),
+                _ => {
+                    std::fs::remove_file(&path).unwrap();
+                    std::fs::create_dir(&path).unwrap();
+                }
+            }
+            if path.is_file() {
+                std::fs::write(&path, bytes).unwrap();
+            }
+        });
+        assert!(
+            matches!(error, HistoryError::Anchor { .. }),
+            "{what}: {error}"
+        );
+        assert!(error.other_reducer().is_none(), "{what}: {error}");
+    }
+
+    // A header of another block is the log's refusal, not the store's, whoever wrote the file.
+    let dir = log_dir(100, 250);
+    std::fs::copy(
+        dir.path().join("anchors/100.snap"),
+        dir.path().join("anchors/150.snap"),
+    )
+    .unwrap();
+    let copied = history(dir.path()).state_at(160, Some(0)).unwrap_err();
+    assert!(copied.other_reducer().is_none(), "{copied}");
+
+    // Nothing but the store's refusal of a reducer is one, wherever it surfaces.
+    let refused = rise_store::StoreError::Reducer {
+        found: "a".to_owned(),
+        expected: "b".to_owned(),
+    };
+    assert!(HistoryError::Store(refused).other_reducer().is_some());
+    assert!(
+        HistoryError::Store(rise_store::StoreError::Checksum)
+            .other_reducer()
+            .is_none()
+    );
 }

@@ -88,6 +88,16 @@ pub fn anchor(dir: &Path, block: u64) {
     rise_store::write_atomic(&path, &bytes).unwrap();
 }
 
+/// Writes the anchor of block `block` as a build whose state means something else wrote it: the part of its
+/// reducer string after the `+` differs, so this build's `read_compatible` refuses it.
+pub fn anchor_of_another_reducer(dir: &Path, block: u64) {
+    let path = dir.join(format!("anchors/{block}.snap"));
+    let bytes = rise_store::encode("0.1.0+other", 1, block, B256::ZERO, 0, &0u64)
+        .unwrap()
+        .1;
+    rise_store::write_atomic(&path, &bytes).unwrap();
+}
+
 /// A log directory holding blocks `anchor + 1 ..= last` in segments of 100, and the anchor at `anchor`.
 pub fn log_dir(anchor_block: u64, last: u64) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

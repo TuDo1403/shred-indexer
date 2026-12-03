@@ -93,18 +93,12 @@ impl Unusable {
     }
 }
 
-/// Whether a history that cannot give a state fails on an anchor of another reducer: the anchor is read again to
-/// tell, since the error carries only its text.
-fn other_reducer<D: Dapp>(error: &HistoryError) -> Option<Unusable> {
-    match error {
-        HistoryError::Store(error) => Unusable::of(error, false),
-        HistoryError::Anchor { path, .. } => {
-            rise_store::read_compatible::<D::State>(path, &D::reducer_version())
-                .err()
-                .and_then(|error| Unusable::of(&error, false))
-        }
-        _ => None,
-    }
+/// Whether a history that cannot give a state fails on an anchor of another reducer, which is no damage
+/// ([`HistoryError::other_reducer`] is the one rule).
+fn other_reducer(error: &HistoryError) -> Option<Unusable> {
+    error
+        .other_reducer()
+        .and_then(|error| Unusable::of(error, false))
 }
 
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory the writer has not opened as a log
@@ -222,7 +216,7 @@ pub fn locate<D: Dapp>(
     let history = log.and_then(|dir| {
         open_history::<D>(dir, labels).unwrap_or_else(|error| {
             warn!(dir = %dir.display(), %error, "the event log cannot be read for a start");
-            match other_reducer::<D>(&error) {
+            match other_reducer(&error) {
                 Some(found) => other = other.take().or(Some(found)),
                 None => failed = Some(error.to_string()),
             }
@@ -244,7 +238,7 @@ pub fn locate<D: Dapp>(
         Err(HistoryError::NoState { .. }) => None,
         Err(error) => {
             warn!(%error, "the event log cannot give a state to start from");
-            match other_reducer::<D>(&error) {
+            match other_reducer(&error) {
                 Some(found) => other = other.take().or(Some(found)),
                 None => failed = Some(error.to_string()),
             }

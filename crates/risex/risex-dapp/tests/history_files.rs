@@ -76,7 +76,7 @@ fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revis
     rewritten_by(&src, "0.1.0+contracts-v0.1.30+state-3");
     let log = dir.path().join("log");
     let error = add_anchor::<Risex>(&log, &src).unwrap_err();
-    let HistoryError::Anchor { path, why } = &error else {
+    let HistoryError::Anchor { path, why, .. } = &error else {
         panic!("{error}")
     };
     assert_eq!(path, &src);

@@ -125,22 +125,26 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError>
 /// has one is refused unless it is the same bytes: an anchor is never rewritten. The whole state is decoded
 /// though only the header is kept, which is what finds bytes left after the state.
 pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
-    let refused = |why: String| HistoryError::Anchor {
+    let refused = |why: String, store| HistoryError::Anchor {
         path: snapshot.to_path_buf(),
         why,
+        store,
     };
     let bytes = fs::read(snapshot)?;
     let (header, _) = rise_store::read_compatible::<D::State>(snapshot, &D::reducer_version())
-        .map_err(|e| refused(e.to_string()))?;
+        .map_err(|e| refused(e.to_string(), Some(e)))?;
     let kept = anchor_path(dir, header.block);
     match fs::read(&kept) {
         Ok(existing) if existing == bytes => return Ok(header.block),
         Ok(_) => {
-            return Err(refused(format!(
-                "block {} already has a different anchor, {}",
-                header.block,
-                kept.display()
-            )));
+            return Err(refused(
+                format!(
+                    "block {} already has a different anchor, {}",
+                    header.block,
+                    kept.display()
+                ),
+                None,
+            ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),

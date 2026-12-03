@@ -53,7 +53,8 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
         tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
             .await??;
     emit_report(&report, args.out.as_deref())?;
-    // The one pass of a script: the event index it built is in the report, and a part that failed (the inexact pass, or the newest anchor's registry) is why it exits 1.
+    // The one pass of a script: the event index it built is in the report, and a part that failed (the inexact pass,
+    // or the newest anchor's registry) is why it exits 1.
     Ok(if once && report.failed() {
         ExitCode::FAILURE
     } else {

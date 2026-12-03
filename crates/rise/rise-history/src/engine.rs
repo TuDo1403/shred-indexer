@@ -191,9 +191,9 @@ impl<D: Dapp> History<D> {
             .filter(|error| error.other_reducer().is_some())
     }
 
-    /// Whether the anchor of block `anchor` is not one that another reducer wrote, from its header alone: for a listing of
-    /// the ranges that have state, which is made at every refresh and cannot decode each anchor. An anchor that is
-    /// damaged is listed: a query in its range says so.
+    /// Whether the anchor of block `anchor` is not one that another reducer wrote, from its header alone: for a
+    /// listing of the ranges that have state, which is made at every refresh and cannot decode each anchor. An anchor
+    /// that is damaged is listed: a query in its range says so.
     pub fn reads_anchor(&self, anchor: u64) -> bool {
         self.set_aside(anchor).is_none()
     }
@@ -321,7 +321,8 @@ impl<D: Dapp> History<D> {
             .map(Arc::clone);
         // The state is copied here, with the lock let go.
         let cached = found.map(Arc::unwrap_or_clone);
-        // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range does.
+        // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range
+        // does.
         if let Some(refused) = self.set_aside(range.anchor) {
             return cached.ok_or(refused);
         }

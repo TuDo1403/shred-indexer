@@ -37,13 +37,14 @@ values file leaves it out while the sidecar is on.
 Where the indexer keeps its data (`DATA__DIR`), for the three places that must agree with it: the indexer's volume mount,
 the `index` container's volume mount and its `--log`, which is this directory plus `/log`. The `env` entry of that name
 in the values file, which the owner keeps in argocd, is the one place it is written: there is no default and no key of
-its own here. Rendering fails with this message when a values file leaves it out. With a `--log` that is not the
+its own here, and it is a `value`, not a `from:` (the template cannot read a secret or a config map). Rendering fails with
+these messages when a values file leaves it out or gives it by `from:`. With a `--log` that is not the
 indexer's, the `index` container waits for ever for a log that is never opened (IndexStalled pages it), and a mount that
 is not `DATA__DIR` puts the state off the volume, lost at the pod's restart.
 */}}
 {{- define "data_dir" -}}
 {{- $dir := "" -}}
-{{- range .Values.env }}{{ if eq .name "DATA__DIR" }}{{ $dir = .value }}{{ end }}{{ end -}}
+{{- range .Values.env }}{{ if eq .name "DATA__DIR" }}{{ if .from }}{{ fail "env DATA__DIR is given by `from:`, which names a secret or a config map key, not a path: write the path as its `value`, since the volume mounts and the index container's --log are rendered from it" }}{{ end }}{{ $dir = .value }}{{ end }}{{ end -}}
 {{- required "env has no DATA__DIR entry: it is where the indexer writes, and the volume is mounted there; it belongs in values.mainnet.yaml, which the owner keeps in argocd" $dir -}}
 {{- end -}}
 

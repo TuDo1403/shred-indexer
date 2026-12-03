@@ -1002,3 +1002,84 @@ fn a_snapshot_inside_a_range_whose_anchor_is_damaged_is_not_offered_and_not_refu
     );
     assert_eq!(refused, None);
 }
+
+/// The listed config's snapshot at exactly the log's last block, inside the range of an anchor of the old config, is
+/// refused like one below it: nothing replays, but the old anchor's range would run on through the run's blocks.
+#[test]
+fn a_snapshot_of_the_new_config_at_the_logs_last_block_inside_an_old_anchors_range_is_refused() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 120, &state_with_dai());
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let (found, refused) = locate(Some(&own), Some(log.path()), &listed).unwrap();
+    assert!(
+        found.is_none(),
+        "started from block {:?}",
+        found.map(|start| (start.header.block, start.from))
+    );
+    let Some(Unusable::Config {
+        own: true,
+        block: 120,
+        why,
+    }) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    assert!(
+        why.contains("100") && why.contains(&DAI.to_string()),
+        "{why}"
+    );
+    assert_eq!(anchors(log.path()), [100]);
+}
+
+/// The import that an anchor of another reducer at its block refused is kept as `state.snap`; the anchor is moved
+/// aside, as the error says, and the next start does what the manual says: the snapshot lies inside the old anchor's
+/// range and is refused, so `serve` imports again, and that import is registered as the anchor.
+#[test]
+fn an_import_refused_for_an_anchor_at_its_block_is_made_again_once_the_anchor_is_moved_aside() {
+    let log = history();
+    let anchor = log.path().join("anchors").join("120.snap");
+    let b = block(120);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    rise_store::write(&anchor, other, 4153, 120, b.hash, b.timestamp, &state()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.snap");
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let save = || {
+        save_and_start(
+            state_with_dai(),
+            ImportReport::default(),
+            import_at(120),
+            &out,
+            Some(log.path()),
+        )
+    };
+    assert!(save().is_err());
+    fs::rename(&anchor, dir.path().join("120.snap.aside")).unwrap();
+    // The next start: the kept import is inside the range of the old config's anchor, so it is refused.
+    let (found, refused) = locate(Some(&out), Some(log.path()), &listed).unwrap();
+    assert!(found.is_none());
+    assert!(
+        matches!(
+            refused,
+            Some(Unusable::Config {
+                own: true,
+                block: 120,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    // And the import made again is registered.
+    let (start, _) = save().unwrap();
+    assert_eq!((start.header.block, start.from), (120, StartFrom::Import));
+    assert_eq!(anchors(log.path()), [100, 120]);
+    let (found, refused) = locate(Some(&out), Some(log.path()), &listed).unwrap();
+    assert_eq!(
+        found.map(|start| (start.header.block, start.from)),
+        Some((120, StartFrom::Own))
+    );
+    assert_eq!(refused, None);
+}

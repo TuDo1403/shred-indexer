@@ -310,21 +310,21 @@ pub fn locate<D: Dapp>(
         .map(History::<D>::state_ranges)
         .unwrap_or_default();
     let in_a_range = |block: u64| ranges.iter().any(|r| r.anchor <= block && block <= r.last);
-    // The own snapshot wins a tie and anything newer than the log's state, which ends the last range: it is known to
-    // from its block alone, so the log is not asked for a state (a replay of the log's tail) and no anchor is read.
-    let reach = ranges.last().map(|range| range.last);
-    let own_ahead = held
-        .as_ref()
-        .is_some_and(|(header, _)| reach.is_none_or(|last| header.block >= last));
-    // An own snapshot that history is not offered is not the log's: it is refused, and the choice is made without it.
+    // An own snapshot inside a range, the log's last block included, counts only if the range's anchor fits: a snapshot
+    // that does not is not the log's, and the choice is made without it.
     let mut own_refused = None;
-    if !own_ahead
-        && let (Some(history), Some(snapshot)) = (&history, &held)
+    if let (Some(history), Some(snapshot)) = (&history, &held)
         && let Err(refused) = offer_to_history(history, &ranges, snapshot, &fits)
     {
         own_refused = Some(refused);
         held = None;
     }
+    // The own snapshot wins a tie and anything newer than the log's state, which ends the last range: its block says
+    // so, and the log is not asked for a state (a replay of its tail).
+    let reach = ranges.last().map(|range| range.last);
+    let own_ahead = held
+        .as_ref()
+        .is_some_and(|(header, _)| reach.is_none_or(|last| header.block >= last));
     let reached =
         history
             .as_ref()

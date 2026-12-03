@@ -1208,7 +1208,7 @@
    "type": "timeseries",
    "title": "History service serving",
    "id": 39,
-   "description": "1 once the history service answers requests, 0 while it waits to open the log (every request is `503 starting`): after a start it waits for the writer to open the log (the import, under four minutes) and for the `index` process to make the store. HistoryNotServing fires on 0 for 15 minutes. No series: the process has no history service (API__LISTEN is unset).",
+   "description": "1 once the history service answers requests, 0 while its port refuses them (every request is `503 starting`): after a start it waits for the writer to open the log (the import, under four minutes) and for the `index` process to make the store, and a refresher thread that did not start leaves it at 0 until a restart. HistoryNotServing fires on 0 for 15 minutes. No series: the process has no history service (API__LISTEN is unset).",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

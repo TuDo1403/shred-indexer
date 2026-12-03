@@ -10,9 +10,7 @@ metadata:
 spec:
   selector:
     matchLabels:
-      {{- range $key, $value := .Values.serviceMonitor.matchLabels }}
-      {{ $key }}: {{ $value }}
-      {{- end }}
+      app: {{ .Values.name }}
   endpoints:
   - port: {{ include "metrics_port_name" . }}
     interval: {{ include "monitor_interval" . | quote }}

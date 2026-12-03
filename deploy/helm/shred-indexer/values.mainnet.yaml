@@ -72,8 +72,6 @@ env:
 # This file owns the scrape interval and path, for both endpoints (the indexer's and the `index` container's): the
 # templates have no default for them, and `helm template` fails with a message without them.
 serviceMonitor:
-  matchLabels:
-    app: shred-indexer
   endpoint:
     path: /metrics
     interval: 10s

@@ -138,11 +138,12 @@ groups:
         for: 15m
         annotations:
           summary: "The index builder has finished no pass and covered no new block for an hour while segments were being sealed, with its process up: it is hung or its thread is gone (both passes of a rebuild cover new blocks as they go, so a long rebuild is not this). Take a stack of the `index` container (or of the indexer with INDEX__ENABLED=true), then restart it: the index is derived, and the next start resumes what is missing. docs/operations.md section 10."
-      # The history port answers `503 starting` until the service has opened the log: once the writer has opened it (after
-      # the start's import, under four minutes on the public endpoint) and the `index` process has made the store. The
-      # open itself took 0.9 s in the measured case (a log of 19,000 one-block segments beside a small index; what the
-      # index's size adds is not measured, docs/operations.md section 2), and a failed one is tried again at most 60 s
-      # apart. `for: 15m` is that import and a retry with 10 minutes to spare, and it counts from the first scrape of the
+      # The history port answers `503 starting` until the service has opened the log: once the writer has opened it
+      # (after the start's import, under four minutes on the public endpoint) and the `index` process has made the
+      # store, which it does at its first pass after that (within its `--idle`, 60 s). The open itself took 0.9 s in the
+      # measured case (a log of 19,000 one-block segments beside a small index; what the index's size adds is not
+      # measured, docs/operations.md section 2), and a failed one is tried again at most 60 s apart. `for: 15m` is that
+      # import, that first pass and a retry with 9 minutes to spare, and it counts from the first scrape of the
       # process, which already says 0, so a service that has not opened 15 minutes after its start pages and one that
       # opens within them does not. The gauge is published only where `API__LISTEN` is set: an indexer with no history
       # service has no series, and the rule does not fire for it. It resolves at the first scrape after the service

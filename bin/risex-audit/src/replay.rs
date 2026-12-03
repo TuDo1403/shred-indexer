@@ -151,6 +151,23 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    // The recorded window is read before the imports, which take minutes: a block missing from `--dir` costs
+    // nothing then.
+    let mut source = FileSource::new(&args.dir);
+    let (mut txs, mut end_timestamp) = (Vec::new(), 0);
+    for number in args.from..=args.to {
+        let block = source
+            .block(number)
+            .await
+            .wrap_err("reading a recorded block")?;
+        end_timestamp = block.timestamp;
+        txs.extend(
+            block
+                .txs
+                .into_iter()
+                .map(|tx| (number, block.timestamp, tx)),
+        );
+    }
     let import = |block: u64| {
         let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(block));
         let users = user_count(&mut storage, &import_ctx)?;
@@ -203,22 +220,6 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
             start,
         );
         projections.extend(rows.await?);
-    }
-
-    let mut source = FileSource::new(&args.dir);
-    let (mut txs, mut end_timestamp) = (Vec::new(), 0);
-    for number in args.from..=args.to {
-        let block = source
-            .block(number)
-            .await
-            .wrap_err("reading a recorded block")?;
-        end_timestamp = block.timestamp;
-        txs.extend(
-            block
-                .txs
-                .into_iter()
-                .map(|tx| (number, block.timestamp, tx)),
-        );
     }
 
     let (mut verdicts, mut failures, mut mark_errors) = (Vec::new(), Vec::new(), Vec::new());

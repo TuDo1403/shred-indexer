@@ -447,3 +447,22 @@ async fn a_window_that_ends_before_it_starts_is_refused() {
     assert_eq!(error.to_string(), "--from 10 is after --to 9");
     assert!(!dir.path().join("out").exists());
 }
+
+/// A block missing from `--dir` is found before the start state is imported: the node is never reached here, so an
+/// import first would fail on that instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_missing_from_the_window_is_found_before_the_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("recorded")).unwrap();
+    let args = ReplayArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        ..window(5, 6, dir.path())
+    };
+    let said = format!("{:#}", run(args).await.unwrap_err());
+    assert!(said.contains("reading a recorded block"), "{said}");
+}

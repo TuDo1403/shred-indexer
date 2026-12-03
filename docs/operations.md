@@ -612,8 +612,8 @@ one reads: the range of such an anchor has no state for this build, and is not a
 at every point, also at one the index's history tables hold (their values are the old revision's, which this build does not stand
 behind), and `covered` and `/v1/status` do not list the range. So after a revision release, history before the release answers `not_covered`
 until its range is anchored again and its index rebuilt (below). The index builder, `risex-audit history snapshots` and `backfill --replay` decide it from the
-anchor's header, without looking into the range, say it once with one `warn` (`the range of this anchor is set aside: another reducer wrote
-it, ...`, one text for the three, to which the builder's seed adds what it costs there, that the addresses of that anchor's registry come from
+anchor's header, without looking into the range, say it once with one `warn` (`a range whose anchor another reducer wrote is set aside: nothing
+is built in it ...`, one text for the three, to which the builder's seed adds what it costs there, that the addresses of that anchor's registry come from
 events only; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
 those as usual (the first start of the release imports the chain's state, which it registers as an anchor of the new revision, so the
 blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once` exits 0 over it. A

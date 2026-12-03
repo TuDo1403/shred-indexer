@@ -14,6 +14,10 @@ services:
       APP_ENV: ${APP_ENV:-mainnet}
       RPC__HTTP_URL: ${RISEX_RPC}
       RPC__WS_URL: ${RISEX_WS}
+      # /data is written four times in this file: here, the `state:/data` mount of each service and the `index` service's
+      # `--log=/data/log`. A YAML alias stands for a whole value, and the mount and the flag join the path to more text,
+      # so they stay literal: change all four together, or the builder waits for ever for a log the indexer never opens
+      # (IndexStalled pages that).
       DATA__DIR: /data
       # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
       FEED__PATH: /feed/updates.ring

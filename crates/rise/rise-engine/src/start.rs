@@ -121,15 +121,13 @@ fn open_history<D: Dapp>(
     History::open(log, labels).map(Some)
 }
 
-/// The last block the log in `log` gives a state at, which [`locate`] starts from when nothing newer is on disk: the
-/// end of the last state range ([`History::latest`] replays to it). `None` for a directory that is no log, or a log
-/// with no state range. It reads no state, so an anchor of another reducer or config does not matter to it.
+/// The last block the log in `log` gives a state at, which [`locate`] starts from when nothing newer is on disk
+/// ([`History::last_state_block`]). `None` for a directory that is no log, or a log with no state range.
 pub fn reach<D: Dapp>(
     log: &Path,
     labels: &'static [&'static str],
 ) -> Result<Option<u64>, HistoryError> {
-    Ok(open_history::<D>(log, labels)?
-        .and_then(|history| history.state_ranges().last().map(|range| range.last)))
+    Ok(open_history::<D>(log, labels)?.and_then(|history| history.last_state_block()))
 }
 
 /// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,
@@ -220,6 +218,7 @@ fn read_own<D: Dapp>(
 fn offer_to_history<D: Dapp>(
     history: &History<D>,
     ranges: &[StateRange],
+    reach: u64,
     (header, state): &(Header, D::State),
     fits: &impl Fn(&D::State) -> Result<(), String>,
 ) -> Result<(), Unusable> {
@@ -229,7 +228,6 @@ fn offer_to_history<D: Dapp>(
     else {
         return Ok(());
     };
-    let reach = ranges.last().map_or(range.last, |last| last.last);
     let reason = match history.state_at(range.anchor, None) {
         Ok(at) => match fits(&at.state) {
             Ok(()) => {
@@ -312,19 +310,19 @@ pub fn locate<D: Dapp>(
         .as_ref()
         .map(History::<D>::state_ranges)
         .unwrap_or_default();
+    let reach = history.as_ref().and_then(History::<D>::last_state_block);
     let in_a_range = |block: u64| ranges.iter().any(|r| r.anchor <= block && block <= r.last);
     // An own snapshot inside a range, the log's last block included, counts only if the range's anchor fits: a snapshot
     // that does not is not the log's, and the choice is made without it.
     let mut own_refused = None;
-    if let (Some(history), Some(snapshot)) = (&history, &held)
-        && let Err(refused) = offer_to_history(history, &ranges, snapshot, &fits)
+    if let (Some(history), Some(snapshot), Some(reach)) = (&history, &held, reach)
+        && let Err(refused) = offer_to_history(history, &ranges, reach, snapshot, &fits)
     {
         own_refused = Some(refused);
         held = None;
     }
     // The own snapshot wins a tie and anything newer than the log's state, which ends the last range: its block says
     // so, and the log is not asked for a state (a replay of its tail).
-    let reach = ranges.last().map(|range| range.last);
     let own_ahead = held
         .as_ref()
         .is_some_and(|(header, _)| reach.is_none_or(|last| header.block >= last));

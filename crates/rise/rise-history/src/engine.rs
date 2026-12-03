@@ -497,12 +497,18 @@ impl<D: Dapp> History<D> {
         })
     }
 
-    /// The newest state history can reach: the end of the last state range.
+    /// The last block the log gives a state at: the end of the last state range, or `None` when no anchor starts one.
+    /// It reads no state, so an anchor another reducer wrote does not matter to it. It is what [`Self::latest`] replays
+    /// to, and the one value that a start (`rise_engine::start`) and an import's guard against a node behind the log
+    /// (`refuse_behind_the_log` in the indexer) take as the log's end: they must agree with `latest`, so they ask here.
+    pub fn last_state_block(&self) -> Option<u64> {
+        self.state_ranges().last().map(|range| range.last)
+    }
+
+    /// The newest state history can reach: the state at [`Self::last_state_block`].
     pub fn latest(&self) -> Result<StateAt<D::State>, HistoryError> {
         let last = self
-            .state_ranges()
-            .last()
-            .map(|range| range.last)
+            .last_state_block()
             .ok_or_else(|| HistoryError::NoState {
                 block: 0,
                 why: "the log directory has no anchor".to_owned(),

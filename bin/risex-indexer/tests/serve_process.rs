@@ -284,10 +284,11 @@ fn the_builder_indexes_a_segment_sealed_while_serving() {
     assert_eq!(service.figures().index_passes, 0);
 
     seal(dir.path(), 101, 110);
+    // The covered block moves as the event pass indexes the range, before the pass ends and is counted.
     wait_for("the first pass", || {
-        service.figures().index_covered_block == 110
+        let figures = service.figures();
+        figures.index_covered_block == 110 && figures.index_passes >= 1
     });
-    assert!(service.figures().index_passes >= 1);
     assert_eq!(service.figures().index_failures, 0);
     seal(dir.path(), 111, 120);
     wait_for("the second segment", || {

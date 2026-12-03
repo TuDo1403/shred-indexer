@@ -146,10 +146,10 @@ pub fn build_index(
     build_index_with(index, log, stop, &mut None, &mut |_| {})
 }
 
-/// [`build_index`] that calls `progress` after each batch the inexact pass writes, once the event pass has
-/// taken the segments sealed meanwhile and before `stop` is looked at. The inexact pass of a long rebuild
-/// then shows how far the index has come (`progress` may read the store's coverage), and ends within a batch
-/// of a stop.
+/// [`build_index`] that calls `progress` after each range the event pass indexes and after each batch the inexact pass
+/// writes, once that pass has taken the segments sealed meanwhile and before `stop` is looked at. A long rebuild, in
+/// either pass, then shows how far the index has come (`progress` may read the store's coverage), and ends within a
+/// range or a batch of a stop.
 ///
 /// `kept` is the listing of `log` that a service keeps between its calls (`serve` makes one at each of its passes):
 /// a pass refreshes it, which reads the head of a segment only when it is new or replaced, and a pass that finds
@@ -171,7 +171,7 @@ pub fn build_index_with(
     }
     seed_from_anchor(index, log, &mut report)?;
     let reader = listed(log, kept)?;
-    let sealed = index_sealed(index, reader, stop, &mut report)?;
+    let sealed = index_sealed(index, reader, stop, &mut report, &mut *progress)?;
     if stop.load(Ordering::Relaxed) {
         return Ok(finish(index, &sealed, report, started));
     }
@@ -228,7 +228,9 @@ impl Pass<'_> {
         let before = report.blocks;
         if new {
             self.seen =
-                index_sealed(index, &now, self.stop, report).map_err(InexactError::EventPass)?;
+                // The batch this catch-up serves reports after it, so the catch-up's own ranges do not.
+                index_sealed(index, &now, self.stop, report, &mut |_| {})
+                    .map_err(InexactError::EventPass)?;
         }
         self.latest = Some(now);
         Ok(new.then(|| report.blocks - before))
@@ -249,13 +251,15 @@ fn listed<'a>(log: &Path, kept: &'a mut Option<Reader>) -> Result<&'a Reader, In
     Ok(kept.insert(reader))
 }
 
-/// The event pass: indexes every sealed range of the listing `reader` that the store lacks, oldest first, looking
-/// at `stop` between ranges. Returns the sealed segments the listing holds. An idle pass reads nothing.
+/// The event pass: indexes every sealed range of the listing `reader` that the store lacks, oldest first, calling
+/// `progress` after each and looking at `stop` before the next. Returns the sealed segments the listing holds. An idle
+/// pass reads nothing.
 fn index_sealed(
     index: &Index,
     reader: &Reader,
     stop: &AtomicBool,
     report: &mut BuildReport,
+    progress: &mut dyn FnMut(&Index),
 ) -> Result<Vec<(u64, u64)>, IndexError> {
     let sealed = reader.sealed();
     for &(first, last) in &sealed {
@@ -264,6 +268,7 @@ fn index_sealed(
                 return Ok(sealed);
             }
             index_range(index, reader, from, to, report)?;
+            progress(index);
         }
     }
     Ok(sealed)

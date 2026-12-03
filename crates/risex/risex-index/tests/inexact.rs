@@ -528,15 +528,48 @@ const fn sums(r: &BuildReport) -> [u64; 4] {
     [r.inexact_blocks, r.inexact, r.changes, r.change_bytes]
 }
 
+/// The event pass reports after each range it indexes, oldest first, so that the covered block of a long rebuild climbs
+/// before the replay begins (a log with no anchor has no replay): one call for each of three sealed segments, each
+/// seeing the event index through that segment and no further.
+#[test]
+fn the_event_pass_reports_progress_after_each_range() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (first, last) in [(101, 110), (111, 120), (121, 130)] {
+        segment(dir.path(), first, last, &[]);
+    }
+    let index = open_index(dir.path());
+    let mut covered = Vec::new();
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |index| {
+        covered.push(index.coverage(Table::Txh).expect("coverage"));
+    });
+    assert_eq!(covered, [[(101, 110)], [(101, 120)], [(101, 130)]]);
+}
+
+/// `progress` as the tests of the replay's batches count it: only the calls after a batch of `inex` was written. The
+/// event pass calls it too, for each range it indexes before the replay begins (the test above).
+fn on_batches<'a>(index: &'a Index, mut batch: impl FnMut(&Index) + 'a) -> impl FnMut(&Index) + 'a {
+    let mut written = index.coverage(Table::Inex).expect("coverage");
+    move |index| {
+        let now = index.coverage(Table::Inex).expect("coverage");
+        if now != written {
+            written = now;
+            batch(index);
+        }
+    }
+}
+
 #[test]
 fn a_stop_after_a_batch_ends_the_replay_there_and_a_resume_stores_the_same() {
     let dir = tempfile::tempdir().expect("tempdir");
     long_log(dir.path(), &[(103, 7), (2550, 9)]);
     let index = open_index(dir.path());
     let stop = AtomicBool::new(false);
-    let first = run_with(&index, dir.path(), &stop, &mut |_| {
-        stop.store(true, Ordering::Relaxed);
-    });
+    let first = run_with(
+        &index,
+        dir.path(),
+        &stop,
+        &mut on_batches(&index, |_| stop.store(true, Ordering::Relaxed)),
+    );
     assert_eq!(
         index.coverage(Table::Inex).expect("coverage"),
         [(101, 1100)]
@@ -576,7 +609,7 @@ fn a_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
     long_log(dir.path(), &[(103, 7)]);
     let index = open_index(dir.path());
     let (mut calls, mut seen) = (0, None);
-    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |index| {
+    let mut report = on_batches(&index, |index| {
         calls += 1;
         match calls {
             1 => segment(dir.path(), 2601, 2610, &[(2605, 9)]),
@@ -589,6 +622,8 @@ fn a_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
             _ => {}
         }
     });
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut report);
+    drop(report);
     // The second batch's catch-up ran before the second report: the new segment has its event index while
     // the replay has not reached the end of its own range.
     assert_eq!(seen, Some((vec![(101, 2610)], vec![(101, 2100)])));
@@ -616,7 +651,7 @@ fn an_older_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
     segment(dir.path(), 2700, 2710, &[]);
     let index = open_index(dir.path());
     let (mut calls, mut seen) = (0, None);
-    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |index| {
+    let mut report = on_batches(&index, |index| {
         calls += 1;
         match calls {
             1 => segment(dir.path(), 2601, 2699, &[]),
@@ -624,6 +659,8 @@ fn an_older_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
             _ => {}
         }
     });
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut report);
+    drop(report);
     assert_eq!(seen, Some(vec![(101, 2710)]));
 }
 
@@ -634,10 +671,15 @@ fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
     long_log(dir.path(), &[(103, 7), (2550, 9)]);
     let index = open_index(dir.path());
     let stop = AtomicBool::new(false);
-    run_with(&index, dir.path(), &stop, &mut |_| {
-        segment(dir.path(), 2601, 2610, &[]);
-        stop.store(true, Ordering::Relaxed);
-    });
+    run_with(
+        &index,
+        dir.path(),
+        &stop,
+        &mut on_batches(&index, |_| {
+            segment(dir.path(), 2601, 2610, &[]);
+            stop.store(true, Ordering::Relaxed);
+        }),
+    );
     assert_eq!(
         index.coverage(Table::Inex).expect("coverage"),
         [(101, 1100)]
@@ -652,7 +694,7 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
     long_log(dir.path(), &[(103, 7)]);
     let index = open_index(dir.path());
     let mut calls = 0;
-    let mut progress = |_: &Index| {
+    let mut progress = on_batches(&index, |_| {
         calls += 1;
         if calls == 1 {
             segment(dir.path(), 2601, 2610, &[]);
@@ -664,7 +706,7 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
             )
             .expect("rename");
         }
-    };
+    });
     let result = build_index_with(
         &index,
         dir.path(),

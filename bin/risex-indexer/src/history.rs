@@ -109,7 +109,7 @@ async fn open_when_ready(
             warn!(
                 %error,
                 "the history service cannot open the log yet; retrying, up to {} s apart",
-                LONGEST_WAIT.as_secs()
+                LONGEST_RETRY_WAIT.as_secs()
             );
         },
         &mut stopped,
@@ -145,7 +145,7 @@ fn ready(log: &Path) -> bool {
     Index::exists(&log.join(INDEX_DIR)).unwrap_or(true) && openable(log)
 }
 
-/// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
+/// The wait after a failed open starts at this and doubles up to [`LONGEST_RETRY_WAIT`]; the wait for a log that is not
 /// ready is this too.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 
@@ -157,7 +157,7 @@ const FIRST_WAIT: Duration = Duration::from_millis(500);
 /// is: on the measured figures one try per 60 s is about 0.7 % of a core. The start does not pay for it: a log that is
 /// not ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was tried and
 /// failed.
-const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(60);
 
 /// `error` without the name of the secondary store a try made, `secondary-<pid>-<n>` (`risex-index`'s `secondary_dir`):
 /// `n` counts the tries, so the same failure to make that directory (an `index/` the process may not write to) names a
@@ -176,10 +176,10 @@ fn without_try(error: &str) -> String {
 }
 
 /// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.
-/// After a failure the wait doubles up to [`LONGEST_WAIT`]. `report` gets the error when it is of a different kind than
-/// the last, which is the error without the name of the store the try made ([`without_try`]): an operator needs the
-/// first failure and each change, not a line every retry. A look at a log that is not ready starts both again: nothing
-/// was listed then, and what fails next is a new failure.
+/// After a failure the wait doubles up to [`LONGEST_RETRY_WAIT`]. `report` gets the error when it is of a different
+/// kind than the last, which is the error without the name of the store the try made ([`without_try`]): an operator
+/// needs the first failure and each change, not a line every retry. A look at a log that is not ready starts both
+/// again: nothing was listed then, and what fails next is a new failure.
 async fn retry_open<T: Send + 'static>(
     ready: impl Fn() -> bool,
     open: impl Fn() -> Result<T, String> + Clone + Send + 'static,
@@ -201,7 +201,7 @@ async fn retry_open<T: Send + 'static>(
                 last = Some(kind);
             }
             let delay = wait;
-            wait = (wait * 2).min(LONGEST_WAIT);
+            wait = (wait * 2).min(LONGEST_RETRY_WAIT);
             delay
         } else {
             (wait, last) = (FIRST_WAIT, None);

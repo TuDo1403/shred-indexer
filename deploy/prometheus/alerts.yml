@@ -120,8 +120,8 @@ groups:
           summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
       # A builder whose process is up and that makes no pass moves nothing IndexerDown reads, and is one of three things.
       # A pass that hangs, or its thread gone: no counter moves and the log says nothing. A standing builder waiting for a
-      # log the writer never opens (helm's sidecar `--log` against the indexer's `DATA__DIR`, or a mistyped path): it makes
-      # no pass and counts no failure, and its one line, the `info` `the index builder is waiting for the writer to open
+      # log the writer never opens (compose's literal `--log=/data/log` beside its `DATA__DIR`, which can differ, or a
+      # mistyped path; helm renders both from one value): it makes no pass and counts no failure, and its one line, the `info` `the index builder is waiting for the writer to open
       # the log`, names the `--log`, which must be the indexer's DATA__DIR plus `/log`. A builder whose every pass fails:
       # it counts no pass, its failures page IndexFailing with the right words (the log says why), and so this rule
       # leaves it to that one, with `unless` an `index_failures_total` increase in the hour, matched on `job` and
@@ -137,10 +137,12 @@ groups:
       # both deployments share), so that a chain halt or a parked indexer, where a rebuild's replay has nothing to catch
       # up, does not page. A rebuild never fires it while the log is written, and a pass that hangs does, in a rebuild
       # too. `for: 15m` after the window: about 1 h 15 m after a builder stops. It resolves at the first evaluation after
-      # a pass finishes, the covered block moves or a pass fails, with no window to empty. A series younger than the
-      # window is judged on the samples it has: a hang or a wait from the start of the process pages about 16 minutes
-      # after its first scrape, not after an hour, and a healthy, rebuilding or failing one does not, since its covered
-      # block moves, it counts a pass or it counts a failure within minutes. Limits: `index --idle` above about 4,500 s
+      # a pass finishes, the covered block moves or a pass fails, with no window to empty. A new series (a first start,
+      # or a new pod IP) is judged on the samples it has: a hang or a wait from the start pages about 16 minutes after its
+      # first scrape, not after an hour, and a healthy, rebuilding or failing one does not, since its covered block
+      # moves, it counts a pass or it counts a failure within minutes. A restart that keeps its series (compose's fixed
+      # target) is held quiet for the hour, by the covered block's drop to 0 and the counters' reset, and pages 1 h 15 m
+      # after it. Limits: `index --idle` above about 4,500 s
       # (the window and the 15 minutes) pages a healthy builder, since it makes one pass in that time (compose and helm use
       # 60 s); a builder that stops for less than the window is not seen; a hang while no segment is sealed is not seen
       # until one is; an event pass over a backfill below the index's coverage moves no gauge (the covered block stays the

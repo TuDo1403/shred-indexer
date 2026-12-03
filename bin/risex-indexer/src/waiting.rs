@@ -12,9 +12,10 @@ use std::{
 /// The longest period a setting may name between two runs of its work, in seconds: a day. `index --idle` (between
 /// passes), `backfill --idle` (between lists of the log) and `api --refresh-secs` (between reopenings) all end at it: a
 /// builder, a backfill or a refresher that leaves a day between runs is none anyone means, and the defaults are a
-/// minute for the first two and 2 s for the third. It is input validation: `wait` refuses by itself a period that ends
-/// past the clock's range (`u64::MAX` seconds does; where the range ends is the platform's) as its own error, so this
-/// bound is not what keeps the process from a panic.
+/// minute for the first two and 2 s for the third. It is input validation, and no setting's value is what keeps a loop
+/// from a panic: `wait`, which `index --idle` and `api --refresh-secs` go through, refuses by itself a period that ends
+/// past the clock's range (`u64::MAX` seconds does; where the range ends is the platform's) as its own error, and
+/// `backfill --idle` sleeps through tokio's `sleep`, which takes any period.
 pub const LONGEST_INTERVAL: u64 = 86_400;
 
 /// Sleeps `period`, in slices short enough to see `stop`, which it returns at once when it is set. A `period` that ends

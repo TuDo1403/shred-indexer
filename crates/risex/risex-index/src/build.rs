@@ -481,8 +481,9 @@ fn read_registry(path: &Path) -> Result<Vec<(Address, u32)>, StoreError> {
 /// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after the
 /// registrations, which events alone then never show. One batch writes the addresses and moves the entries that were
 /// pending under them. An anchor that cannot be read costs the timelines those addresses and nothing else: every pass
-/// tries it again, and says so once per call (`unreadable`): once in `index`, at every pass of `serve`'s builder. The
-/// handle remembers the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
+/// tries it again, and says so once per call (`unreadable`): at every pass of a builder that makes one pass per
+/// call, as `serve`'s and `index`'s do. The handle remembers the anchor it has read, so the passes of a service that
+/// keeps it do not read the snapshot again.
 /// An anchor another reducer wrote is set aside by its header, said once per handle, and no failure.
 fn seed_from_anchor(
     index: &Index,

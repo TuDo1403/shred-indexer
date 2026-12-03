@@ -763,6 +763,34 @@ tests:
       - eval_time: 140m
         alertname: IndexStalled
         exp_alerts: []
+  - name: IndexStalled with two builders under one job the failing one is IndexFailing's and the hung one is IndexStalled's
+    interval: 1m
+    input_series:
+      # One job, two instances that publish the builder's series: `failing` counts a failure a minute and `hung` counts
+      # nothing, and neither makes a pass. `unless on(job)` would let the failing one's increase silence the hung one.
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="failing:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="failing:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="failing:9091"}'
+        values: '0+1x150'
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="hung:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="hung:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="hung:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "hung:9091"}
+      - eval_time: 20m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "failing:9091"}
   - name: IndexStalled a builder whose passes fail until it hangs pages 1 h 15 m after its last failure, the cost its comment states
     interval: 1m
     input_series:

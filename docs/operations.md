@@ -324,7 +324,7 @@ shreds arrive (its node is behind or hung). A halted chain, with no shreds and n
 
 ## 10. The alerts (`deploy/prometheus/alerts.yml`)
 
-Each has a `for:`. What a normal start looks like: the run catches up from its snapshot, receipts are applied while
+Each has a `for:` but `ReimportedAfterStop`, a notice that fires on the import (its condition holds for the hour of its window, so a `for:` would filter nothing). A rule over a window keeps firing after the cause is fixed until the window empties of it, which each row says where it is long. What a normal start looks like: the run catches up from its snapshot, receipts are applied while
 shreds already arrive (`since_shred_seconds` is small), the account check shows 0 until the first periodic
 snapshot, and `/healthz` says `starting`.
 
@@ -334,24 +334,24 @@ snapshot, and `/healthz` says `starting`.
 | `PendingThreadStuck` (1 m) | a stack of the process; CPU | not judged before the first block from shreds |
 | `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | none: shreds arrive during catch-up; fires at once for a `--ws` that never delivers |
 | `SealedSideStalled` (1 m) | the JSON-RPC endpoint: behind or hung | none |
-| `ShredStreamGaps` (5 m) | endpoint and network | none |
-| `Rollbacks` (5 m) | the `rollback:` lines; shred and receipt sources | none |
+| `ShredStreamGaps` (5 m) | endpoint and network; it resolves up to 10 m after the last gap | none |
+| `Rollbacks` (5 m) | the `rollback:` lines; shred and receipt sources; it resolves up to 10 m after the last one | none |
 | `RunStopped`, `RunCondemned` (1 m) | section 6 | none |
 | `ServiceParked` (1 m) | `/healthz` says why; section 2 | none: a start that parks is not a normal start |
-| `ReimportedAfterStop` | the `error` line `importing the chain's state again`; the cause behind it | none; it is a notice, with no `for:` |
+| `ReimportedAfterStop` | the `error` line `importing the chain's state again`; the cause behind it; it resolves 1 h after the import, with nothing to fix | none; it is a notice, with no `for:` |
 | `SealedBacklog` (2 m) | CPU, snapshot writes | the catch-up may fill it briefly: that is why it waits 2 m |
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
-| `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |
-| `SnapshotFailures` (1 m) | disk space | none |
-| `HistorySnapshotFailures` (1 m) | disk space of `log/snapshots/`; the log line `history snapshot write failed` | none |
+| `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data`; `EventLogDropping` resolves up to 10 m after the last drop | none |
+| `SnapshotFailures` (1 m) | disk space; it resolves about 1 h after the last failure, when the window empties, so a clean log with the alert still firing is expected after a fix | none |
+| `HistorySnapshotFailures` (1 m) | disk space of `log/snapshots/`; the log line `history snapshot write failed`; it resolves about 3 h after the last failure, when the window empties (the next history snapshot is an hour away, and no metric counts a success), so a clean log with the alert still firing is expected after a fix | none |
 | `FeedFullSetFailures` (5 m, after two failures within 10 m: a full set is written every 10 sealed blocks, so one failed write is made up for by the next) | `feed_full_failures_total` rising; the `error` line `feed full set write failed` (the block and the cause): the feed's volume is full (compose's `feed` tmpfs is 2 GiB, and a ring over 1 GiB needs it larger) or not writable. Free or enlarge it; until a set is written a reader that starts late or is lapped has nothing to join from and `watch` loops on exit 1 (section 15), with `accounts_negative_equity` as the backstop. It resolves about 10 m after the last failure | none: a write due while the last still runs is skipped, not failed (`feed_full_skipped_total`) |
 | `FeedFrameLost` (1 m) | `feed_lost_total` rising; the `error` line `the feed could not carry a record`, once per run: a frame too large for the ring (an account in more than 256 markets) was replaced by a marker, every reader stops at it and exits 1, and the update is missing from what readers see. The run goes on and its state is right; the cure is in the monitor's input, not a restart. It resolves about 10 m after the last one | none: a run without `--feed` has 0 |
 | `IndexFailing` (15 m, after two failures within 2 h; not the 1 m of `HistorySnapshotFailures`: one failed pass never pages, and a lasting failure pages 15 m after its second failed pass, whether a pass takes 1 minute or 30 (one that replays a range first can); the limits are a pass over an hour and two transient failures within 2 h) | `index_failures_total` (section 8) rising at every pass: the `index` process's own, at its `--metrics` endpoint (compose and helm: port 9091, scraped beside the indexer's, whose own copy stays 0), or the indexer's with `INDEX__ENABLED=true`. The log says why (`docker compose logs index`, or the indexer's), and the effect depends on it: `the inexact pass failed` (a range's replay failed, or an anchor in it is damaged; the error names the block and the cause): `inex` and the history tables stop before it, so a state query past it replays from the nearest anchor, slower, and its `inexact` is null; `the newest anchor cannot be read` (a damaged anchor: replace it, section 17; said at every pass) or `the anchors cannot be listed` (`log/anchors/`: the disk): the timelines of the accounts the newest anchor's registry names are missing, the accounts registered before the log began are not found; `an index pass failed` (the error says) or `the index builder panicked`. It resolves about 2 h after the last failure, when the window empties of them, so a clean log with the alert still firing is expected after a fix | none: a rebuild's long inexact pass and a range set aside (section 17) are no failure, and one failed pass does not fire it |
 | `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing until a restart, as `/healthz` stays 503 |
-| `MonitorOverflows` (5 m), `MonitorDead` (1 m) | risk's: its consumer and shard queues; shard count. Other plugins' drops are on the dashboard by `plugin`, with no alert | the catch-up does not feed the monitor |
+| `MonitorOverflows` (5 m), `MonitorDead` (1 m) | risk's: its consumer and shard queues; shard count; `MonitorOverflows` resolves up to 10 m after the last drop. Other plugins' drops are on the dashboard by `plugin`, with no alert | the catch-up does not feed the monitor |
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning. With `PARTITION` replicas each raise the same alert; the rules take the maximum per `name`, `subject` and `severity`, so it is one alert |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
-| `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
+| `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error; the gauge is as old as the last periodic snapshot, so it resolves at the first one taken after the account is above zero again (up to 600 blocks, about 10 m) | 0 until the first check |
 | `AccountCheckOld` (5 m) | periodic snapshots: `snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |
 
 ## 11. Log lines to search for

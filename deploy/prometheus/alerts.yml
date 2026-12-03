@@ -1,6 +1,12 @@
-# Every rule has a `for:` so a restart or a catch-up at start does not page: a normal start has the
-# indexer catching up from its snapshot (no shreds used yet, markets and accounts not yet checked), which
-# docs/operations.md lists per rule. The `summary` says what to do first.
+# Every rule but ReimportedAfterStop has a `for:` so a restart or a catch-up at start does not page: a normal start has
+# the indexer catching up from its snapshot (no shreds used yet, markets and accounts not yet checked), which
+# docs/operations.md lists per rule. ReimportedAfterStop is a notice on an event that is over by the time it fires, so a
+# `for:` would filter nothing. The `summary` says what to do first.
+#
+# A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it, and says so in its own
+# comment or summary where that is long: 10 minutes for ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the
+# two feed rules; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for
+# HistorySnapshotFailures. AccountsNegativeEquity reads a gauge as old as the last periodic snapshot.
 groups:
   - name: shred-indexer
     rules:
@@ -44,10 +50,11 @@ groups:
         for: 1m
         annotations:
           summary: "The service is parked and runs nothing: /healthz says why (a stop on a cause, or a start that needs a person). docs/operations.md section 2."
+      # A notice, with no `for:`: it fires on the import and stays firing for the hour of its window, with nothing to fix.
       - alert: ReimportedAfterStop
         expr: increase(shred_indexer_reimports_total[1h]) > 0
         annotations:
-          summary: "The service imported the chain's state again after a stop on a cause (RECOVERY__REIMPORT): the cause is in the log at error; the blocks between are a gap in the event log."
+          summary: "The service imported the chain's state again after a stop on a cause (RECOVERY__REIMPORT): the cause is in the log at error; the blocks between are a gap in the event log. It resolves 1 h after the import."
       - alert: RunCondemned
         expr: shred_indexer_condemned == 1
         for: 1m
@@ -73,18 +80,21 @@ groups:
         for: 1m
         annotations:
           summary: "The event log writer stopped on an I/O error: check the disk space of the volume."
+      # Fires on the first failure and resolves 1 h after the last one, when the window empties: no metric counts a success,
+      # so a clean log with the alert still firing is expected after the disk is freed.
       - alert: SnapshotFailures
         expr: increase(shred_indexer_snapshot_failures_total[1h]) > 0
         for: 1m
         annotations:
-          summary: "A periodic snapshot could not be written: check the disk space. The one before it stands."
+          summary: "A periodic snapshot could not be written: check the disk space. The one before it stands. After a fix it goes on firing for up to 1 h, the window, with a clean log."
       # A window of 3 h, not 1 h as for the periodic snapshot: a history snapshot is written every 3,600 blocks (about an
-      # hour), so a failure that repeats must not resolve between two of them.
+      # hour), so a failure that repeats must not resolve between two of them. The window is also how long it goes on firing
+      # after the disk is freed: it resolves 3 h after the last failure, when the window empties, with a clean log.
       - alert: HistorySnapshotFailures
         expr: increase(shred_indexer_history_snapshot_failures_total[3h]) > 0
         for: 1m
         annotations:
-          summary: "A history snapshot (--history-every, under log/snapshots/) could not be written: check the disk space. The one before it stands; a state query replays from the nearest earlier one, so it is slower, not wrong."
+          summary: "A history snapshot (--history-every, under log/snapshots/) could not be written: check the disk space. The one before it stands; a state query replays from the nearest earlier one, so it is slower, not wrong. After a fix it goes on firing for up to 3 h, the window, with a clean log."
       # A pass failing for good fails every time, and a pass that replays a range first can take 30 minutes or more, so the
       # window is not a few passes of one minute: two failures within 2 h are two passes that failed at a spacing of up to an
       # hour, however long each took (1 minute: the second comes 2 minutes after the first; 30 minutes: 31 minutes after).
@@ -157,6 +167,8 @@ groups:
         for: 1m
         annotations:
           summary: "A market has no usable mark: its oracle feeds are stale. Check the oracle publisher; the monitor cannot rate that market."
+      # The gauge is as old as the last periodic snapshot (up to 600 blocks, about 10 minutes): it resolves at the first one
+      # taken after the account is above zero again.
       - alert: AccountsNegativeEquity
         expr: shred_indexer_accounts_negative_equity > 0
         for: 5m

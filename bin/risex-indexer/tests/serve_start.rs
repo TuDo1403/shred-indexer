@@ -352,6 +352,7 @@ const SERVE_STACK: usize = 8 << 20;
 /// call it are `multi_thread`, so the runtime (timers, spawned tasks) goes on while the calling thread waits.
 fn on_serve_stack<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
+        .name("serve".into())
         .stack_size(SERVE_STACK)
         .spawn(job)
         .unwrap()

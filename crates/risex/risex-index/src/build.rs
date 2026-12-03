@@ -19,6 +19,7 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use rise_log::Reader;
+use rise_store::StoreError;
 use serde::Serialize;
 
 use crate::{
@@ -68,6 +69,20 @@ pub struct BuildReport {
     /// Left out of the JSON of a pass that did not fail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inexact_failed: Option<String>,
+    /// Why the last pass could not read the newest anchor's registry, if it could not: the anchor is damaged (or its
+    /// directory cannot be listed), and addresses come from events alone. An anchor another reducer wrote is a range
+    /// set aside, not a failure. Left out of the JSON of a pass that did not fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_failed: Option<String>,
+}
+
+impl BuildReport {
+    /// Whether a part of the last pass failed that the others went on without: what a service counts and `index --once`
+    /// exits with.
+    #[must_use]
+    pub const fn failed(&self) -> bool {
+        self.inexact_failed.is_some() || self.anchor_failed.is_some()
+    }
 }
 
 /// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
@@ -427,11 +442,16 @@ pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
 /// The anchor cannot be read or does not match this build's state encoding.
 pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, IndexError> {
     let path = rise_history::anchor_path(log, block);
+    read_registry(&path).map_err(|e| IndexError::Anchor(format!("{}: {e}", path.display())))
+}
+
+/// [`anchor_registry`] of the anchor file at `path`, with the store's own refusal, which tells another reducer's anchor
+/// from a damaged one.
+fn read_registry(path: &Path) -> Result<Vec<(Address, u32)>, StoreError> {
     let (_, state) = rise_store::read_compatible::<risex_state::state::State>(
-        &path,
+        path,
         &risex_state::reducer_version(),
-    )
-    .map_err(|e| IndexError::Anchor(format!("{}: {e}", path.display())))?;
+    )?;
     Ok(state.accounts().map(|(user, a)| (a, user)).collect())
 }
 
@@ -446,23 +466,30 @@ fn seed_from_anchor(
     report: &mut BuildReport,
     unreadable: &mut Option<u64>,
 ) -> Result<(), IndexError> {
+    report.anchor_failed = None;
     let newest = match newest_anchor(log) {
         Ok(Some(block)) => block,
         Ok(None) => return Ok(()),
         Err(e) => {
             tracing::warn!(error = %e, "the anchors cannot be listed; addresses come from events only");
+            report.anchor_failed = Some(e.to_string());
             return Ok(());
         }
     };
     if index.seeded() == Some(newest) {
         return Ok(());
     }
-    let registry = match anchor_registry(log, newest) {
+    let path = rise_history::anchor_path(log, newest);
+    let registry = match read_registry(&path) {
         Ok(registry) => registry,
         Err(e) => {
             // Tried again at every pass, of this call and of the next, because the failure may be a moment's;
             // the cost is one snapshot read per pass while the anchor stays unreadable. Said once by this
-            // call. A conflict or a failed write below is not remembered either.
+            // call. A conflict or a failed write below is not remembered either. Another reducer's anchor is a range
+            // set aside, which the inexact pass says and no pass counts; damage is counted, as the inexact pass's is.
+            if !matches!(e, StoreError::Reducer { .. }) {
+                report.anchor_failed = Some(format!("{}: {e}", path.display()));
+            }
             if *unreadable != Some(newest) {
                 tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
                 *unreadable = Some(newest);

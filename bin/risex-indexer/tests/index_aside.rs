@@ -91,6 +91,36 @@ fn a_failed_inexact_pass_is_counted_and_the_event_index_still_passed() {
     builder.stop_within(Duration::from_secs(10));
 }
 
+/// A newest anchor that is damaged fails the pass whether or not the inexact pass needed it: here the range holds a
+/// snapshot of this build below what `inex` lacks, so the replay starts from that and never reads the anchor, and
+/// the anchor's registry is what could not be read. It is counted as the inexact pass's failure is.
+#[test]
+fn a_damaged_newest_anchor_is_a_failed_pass_though_the_inexact_pass_did_not_need_it() {
+    let log = log_with_anchor(of_this_build);
+    risex_index::build::build(log.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let reducer = risex_state::reducer_version();
+    let block = (110, B256::repeat_byte(110), 1_110);
+    rise_history::write_snapshot(log.path(), &reducer, 4153, block, &common::state()).unwrap();
+    damaged(&rise_history::anchor_path(log.path(), 100));
+    seal(log.path(), 111, 120);
+    let service = Arc::new(Service::default());
+    let builder = spawn_builder(
+        log.path().to_owned(),
+        Duration::from_millis(20),
+        Arc::clone(&service),
+    )
+    .unwrap();
+    wait_for("a counted failure", || {
+        service.figures().index_failures >= 1
+    });
+    assert_eq!(service.figures().index_covered_block, 120);
+    builder.stop_within(Duration::from_secs(10));
+    let index = Index::open_read_only(&log.path().join(INDEX_DIR)).unwrap();
+    // The inexact pass went through: it was not what failed.
+    let covered = index.coverage(risex_index::Table::Inex).unwrap();
+    assert_eq!(covered, [(101, 120)]);
+}
+
 /// A range set aside is the builder working as it should over a log that outlived a release: no failure is counted.
 #[test]
 fn a_range_set_aside_is_not_a_failed_pass() {

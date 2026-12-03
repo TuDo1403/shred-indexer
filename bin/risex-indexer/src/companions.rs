@@ -102,14 +102,14 @@ fn pass(
             .coverage(Table::Txh)?
             .last()
             .map_or(0, |&(_, last)| last);
-        Ok((covered, report.inexact_failed.is_some()))
+        Ok((covered, report.failed()))
     }));
     match result {
-        // The event index passed, and the gauge says how far; a failed inexact pass is counted beside it, since
-        // what it was to build (`inex`, the history tables) is not built where it failed.
-        Ok(Ok((covered, inexact_failed))) => {
+        // The event index passed, and the gauge says how far; a part that failed beside it (the inexact pass, or the
+        // newest anchor's registry) is counted, since what it was to build is not built where it failed.
+        Ok(Ok((covered, failed))) => {
             service.index_passed(covered);
-            if inexact_failed {
+            if failed {
                 service.index_failed();
             }
         }

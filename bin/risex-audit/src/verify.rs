@@ -688,9 +688,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let mut seen = BTreeSet::new();
     txs.retain(|tx| seen.insert(*tx));
 
-    let file = std::fs::File::create(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let mut out = std::io::BufWriter::new(file);
+    let mut out = std::io::BufWriter::new(crate::ctx::make_file(&args.out)?);
     let (mut changed, mut totals) = (0u64, VerifyTotals::default());
     let mut inexact = ReasonCounts::new();
     // `buffered` keeps the verdicts in input order.

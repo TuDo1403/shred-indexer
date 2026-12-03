@@ -64,6 +64,16 @@ pub(crate) fn read_snapshot(path: &Path) -> eyre::Result<(rise_store::Header, St
         .wrap_err_with(|| format!("reading {}", path.display()))
 }
 
+/// Makes an output directory, naming `path` in the error.
+pub(crate) fn make_dir(path: &Path) -> eyre::Result<()> {
+    std::fs::create_dir_all(path).wrap_err_with(|| format!("creating {}", path.display()))
+}
+
+/// Makes an output file, naming `path` in the error.
+pub(crate) fn make_file(path: &Path) -> eyre::Result<std::fs::File> {
+    std::fs::File::create(path).wrap_err_with(|| format!("creating {}", path.display()))
+}
+
 /// The nine contracts the reducer acts on.
 pub(crate) const fn listened(c: &Contracts) -> [Address; 9] {
     [

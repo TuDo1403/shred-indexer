@@ -149,8 +149,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         collateral_manager: c.collateral_manager,
     };
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    crate::ctx::make_dir(&args.out)?;
     // The recorded window is read before the imports, which take minutes: a block missing from `--dir` costs
     // nothing then.
     let mut source = FileSource::new(&args.dir);

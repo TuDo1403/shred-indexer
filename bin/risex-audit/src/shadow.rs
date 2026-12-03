@@ -145,8 +145,7 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         header.block + 1
     );
     // Made before the log and the blocks are read, which takes minutes: a path that cannot be made costs nothing then.
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    crate::ctx::make_dir(&args.out)?;
     // The reader outlives the iterator that borrows it.
     let reader;
     let mut blocks = match (&args.dir, &args.log) {

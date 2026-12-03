@@ -10,6 +10,8 @@ use rise_source::shred::SUBSCRIBE;
 use serde::Serialize;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::ctx::{make_dir, make_file};
+
 use super::{
     FRAMES,
     frame::{Line, classified_lines},
@@ -90,12 +92,9 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
 
 /// `record` with the silence that ends a recording given, for a test that cannot wait [`SILENCE`].
 async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<RecordReport> {
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    make_dir(&args.out)?;
     let path = args.out.join(FRAMES);
-    let mut file = std::io::BufWriter::new(
-        std::fs::File::create(&path).wrap_err_with(|| format!("creating {}", path.display()))?,
-    );
+    let mut file = std::io::BufWriter::new(make_file(&path)?);
     let (mut ws, _) = tokio_tungstenite::connect_async(args.ws.as_str())
         .await
         .wrap_err("connecting to the shred stream")?;

@@ -644,8 +644,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     }
     // Made before the frames are applied, which takes minutes, and after the refusals above, which write nothing: a
     // path that cannot be made costs nothing then.
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    crate::ctx::make_dir(&args.out)?;
     ensure!(
         apply_frames(&mut checker, &text, (header.block + 1, 0))?,
         "no shred 0 of block {} in the frames",

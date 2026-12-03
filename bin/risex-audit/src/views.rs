@@ -430,8 +430,7 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     // snapshot does not carry it (the follower sets it with the next block).
     state.begin_block(header.timestamp);
     // Made before the node is asked for any view, which takes minutes: a path that cannot be made costs nothing then.
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    crate::ctx::make_dir(&args.out)?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
     let block = args.block.unwrap_or(header.block);
     let mut report = ViewsReport {

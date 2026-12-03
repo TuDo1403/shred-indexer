@@ -302,9 +302,7 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
     // Made before the reads of the recordings and the node, which take minutes: a path that cannot be made costs
     // nothing then.
-    let file = std::fs::File::create(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let mut out = std::io::BufWriter::new(file);
+    let mut out = std::io::BufWriter::new(crate::ctx::make_file(&args.out)?);
 
     let mut samples = sample_recorded(&args, &emitters).await?;
     let classes = samples

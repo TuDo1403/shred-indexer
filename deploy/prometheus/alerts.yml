@@ -92,11 +92,15 @@ groups:
       # failure, so a lasting failure pages about 15 minutes after its second pass. The window also keeps it firing after the
       # cause is fixed: it resolves about 2 h after the last failures, when the window empties of them, with a clean log. A
       # pass longer than about an hour, or two transient failures within 2 h, are the limits.
+      # Where the counter moves: in the builder's own process. Compose and helm run it as the `index` process
+      # (INDEX__ENABLED false), whose endpoint (`index --metrics`, port 9091) Prometheus scrapes beside the indexer's; the
+      # indexer's own copy stays 0 there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so it
+      # reads whichever one builds (there is never both).
       - alert: IndexFailing
         expr: increase(shred_indexer_index_failures_total[2h]) >= 2
         for: 15m
         annotations:
-          summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass of serve's builder) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
+          summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
       - alert: MonitorOverflows
         expr: increase(shred_indexer_monitor_queue_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_resets_total{plugin="risk"}[10m]) > 0
         for: 5m

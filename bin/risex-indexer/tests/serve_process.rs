@@ -314,27 +314,10 @@ fn a_builder_failure_is_counted_and_retried() {
     builder.stop_within(Duration::from_secs(10));
 }
 
-/// The history service's port answers `503 starting` until the index it reads exists, then serves.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_history_port_says_starting_until_the_index_exists() {
-    let dir = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let history = spawn_history(
-        listener,
-        dir.path().to_owned(),
-        Limits::default(),
-        ApiConfig {
-            refresh: Duration::from_millis(50),
-            ..ApiConfig::default()
-        },
-    );
-    let (status, body) = get(addr, "/v1/status").await;
-    assert!(status.contains(" 503 "), "{status}");
-    assert!(body.starts_with("starting"), "{body}");
-
-    // The index is made (by the builder, in the process), and the service opens it.
-    seal(dir.path(), 101, 110);
+/// Seals blocks 101 to 110 into `dir` with an anchor at 100, and builds the index over them: a log the history service
+/// can open.
+fn indexed_log(dir: &std::path::Path) {
+    seal(dir, 101, 110);
     let mut state = risex_state::state::State::new(risex_state::state::Contracts {
         perps_manager: Address::repeat_byte(1),
         orders_manager: Address::repeat_byte(2),
@@ -347,8 +330,7 @@ async fn the_history_port_says_starting_until_the_index_exists() {
         stork: Address::repeat_byte(8),
     });
     state.register(ALICE, 9);
-    let snap = dir.path().join("start.snap");
-    let b = logged(100);
+    let snap = dir.join("start.snap");
     rise_store::write(
         &snap,
         &risex_state::reducer_version(),
@@ -359,9 +341,46 @@ async fn the_history_port_says_starting_until_the_index_exists() {
         &state,
     )
     .unwrap();
-    let _ = b;
-    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &snap).unwrap();
-    risex_index::build::build(dir.path(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir, &snap).unwrap();
+    risex_index::build::build(dir, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+}
+
+/// The history service on `dir`, told to wait as `serve` tells it where it binds the port, refreshing every 50 ms.
+async fn history_on(
+    dir: &std::path::Path,
+    service: &Arc<Service>,
+) -> (SocketAddr, risex_indexer::companions::HistoryService) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    service.history_waits();
+    let history = spawn_history(
+        listener,
+        dir.to_owned(),
+        Limits::default(),
+        ApiConfig {
+            refresh: Duration::from_millis(50),
+            ..ApiConfig::default()
+        },
+        Arc::clone(service),
+    );
+    (addr, history)
+}
+
+/// The history service's port answers `503 starting` until the index it reads exists, then serves; its figure says
+/// 0 for the first and 1 for the second, and a process without the service says nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_port_says_starting_until_the_index_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = Arc::new(Service::default());
+    assert_eq!(service.figures().history_serving, None);
+    let (addr, history) = history_on(dir.path(), &service).await;
+    let (status, body) = get(addr, "/v1/status").await;
+    assert!(status.contains(" 503 "), "{status}");
+    assert!(body.starts_with("starting"), "{body}");
+    assert_eq!(service.figures().history_serving, Some(0));
+
+    // The index is made (by the builder, in the process), and the service opens it.
+    indexed_log(dir.path());
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let (status, body) = get(addr, "/v1/status").await;
@@ -372,6 +391,32 @@ async fn the_history_port_says_starting_until_the_index_exists() {
         assert!(Instant::now() < until, "still {status}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(service.figures().history_serving, Some(1));
+    history.stop(Duration::from_secs(10)).await;
+}
+
+/// A refresh that fails is counted, and the service goes on answering from the set it has: the log's index is taken
+/// from under a serving service.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_refresh_is_counted_and_the_last_set_goes_on_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    indexed_log(dir.path());
+    let service = Arc::new(Service::default());
+    let (addr, history) = history_on(dir.path(), &service).await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while !get(addr, "/v1/status").await.0.contains(" 200 ") {
+        assert!(Instant::now() < until, "the service did not open");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(service.figures().history_refresh_failures, 0);
+    std::fs::remove_dir_all(dir.path().join(INDEX_DIR)).unwrap();
+    while service.figures().history_refresh_failures == 0 {
+        assert!(Instant::now() < until, "no refresh failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(service.figures().history_serving, Some(1));
+    let (status, _) = get(addr, "/v1/status").await;
+    assert!(status.contains(" 200 "), "{status}");
     history.stop(Duration::from_secs(10)).await;
 }
 
@@ -384,17 +429,7 @@ async fn the_history_service_waits_for_the_index_to_be_a_store() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(INDEX_DIR)).unwrap();
     std::fs::create_dir_all(dir.path().join(SEGMENTS_DIR)).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let history = spawn_history(
-        listener,
-        dir.path().to_owned(),
-        Limits::default(),
-        ApiConfig {
-            refresh: Duration::from_millis(50),
-            ..ApiConfig::default()
-        },
-    );
+    let (addr, history) = history_on(dir.path(), &Arc::new(Service::default())).await;
     tokio::time::sleep(Duration::from_millis(3_600)).await;
     let (_, body) = get(addr, "/v1/status").await;
     assert!(body.starts_with("starting"), "{body}");

@@ -395,6 +395,22 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         "Imports of the chain's state this process made after a stop on a cause (RECOVERY__REIMPORT). Each is also logged at error.",
         s.reimports,
     );
+    // Neither is published where there is no history service: a series that is 0 for ever there would read as a service
+    // that never opens.
+    if let Some(serving) = s.history_serving {
+        m.gauge(
+            "shred_indexer_history_serving",
+            "1 once the account history service answers requests; 0 while it waits to open what it reads, when every \
+             request is `503 starting`.",
+            serving,
+        );
+        m.counter(
+            "shred_indexer_history_refresh_failures_total",
+            "Refreshes of what the account history service reads that failed; it answers from the set of the last \
+             good one meanwhile.",
+            s.history_refresh_failures,
+        );
+    }
     index(m, s);
 }
 

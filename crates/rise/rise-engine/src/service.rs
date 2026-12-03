@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::SystemTime,
 };
@@ -146,6 +146,9 @@ pub struct Service {
     index_passes: AtomicU64,
     index_failures: AtomicU64,
     index_covered: AtomicU64,
+    history_on: AtomicBool,
+    history_serving: AtomicBool,
+    history_refresh_failures: AtomicU64,
 }
 
 impl Service {
@@ -201,6 +204,24 @@ impl Service {
         self.index_failures.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The history service is on and has not yet opened what it reads: `/metrics` publishes `history_serving` at 0
+    /// from the first scrape, so that a service that never opens is seen. A process with no history service
+    /// publishes neither history figure.
+    pub fn history_waits(&self) {
+        self.history_on.store(true, Ordering::Relaxed);
+    }
+
+    /// The history service has opened what it reads and answers requests.
+    pub fn history_opened(&self) {
+        self.history_serving.store(true, Ordering::Relaxed);
+    }
+
+    /// The history service's refresh of what it reads failed: it goes on answering from the set of the last good one.
+    pub fn history_refresh_failed(&self) {
+        self.history_refresh_failures
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
     /// What `/metrics` adds to the run's figures.
     pub fn figures(&self) -> ServiceFigures {
         let phase = self.phase();
@@ -211,6 +232,11 @@ impl Service {
             index_passes: self.index_passes.load(Ordering::Relaxed),
             index_failures: self.index_failures.load(Ordering::Relaxed),
             index_covered_block: self.index_covered.load(Ordering::Relaxed),
+            history_serving: self
+                .history_on
+                .load(Ordering::Relaxed)
+                .then(|| u64::from(self.history_serving.load(Ordering::Relaxed))),
+            history_refresh_failures: self.history_refresh_failures.load(Ordering::Relaxed),
         }
     }
 

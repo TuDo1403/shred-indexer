@@ -251,12 +251,15 @@ fn starting() -> Reply {
 /// Starts the history service on `listener`, bound by the caller so that the port is taken at the start of the
 /// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
 /// does, every request is `503 starting`. It looks every half second for an index that is a store and a log the writer
-/// has opened, and opens only then (a failed open waits longer each time).
+/// has opened, and opens only then (a failed open waits longer each time). What it does is counted in `service`
+/// (`history_serving`, which is 0 until the open succeeds, and `history_refresh_failures_total`); the caller has said
+/// [`Service::history_waits`] when it bound the port, so that the 0 is there from the first scrape of the start.
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,
     limits: Limits,
     config: ApiConfig,
+    service: Arc<Service>,
 ) -> HistoryService {
     let (stop, stopped) = watch::channel(false);
     let task = tokio::spawn(async move {
@@ -280,7 +283,7 @@ pub fn spawn_history(
                 },
             )
         };
-        let opening = open_when_ready(&log, limits, config.refresh, &source, stopped);
+        let opening = open_when_ready(&log, limits, config.refresh, &source, &service, stopped);
         let ((), refresher) = tokio::join!(serving, opening);
         if let Some((done, thread)) = refresher {
             done.store(true, Ordering::Relaxed);
@@ -290,13 +293,14 @@ pub fn spawn_history(
     HistoryService { stop, task }
 }
 
-/// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher; `None` if told to stop
-/// first.
+/// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher, which counts a refresh
+/// that fails in `service`; `None` if told to stop first. The service is told it serves when the slot is filled.
 async fn open_when_ready(
     log: &Path,
     limits: Limits,
     refresh: Duration,
     slot: &Arc<OnceLock<Arc<Source>>>,
+    service: &Arc<Service>,
     mut stopped: watch::Receiver<bool>,
 ) -> Option<(Arc<AtomicBool>, JoinHandle<()>)> {
     let dir = log.to_owned();
@@ -315,7 +319,10 @@ async fn open_when_ready(
     .await?;
     let source = Arc::new(source);
     let done = Arc::new(AtomicBool::new(false));
-    let thread = match refresher(Arc::clone(&source), refresh, Arc::clone(&done)) {
+    let failed = Arc::clone(service);
+    let thread = match refresher(Arc::clone(&source), refresh, Arc::clone(&done), move || {
+        failed.history_refresh_failed();
+    }) {
         Ok(thread) => thread,
         Err(error) => {
             error!(%error, "the history service's refresher thread did not start: it stays down");
@@ -323,6 +330,7 @@ async fn open_when_ready(
         }
     };
     let _ = slot.set(source);
+    service.history_opened();
     info!(log = %log.display(), "the account history service is serving");
     Some((done, thread))
 }

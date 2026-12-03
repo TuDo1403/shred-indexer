@@ -381,7 +381,8 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let guard = serve_service_on_thread(listener, Arc::clone(&service), run_args.health_limits())
         .wrap_err("starting the listener")?;
     info!(addr = %args.listen_metrics, "serving /livez, /healthz and /metrics");
-    // Bound now too, so that the history port answers `503 starting` through an import.
+    // Bound now too, so that the history port answers `503 starting` through an import. Its figure is 0 from here
+    // on, whatever the node or the import take, until the service opens.
     let api = match args.api_listen {
         Some(addr) => Some(
             tokio::net::TcpListener::bind(addr)
@@ -390,6 +391,9 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         ),
         None => None,
     };
+    if api.is_some() {
+        service.history_waits();
+    }
     let signals = crate::signals(None)?;
     let paths = run_args.paths();
     // Held for the life of the process, through every run and import it makes.
@@ -411,6 +415,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
             data.log(),
             risex_api::Limits::default(),
             ApiConfig::default(),
+            Arc::clone(&service),
         )
     });
     let mut engine = Real {

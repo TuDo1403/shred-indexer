@@ -426,12 +426,14 @@ pub async fn serve_api(
     .await;
 }
 
-/// Reopens `source`'s handles every `every` until `done` is set. A thread of its own: it reads the open
-/// segment, which is not a thing to do on the runtime that answers requests.
+/// Reopens `source`'s handles every `every` until `done` is set, calling `failed` for each reopen that fails (the last
+/// set stays in use). A thread of its own: it reads the open segment, which is not a thing to do on the runtime that
+/// answers requests.
 pub(crate) fn refresher(
     source: Arc<Source>,
     every: Duration,
     done: Arc<AtomicBool>,
+    failed: impl Fn() + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("api-refresh".into())
@@ -443,6 +445,7 @@ pub(crate) fn refresher(
                 if waited >= every {
                     waited = Duration::ZERO;
                     if let Err(error) = source.refresh() {
+                        failed();
                         warn!(%error, "the handles could not be reopened; the last set stays in use");
                     }
                 }
@@ -468,7 +471,12 @@ pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
 
     let done = Arc::new(AtomicBool::new(false));
     let config = args.config();
-    let refresher = refresher(Arc::clone(&source), config.refresh, Arc::clone(&done))?;
+    let refresher = refresher(
+        Arc::clone(&source),
+        config.refresh,
+        Arc::clone(&done),
+        || {},
+    )?;
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     serve_api(listener, source, config, async {

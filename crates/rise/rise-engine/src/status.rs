@@ -218,6 +218,11 @@ pub struct ServiceFigures {
     pub index_failures: u64,
     /// The highest block the index covers; 0 before the first pass.
     pub index_covered_block: u64,
+    /// The history service: `None` where there is none (nothing is published of it), 0 while it waits to open what it
+    /// reads and 1 once it answers.
+    pub history_serving: Option<u64>,
+    /// Refreshes of what the history service reads that failed.
+    pub history_refresh_failures: u64,
 }
 
 impl SealedCounters {

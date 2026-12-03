@@ -11,7 +11,7 @@ use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
     metrics::render,
-    status::{PluginDrops, Snapshot, Status, Ticked},
+    status::{PluginDrops, ServiceFigures, Snapshot, Status, Ticked},
 };
 
 /// A status that no run has attached to yet already says which contracts the reducer implements.
@@ -96,11 +96,21 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_importing", "gauge"),
     ("shred_indexer_parked", "gauge"),
     ("shred_indexer_reimports_total", "counter"),
+    ("shred_indexer_history_serving", "gauge"),
+    ("shred_indexer_history_refresh_failures_total", "counter"),
     ("shred_indexer_index_passes_total", "counter"),
     ("shred_indexer_index_failures_total", "counter"),
     ("shred_indexer_index_covered_block", "gauge"),
     ("shred_indexer_shred_to_applied_seconds", "histogram"),
 ];
+
+/// A process with a history service, which waits to open what it reads: the figures only such a process publishes.
+fn with_history() -> ServiceFigures {
+    ServiceFigures {
+        history_serving: Some(0),
+        ..ServiceFigures::default()
+    }
+}
 
 /// What the text says: the `# TYPE` of each family, and its samples as (full name, labels, value).
 struct Parsed {
@@ -195,6 +205,7 @@ fn every_metric_is_listed_with_its_type() {
             ("shred_indexer_accounts_negative_equity", "Accounts.", 1),
             ("shred_indexer_accounts_unknown", "Accounts.", 2),
         ],
+        service: with_history(),
         ..Snapshot::default()
     };
     let got = parse(&render(&snapshot)).types;
@@ -217,6 +228,7 @@ fn a_snapshot_of_zeros_renders_every_metric() {
     ];
     let snapshot = Snapshot {
         silent: silent.clone(),
+        service: with_history(),
         ..Snapshot::default()
     };
     let parsed = parse(&render(&snapshot));
@@ -245,6 +257,33 @@ fn a_snapshot_of_zeros_renders_every_metric() {
         .find(|s| s.0 == "shred_indexer_shred_to_applied_seconds_count")
         .unwrap();
     assert_eq!(count.2, 0.0);
+}
+
+/// The history service's two figures are published by a process that has the service, from its first scrape and at
+/// 0 while it waits to open, and by no other: a series that is 0 for ever where there is no service would read as one
+/// that never opens.
+#[test]
+fn the_history_figures_are_published_only_where_there_is_a_history_service() {
+    let figures = |service| {
+        let text = render(&Snapshot {
+            service,
+            ..Snapshot::default()
+        });
+        let parsed = parse(&text);
+        let value = |name: &str| parsed.samples.iter().find(|s| s.0 == name).map(|s| s.2);
+        (
+            value("shred_indexer_history_serving"),
+            value("shred_indexer_history_refresh_failures_total"),
+        )
+    };
+    assert_eq!(figures(ServiceFigures::default()), (None, None));
+    assert_eq!(figures(with_history()), (Some(0.0), Some(0.0)));
+    let serving = ServiceFigures {
+        history_serving: Some(1),
+        history_refresh_failures: 3,
+        ..ServiceFigures::default()
+    };
+    assert_eq!(figures(serving), (Some(1.0), Some(3.0)));
 }
 
 /// What a plugin dropped is labelled with the plugin, all three of its counters from the start, at 0: a rule that

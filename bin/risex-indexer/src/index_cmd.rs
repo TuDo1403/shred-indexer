@@ -21,9 +21,9 @@ use risex_indexer::builder::passes;
 use crate::{emit_report, signals};
 
 /// The longest `--idle`, in seconds: a day. `wait` adds the idle to `Instant::now()`, which panics when the sum is out
-/// of the clock's range (`u64::MAX` seconds is; where the range ends is the platform's), after the first pass and
-/// outside what catches a pass's panic. A builder that leaves a day between passes is no builder anyone runs, and the
-/// default is a minute.
+/// of the clock's range (`u64::MAX` seconds is; where the range ends is the platform's), after the first pass, or after
+/// the first look at a log that is not open yet, and outside what catches a pass's panic. A builder that leaves a day
+/// between passes is no builder anyone runs, and the default is a minute.
 const LONGEST_IDLE: u64 = 86_400;
 
 #[derive(Debug, Args)]

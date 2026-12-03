@@ -27,9 +27,11 @@ fails with a message when one is missing.
 | liveness | `/livez` | 200 whenever the process answers, also while importing or parked: a pod waiting for a person is not killed |
 | readiness | `/healthz` | 503 while importing, parked or unhealthy: alive and not ready |
 
-`terminationGracePeriodSeconds` is 90: SIGTERM ends the process in every phase within it. The Service sets
-`publishNotReadyAddresses` so that Prometheus scrapes the pod while it is importing or parked, which is when
-`shred_indexer_parked` matters.
+`terminationGracePeriodSeconds` is 90: SIGTERM ends the process in every phase within it. It and `storage.className` are
+the values file's alone as well: the templates have no default for either (a missing class would let the cluster's
+default, perhaps EFS, take the volume), and `helm template` fails with a message when a values file leaves one out. The
+Service sets `publishNotReadyAddresses` so that Prometheus scrapes the pod while it is importing or parked, which is
+when `shred_indexer_parked` matters.
 
 ## What to add to argocd (for the owner to apply)
 

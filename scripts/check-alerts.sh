@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Fails when the alert rules do not parse or their unit tests do not pass.
 #
-#   scripts/check-alerts.sh               check and test deploy/prometheus/alerts.yml
+#   scripts/check-alerts.sh               check and test deploy/prometheus/alerts.yml, and check its prometheus.yml
 #   scripts/check-alerts.sh --self-test   the script's own cases, on a throwaway tree
 #
-# Runs `promtool check rules` on the rules and `promtool test rules` on deploy/prometheus/alerts.test.yml, with the
-# promtool of the Prometheus image compose runs (read from deploy/compose.yaml, so the rules are checked by the version
-# that loads them), offline: `docker run --network none`. The image is pulled when the machine has not got it (CI does).
+# Runs `promtool check rules` on the rules, `promtool check config` on compose's prometheus.yml and `promtool test rules`
+# on deploy/prometheus/alerts.test.yml, with the promtool of the Prometheus image compose runs (read from
+# deploy/compose.yaml, so the rules are checked by the version that loads them), offline: `docker run --network none`.
+# The image is pulled when the machine has not got it (CI does).
+# The config check is what refuses a `rule_files` entry that names no file: Prometheus starts without a word and loads no
+# rule then. The directory is mounted as compose mounts it, and the config names the rules relative to itself.
 # check-metrics.sh reads the metric names in the rules; this reads their PromQL and their timings. The scenarios pin the
 # window edges of that version: another can differ by one sample at an edge (from 3.0 a range selector leaves out the
 # sample at its start), and the cluster's Prometheus that loads the rules under helm is not pinned by this repository.
@@ -48,8 +51,8 @@ check() {
     dir=$root/deploy/prometheus
     command -v docker >/dev/null || { echo "check-alerts: docker is needed to run the pinned promtool" >&2; return 1; }
     pinned=$(image "$root") || return 1
-    [[ -f $dir/alerts.yml && -f $dir/alerts.test.yml ]] || {
-        echo "check-alerts: $dir/alerts.yml or alerts.test.yml is missing" >&2
+    [[ -f $dir/alerts.yml && -f $dir/alerts.test.yml && -f $dir/prometheus.yml ]] || {
+        echo "check-alerts: $dir/alerts.yml, alerts.test.yml or prometheus.yml is missing" >&2
         return 1
     }
     promtool() { # <directory mounted at /w> <promtool arguments>
@@ -59,6 +62,7 @@ check() {
     }
 
     promtool "$dir" check rules /w/alerts.yml || { echo "check-alerts: promtool check rules failed" >&2; status=1; }
+    promtool "$dir" check config /w/prometheus.yml || { echo "check-alerts: promtool check config failed" >&2; status=1; }
 
     new_scratch
     tmp=$REPLY
@@ -79,6 +83,7 @@ self_test() {
     dir=$REPLY
     mkdir -p "$dir/deploy/prometheus"
     cp "$here/deploy/compose.yaml" "$dir/deploy/compose.yaml"
+    cp "$here/deploy/prometheus/prometheus.yml" "$dir/deploy/prometheus/prometheus.yml"
     local rules=$dir/deploy/prometheus/alerts.yml tests=$dir/deploy/prometheus/alerts.test.yml
     write_rules() { # <expr>
         printf 'groups:\n  - name: t\n    rules:\n      - alert: Up\n        expr: %s\n        for: 2m\n        annotations:\n          summary: "words"\n' "$1" >"$rules"
@@ -104,6 +109,10 @@ self_test() {
     write_rules 'x > 0'
     write_tests '[]'
     expect bad "a scenario that expects no alert from a rule that raises one"
+    write_tests '[{exp_labels: {job: j}}]'
+    printf 'rule_files:\n  - missing.yml\n' >"$dir/deploy/prometheus/prometheus.yml"
+    expect bad "a config that names a rule file that is not there"
+    cp "$here/deploy/prometheus/prometheus.yml" "$dir/deploy/prometheus/prometheus.yml"
     rm "$tests"
     expect bad "no test file"
     if ((failed)); then exit 1; fi

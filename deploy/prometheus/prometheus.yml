@@ -2,8 +2,11 @@ global:
   scrape_interval: 5s
   evaluation_interval: 15s
 
+# Relative to this file, so the path is written once: compose mounts this directory, and wherever it is mounted the rules
+# are beside the config. A path that names no file loads no rule and says nothing (a glob that matches nothing is not an
+# error), so scripts/check-alerts.sh runs `promtool check config` on this file, which refuses it.
 rule_files:
-  - /etc/prometheus/alerts.yml
+  - alerts.yml
 
 scrape_configs:
   # One job for both processes: `indexer` is `shred-indexer serve`, `index` the account index builder beside it (only its

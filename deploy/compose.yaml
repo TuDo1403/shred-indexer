@@ -94,8 +94,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=30d
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # The directory, not its files: prometheus.yml names the rules relative to itself, so no path is written twice.
+      - ./prometheus:/etc/prometheus:ro
       - prometheus:/prometheus
     ports:
       - "127.0.0.1:9090:9090"

@@ -215,15 +215,22 @@ impl Run<'_> {
     }
 }
 
-/// The blocks of `covered` that a point can be drawn at in `range`: after its anchor, up to its last block.
-fn drawable(range: &StateRange, covered: &[(u64, u64)]) -> u64 {
+/// `covered` less the blocks a point can be drawn at in `range`: after its anchor, up to its last block.
+fn without(covered: Vec<(u64, u64)>, range: &StateRange) -> Vec<(u64, u64)> {
+    let (first, last) = (range.anchor + 1, range.last);
     covered
-        .iter()
-        .map(|&(a, b)| {
-            let (first, last) = (a.max(range.anchor + 1), b.min(range.last));
-            if first <= last { last - first + 1 } else { 0 }
-        })
-        .sum()
+        .into_iter()
+        .flat_map(|(a, b)| [(a, b.min(first - 1)), (a.max(last + 1), b)])
+        .filter(|(a, b)| a <= b)
+        .collect()
+}
+
+/// What a run says when it trips a bound and ranges were left out of its draws.
+fn left_out(ranges: u64) -> String {
+    if ranges == 0 {
+        return String::new();
+    }
+    format!("; state ranges left out, their anchors written by another reducer: {ranges}")
 }
 
 /// `index history`.
@@ -233,15 +240,19 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     // The engine answers a point in a set-aside range with its anchor's reducer error, and `inex` keeps what the old
     // build indexed there: the draws are made in the ranges this build has state in.
     let (ranges, set_aside) = engine.held_and_set_aside();
+    let size = |covered: &[(u64, u64)]| covered.iter().map(|&(a, b)| b - a + 1).sum::<u64>();
     let covered = index.coverage(Table::Inex)?;
-    let total: u64 = covered.iter().map(|&(a, b)| b - a + 1).sum();
+    let covered_all = size(&covered);
     eyre::ensure!(
-        total > 0,
+        covered_all > 0,
         "the index has no history to compare: `inex` covers nothing"
     );
+    // The draws are over what `inex` covers less the set-aside ranges, so the bound below is not spent on them.
+    let covered = set_aside.iter().fold(covered, without);
+    let total = size(&covered);
     eyre::ensure!(
-        !ranges.is_empty() || set_aside.is_empty(),
-        "no state range has state for this build: {}",
+        set_aside.is_empty() || (total > 0 && !ranges.is_empty()),
+        "no covered block lies in a state range this build has state in: {}",
         rise_history::SET_ASIDE
     );
     // Only a shortcut for the draws below, and sound because an account is never removed from a state: a range whose
@@ -258,8 +269,9 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     eyre::ensure!(
         any_account,
         "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges \
-         has one",
-        args.samples
+         has one{}",
+        args.samples,
+        left_out(set_aside.len() as u64)
     );
     let mut draw = Draw(args.seed);
     let mut run = Run {
@@ -267,10 +279,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         engine: &engine,
         report: HistoryReport {
             left_out_ranges: set_aside.len() as u64,
-            left_out_blocks: set_aside
-                .iter()
-                .map(|range| drawable(range, &covered))
-                .sum(),
+            left_out_blocks: covered_all - total,
             ..HistoryReport::default()
         },
     };
@@ -280,9 +289,10 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     while run.report.samples < args.samples {
         eyre::ensure!(
             draws < args.samples.saturating_mul(1_000).saturating_add(1_000),
-            "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws",
+            "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws{}",
             run.report.samples,
-            args.samples
+            args.samples,
+            left_out(run.report.left_out_ranges)
         );
         draws += 1;
         let mut offset = draw.below(total);
@@ -574,6 +584,59 @@ mod tests {
         anchor_of_another_revision(dir.path(), 200);
         let error = history(&args).unwrap_err().to_string();
         assert!(error.contains(rise_history::SET_ASIDE), "{error}");
+    }
+
+    /// The draws are over what `inex` covers less the set-aside ranges: one that holds nearly all of it does not spend
+    /// the bound, which a draw there took no sample against. The one block the range this build has state in covers is
+    /// found, where drawing over all of `inex` ended the run at its bound.
+    #[test]
+    fn a_set_aside_range_holding_most_of_the_covered_blocks_does_not_spend_the_draw_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        write_segment(dir.path(), &meta, &empty_blocks(101, 20_100), 3).unwrap();
+        let mut state = empty_state();
+        state.register(Address::repeat_byte(5), 5);
+        anchor(dir.path(), 30_000, &state);
+        write_segment(dir.path(), &meta, &empty_blocks(30_001, 30_001), 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
+        anchor_of_another_revision(dir.path(), 100);
+        let args = HistoryArgs {
+            users_per_point: 1,
+            ..args(dir.path(), 1)
+        };
+        let report = history(&args).unwrap();
+        assert_eq!(
+            (report.samples, report.left_out_blocks),
+            (1, 20_000),
+            "{report:?}"
+        );
+    }
+
+    /// When the draws do trip their bound with ranges left out, the message says so: the covered blocks that remain lie
+    /// in no range (here, blocks 101 to 105 of an anchor that is gone) and the held range's blocks are not covered.
+    #[test]
+    fn a_run_that_trips_its_bound_names_the_ranges_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        write_segment(dir.path(), &meta, &empty_blocks(101, 105), 3).unwrap();
+        anchor(dir.path(), 300, &empty_state());
+        write_segment(dir.path(), &meta, &empty_blocks(301, 305), 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 300)).unwrap();
+        anchor_of_another_revision(dir.path(), 300);
+        let mut state = empty_state();
+        state.register(Address::repeat_byte(5), 5);
+        anchor(dir.path(), 200, &state);
+        write_segment(dir.path(), &meta, &empty_blocks(201, 205), 3).unwrap();
+        let error = history(&args(dir.path(), 1)).unwrap_err().to_string();
+        assert!(
+            error.ends_with(
+                "0 of 1 samples taken in 2000 draws; state ranges left out, their anchors written by another reducer: 1"
+            ),
+            "{error}"
+        );
     }
 
     /// The bound: every covered block lies outside the one range that has an account (the index was built over blocks

@@ -118,7 +118,7 @@ import. Move that anchor aside with `serve` stopped (section 17) and start again
 of an anchor of the old config, refuses it, and `serve` imports again (`run` needs `--import`), which registers the import. An
 import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
 `inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`the anchors changed under the inexact
-index; it is built again`): the replay pass again, section 17 gives its cost.
+index; it is built again`): the inexact pass again, section 17 gives its cost.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
@@ -599,7 +599,8 @@ at every point, also at one the index's history tables hold (their values are th
 behind), and `covered` and `/v1/status` do not list the range. So after a revision release, history before the release answers `not_covered`
 until its range is anchored again and its index rebuilt (below). The index builder, `risex-audit history snapshots` and `backfill --replay` decide it from the
 anchor's header, without looking into the range, say it once with one `warn` (`the range of this anchor is set aside: another reducer wrote
-it, ...`, one text for the three; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
+it, ...`, one text for the three, to which the builder's seed adds what it costs there, that the addresses of that anchor's registry come from
+events only; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
 those as usual (the first start of the release imports the chain's state, which it registers as an anchor of the new revision, so the
 blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once` exits 0 over it. A
 damaged anchor is no such range: it is an error, returned after the ranges after it are built (a checked fill, `backfill --replay`,
@@ -612,7 +613,7 @@ and start the builder again: it indexes the log from the start and replays the r
 last step is needed and has no narrower form in the code: an anchor at the same block moves no range, so the builder keeps what it built from
 the old anchor (it drops `inex` and the history tables only when an anchor appears inside what they cover, or the builder version changes),
 and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept.
-The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass took 32,367
+The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass (the audit's name for the inexact pass) took 32,367
 blocks (`docs/audit/2026-11-state-changes.md`, section 2), and the replay pass alone at 234 to 545 blocks a second, 30 to 70 minutes
 for each million blocks it replays; the two are for different mixes of blocks, so plan with the hour for each million sealed blocks.
 The history port answers from what is rebuilt by then. Or leave the range as it is, which

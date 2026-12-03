@@ -222,6 +222,20 @@ fn live_with(
     ))
 }
 
+/// Binds the metrics address `addr`, says where it is bound (`:0` says its port) and has `serve` serve it, on a
+/// thread of its own: the bind, the line and the errors of every command that has a `--metrics`. Bound before the work
+/// starts: an address in use is an error now, not a missing series later.
+fn serve_metrics<G>(
+    addr: std::net::SocketAddr,
+    says: &str,
+    serve: impl FnOnce(std::net::TcpListener) -> std::io::Result<G>,
+) -> eyre::Result<G> {
+    let listener = std::net::TcpListener::bind(addr)
+        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
+    info!(addr = %listener.local_addr()?, "serving {says}");
+    serve(listener).wrap_err("starting the metrics listener")
+}
+
 /// Prints `report` as JSON and, when `out` is given, writes the same JSON there.
 fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Result<()> {
     let json = serde_json::to_string_pretty(report)?;

@@ -192,12 +192,10 @@ fn start_metrics(
     limits: HealthLimits,
 ) -> eyre::Result<Option<(Arc<Status>, ListenerGuard)>> {
     let Some(addr) = addr else { return Ok(None) };
-    let listener = std::net::TcpListener::bind(addr)
-        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
-    info!(%addr, "serving /metrics and /healthz");
     let status = Arc::new(Status::new(Arc::clone(stats), risex_state::CONTRACTS_TAG));
-    let guard = serve_on_thread(listener, Arc::clone(&status), limits)
-        .wrap_err("starting the metrics listener")?;
+    let guard = crate::serve_metrics(addr, "/metrics and /healthz", |listener| {
+        serve_on_thread(listener, Arc::clone(&status), limits)
+    })?;
     Ok(Some((status, guard)))
 }
 

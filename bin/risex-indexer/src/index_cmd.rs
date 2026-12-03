@@ -12,15 +12,14 @@ use std::{
 };
 
 use clap::Args;
-use eyre::WrapErr;
 use rise_engine::{
-    serve::{ListenerGuard, serve_index_on_thread},
+    serve::serve_index_on_thread,
     service::{Service, counted},
 };
 use rise_log::Reader;
 use risex_index::{Index, build::BuildReport};
 use risex_indexer::companions::{counted_pass, wait};
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::{emit_report, signals};
 
@@ -47,16 +46,6 @@ pub(crate) struct IndexArgs {
     /// unless something else must reach it. An address that cannot be bound ends the start.
     #[arg(long)]
     metrics: Option<SocketAddr>,
-}
-
-/// Binds `addr` and serves the builder's figures from `service` on a thread of its own, until the guard is dropped.
-/// Bound before the first pass: an address in use is an error now, not a missing series later.
-fn start_metrics(addr: SocketAddr, service: &Arc<Service>) -> eyre::Result<ListenerGuard> {
-    let listener = std::net::TcpListener::bind(addr)
-        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
-    // The bound address, which says the port for `:0`.
-    info!(addr = %listener.local_addr()?, "serving /metrics");
-    serve_index_on_thread(listener, Arc::clone(service)).wrap_err("starting the metrics listener")
 }
 
 /// The builder: one pass with `once`, otherwise a pass every `idle` until `stop`, each made by `pass`, which counts it
@@ -102,9 +91,14 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
         flag.store(true, Ordering::Relaxed);
     });
     let service = Arc::new(Service::default());
+    // The guard ends the listener when it is dropped, with the process.
     let _metrics = args
         .metrics
-        .map(|addr| start_metrics(addr, &service))
+        .map(|addr| {
+            crate::serve_metrics(addr, "/metrics", |listener| {
+                serve_index_on_thread(listener, Arc::clone(&service))
+            })
+        })
         .transpose()?;
     let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
     let report = tokio::task::spawn_blocking(move || {

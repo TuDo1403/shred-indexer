@@ -178,7 +178,7 @@ impl<D: Dapp> History<D> {
         };
         Some(HistoryError::Anchor {
             path,
-            why: refusal.to_string(),
+            why: String::new(),
             store: Some(refusal),
         })
     }
@@ -363,7 +363,7 @@ impl<D: Dapp> History<D> {
         let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
             .map_err(|error| HistoryError::Anchor {
                 path: path.clone(),
-                why: error.to_string(),
+                why: String::new(),
                 store: Some(error),
             })?;
         Ok(End {

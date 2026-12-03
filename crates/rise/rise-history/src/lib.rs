@@ -48,6 +48,11 @@ fn recorded(stops: &[Stop]) -> String {
     format!("; stops this fill recorded before it: {}", list.join("; "))
 }
 
+/// What an anchor's error says: the store's refusal when it made one, else the reason the log gave.
+fn explained(why: &str, store: Option<&StoreError>) -> String {
+    store.map_or_else(|| why.to_owned(), ToString::to_string)
+}
+
 /// Why a state could not be given, a file could not be kept, or the history could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -90,15 +95,15 @@ pub enum HistoryError {
         stops: Vec<Stop>,
     },
     /// An anchor that cannot be used or kept.
-    #[error("{}: {why}", path.display())]
+    #[error("{}: {}", path.display(), explained(why, store.as_ref()))]
     Anchor {
         /// The anchor, or the file offered as one.
         path: PathBuf,
-        /// What is wrong with it.
+        /// What is wrong with it, when the store did not say: the header names another block, or the block has a
+        /// different anchor. Empty when `store` has it.
         why: String,
         /// The store's refusal, when the file was read and the store refused it: what tells another reducer's
-        /// anchor from a damaged one ([`HistoryError::other_reducer`]). `None` when the refusal is not the
-        /// store's: the header names another block, or the block has a different anchor.
+        /// anchor from a damaged one ([`HistoryError::other_reducer`]).
         store: Option<StoreError>,
     },
     /// `coverage.json` does not parse. Its stops cannot be guessed, so it is not replaced silently.

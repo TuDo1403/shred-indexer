@@ -132,7 +132,7 @@ pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryEr
     };
     let bytes = fs::read(snapshot)?;
     let (header, _) = rise_store::read_compatible::<D::State>(snapshot, &D::reducer_version())
-        .map_err(|e| refused(e.to_string(), Some(e)))?;
+        .map_err(|e| refused(String::new(), Some(e)))?;
     let kept = anchor_path(dir, header.block);
     match fs::read(&kept) {
         Ok(existing) if existing == bytes => return Ok(header.block),

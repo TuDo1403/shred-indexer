@@ -76,10 +76,12 @@ fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revis
     rewritten_by(&src, "0.1.0+contracts-v0.1.30+state-3");
     let log = dir.path().join("log");
     let error = add_anchor::<Risex>(&log, &src).unwrap_err();
-    let HistoryError::Anchor { path, why, .. } = &error else {
+    let HistoryError::Anchor { path, .. } = &error else {
         panic!("{error}")
     };
     assert_eq!(path, &src);
+    // The store's refusal, which the error holds once, is what it says.
+    let why = error.to_string();
     assert!(why.contains("state-3") && why.contains("+state-6"), "{why}");
     assert!(!anchors_dir(&log).join("100.snap").exists());
 }

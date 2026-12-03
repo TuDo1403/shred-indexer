@@ -291,13 +291,29 @@ impl<D: Dapp> History<D> {
     /// anchor another reducer wrote is a range here ([`Self::held_and_set_aside`] tells).
     pub fn range_for(&self, block: u64, tx_index: Option<u32>) -> Result<StateRange, HistoryError> {
         let range = self.range_of(block)?;
+        Self::holds(range, block, tx_index)?;
+        Ok(range)
+    }
+
+    /// Whether `range` answers a query at `block` and `tx_index`: it holds the block, and the query is not a
+    /// transaction of the range's anchor, which answers only whole.
+    fn holds(range: StateRange, block: u64, tx_index: Option<u32>) -> Result<(), HistoryError> {
+        if block < range.anchor || block > range.last {
+            return Err(HistoryError::NoState {
+                block,
+                why: format!(
+                    "it is outside the range of anchor {} to block {}",
+                    range.anchor, range.last
+                ),
+            });
+        }
         if tx_index.is_some() && block == range.anchor {
             return Err(HistoryError::NoState {
                 block,
                 why: "it is an anchor: only the state at its end exists".to_owned(),
             });
         }
-        Ok(range)
+        Ok(())
     }
 
     /// The header of the history snapshot of `block`, from the first bytes of its compressed file: the file
@@ -530,6 +546,24 @@ impl<D: Dapp> History<D> {
         tx_index: Option<u32>,
     ) -> Result<StateAt<D::State>, HistoryError> {
         let range = self.range_for(block, tx_index)?;
+        self.state_at_in(range, block, tx_index)
+    }
+
+    /// [`Self::state_at`] in `range`, which [`Self::range_for`] gave for this `block` and `tx_index`. A caller that has
+    /// asked for it already, to answer "no state there" before it spends a permit on a replay, hands it on, and the
+    /// engine does not work it out again: that is `state_ranges`, two walks of the listing's segments (19,000 on the
+    /// measured log). A range that does not answer the query is refused, not replayed past its end.
+    ///
+    /// # Errors
+    /// As [`Self::state_at`], and `NoState` when `range` does not hold `block`, or the query is a transaction of its
+    /// anchor.
+    pub fn state_at_in(
+        &self,
+        range: StateRange,
+        block: u64,
+        tx_index: Option<u32>,
+    ) -> Result<StateAt<D::State>, HistoryError> {
+        Self::holds(range, block, tx_index)?;
         let (end, from) = self.replay_to(range, block, tx_index)?;
         Ok(StateAt {
             state: end.state,

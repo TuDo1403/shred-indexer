@@ -64,7 +64,7 @@ impl View {
         let reached = self
             .set
             .history
-            .state_at(at.block, at.tx)
+            .state_at_in(range, at.block, at.tx)
             .map_err(|e| self.refused(e, at.block))?;
         let state = &reached.state;
         let missing = |what: String| ApiError::NotFound {

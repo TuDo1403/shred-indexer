@@ -110,6 +110,28 @@ fn a_transaction_query_keeps_the_state_before_its_block() {
     assert_eq!((second.state, second.from, second.replayed), (140, 239, 1));
 }
 
+/// A caller that asked `range_for` first hands the range on: the answer is `state_at`'s. A range that does not answer
+/// the query is refused, whichever way it is wrong: a block past its end or before its anchor, or a transaction of its
+/// anchor.
+#[test]
+fn a_query_in_the_range_the_caller_asked_for_answers_as_state_at_does() {
+    let dir = log_dir(100, 250);
+    let history = history(dir.path());
+    let range = history.range_for(240, None).unwrap();
+    // The first replays from the anchor, and keeps the state it reached: the second finds it.
+    let handed = history.state_at_in(range, 240, None).unwrap();
+    assert_eq!((handed.state, handed.from, handed.block), (140, 100, 240));
+    let asked = history.state_at(240, None).unwrap();
+    assert_eq!((asked.state, asked.block), (handed.state, handed.block));
+    for (block, tx_index) in [(251, None), (99, None), (100, Some(0))] {
+        let refused = history.state_at_in(range, block, tx_index).unwrap_err();
+        assert!(
+            matches!(refused, HistoryError::NoState { .. }),
+            "{block} {tx_index:?}: {refused}"
+        );
+    }
+}
+
 #[test]
 fn a_history_made_from_a_reader_is_the_one_open_makes() {
     let dir = log_dir(100, 250);

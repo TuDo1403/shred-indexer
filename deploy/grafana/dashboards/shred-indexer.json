@@ -547,7 +547,7 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
+    "w": 6,
     "x": 0,
     "y": 32
    },
@@ -598,8 +598,8 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
-    "x": 8,
+    "w": 6,
+    "x": 6,
     "y": 32
    },
    "fieldConfig": {
@@ -631,8 +631,8 @@
    },
    "gridPos": {
     "h": 7,
-    "w": 8,
-    "x": 16,
+    "w": 6,
+    "x": 12,
     "y": 32
    },
    "fieldConfig": {
@@ -646,6 +646,39 @@
      "refId": "A",
      "expr": "increase(shred_indexer_snapshot_failures_total[1h])",
      "legendFormat": "last hour",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Index failures",
+   "id": 30,
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 6,
+    "x": 18,
+    "y": 32
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "increase(shred_indexer_index_failures_total[5m])",
+     "legendFormat": "last 5 minutes",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"

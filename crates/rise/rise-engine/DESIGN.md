@@ -54,7 +54,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 - `Glue` is a trait with a RISEx implementation in the binary, not a toy dapp here: the engine's
   tests are the binary's, over RISEx, so no test stands in for the real reducer.
 - `RunReport<R>` keeps the report's JSON as it was: the dapp's fields sit beside the engine's, read through `Deref`.
-- `Service` counts the index builder's passes and `/metrics` exports them: an append-only log with an index beside it
-  is an engine concept (any dapp's events can be indexed), and moving three gauges into the glue buys nothing today.
+- `Service` counts the index builder's passes and the history service's figures and `/metrics` exports them: a log with
+  an index beside it is an engine concept (any dapp's events can be indexed); moving them into the glue buys nothing.
 - A reducer error on the pending side is logged from `Dapp::first_error`: `warn` for a block's first, `debug` after.
 - `Glue::causes` takes what `apply` reported before the block (`Since`), counted by the sealed side from `Applied`.

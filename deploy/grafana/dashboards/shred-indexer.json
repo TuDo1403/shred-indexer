@@ -1193,6 +1193,85 @@
   },
   {
    "type": "row",
+   "title": "Account history service",
+   "id": 38,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 71
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "History service serving",
+   "id": 39,
+   "description": "1 once the history service answers requests, 0 while it waits to open the log (every request is `503 starting`): after a start it waits for the writer to open the log (the import, under four minutes) and for the `index` process to make the store. HistoryNotServing fires on 0 for 15 minutes. No series: the process has no history service (API__LISTEN is unset).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 0,
+    "y": 72
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "shred_indexer_history_serving",
+     "legendFormat": "serving {{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "History refresh failures (5 m)",
+   "id": 40,
+   "description": "Reopens of what the history service reads that failed in the last 5 minutes (it tries every 2 s, so a cause that stands is about 150): the service answers from the last good set, `head` stops and blocks sealed since are `not_covered`. HistoryRefreshFailing fires when failures span 5 minutes, held for 10.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 12,
+    "y": 72
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "increase(shred_indexer_history_refresh_failures_total[5m])",
+     "legendFormat": "failures {{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ]
+  },
+  {
+   "type": "row",
    "title": "Feed",
    "id": 35,
    "collapsed": false,
@@ -1200,7 +1279,7 @@
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 71
+    "y": 79
    },
    "panels": []
   },
@@ -1217,7 +1296,7 @@
     "h": 7,
     "w": 12,
     "x": 0,
-    "y": 72
+    "y": 80
    },
    "fieldConfig": {
     "defaults": {
@@ -1259,7 +1338,7 @@
     "h": 7,
     "w": 12,
     "x": 12,
-    "y": 72
+    "y": 80
    },
    "fieldConfig": {
     "defaults": {

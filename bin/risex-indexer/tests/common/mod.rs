@@ -247,8 +247,9 @@ pub fn start_from(own: Option<&Path>, log: Option<&Path>) -> Start {
 /// `serve`. A test thread has 2 MiB (`RUST_MIN_STACK` sets it for every test at once), which the engine no longer fits
 /// in: in a debug build the deepest test, `a_run_started_from_history_ends_equal_to_one_started_from_its_own_snapshot`,
 /// needs about 4.4 MB (it passes on 4,456,448 bytes and overflows on 4,325,376), and 113 of the 148 tests of the
-/// binaries that poll the engine overflow on 2 MiB. 8 MiB leaves about 3.6 MB over that need, so that a change that
-/// deepens a run or a service start overflows the test that checks it, and does not abort a whole binary at the limit.
+/// binaries that poll the engine overflow on 2 MiB. 8 MiB (8,388,608 bytes) leaves about 3.9 MB over that need, so that
+/// a change that deepens a run or a service start overflows the test that checks it, and does not abort a whole binary
+/// at the limit.
 pub const ENGINE_STACK: usize = 8 << 20;
 
 /// Runs `job` on a thread of [`ENGINE_STACK`] bytes that has the name of the test thread (an overflow then names

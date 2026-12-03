@@ -138,10 +138,10 @@ const LEGACY_KIND_COV: u8 = 2;
 const INEX: &str = "inex";
 const PEND: &str = "pend";
 const COV: &str = "cov";
-/// The tables of the build pass, written together. `inex` has its own pass and its own coverage.
-const PASS: [&str; 4] = [ACCT, ADDR, TXH, PEND];
+/// The tables of the event pass, written together. The inexact pass's tables have their own coverage.
+const EVENT_TABLES: [&str; 4] = [ACCT, ADDR, TXH, PEND];
 /// The tables of the inexact pass: `inex` and the history tables, dropped and covered together.
-const REPLAY: [&str; 5] = [INEX, HACC, HLEG, HMKT, HBLK];
+const INEXACT_TABLES: [&str; 5] = [INEX, HACC, HLEG, HMKT, HBLK];
 
 /// The store. Reads and writes go through `&self`: `RocksDB` is thread safe.
 #[derive(Debug)]
@@ -370,19 +370,19 @@ impl Index {
                 .stored_version(table)?
                 .is_some_and(|v| v != self.version))
         };
-        // The pass tables are written together; `inex` has its own pass and its own coverage.
-        let pass = differs(Table::Acct)? || differs(Table::Txh)?;
+        // The event pass's tables are written together; the inexact pass's have their own coverage, `inex`'s.
+        let event = differs(Table::Acct)? || differs(Table::Txh)?;
         let inex = differs(Table::Inex)?;
-        let stale = pass || inex;
+        let stale = event || inex;
         if stale {
             let mut wb = WriteBatch::default();
             let (mut tables, mut covers) = (Vec::new(), Vec::new());
-            if pass {
-                tables.extend(PASS);
+            if event {
+                tables.extend(EVENT_TABLES);
                 covers.extend([Table::Acct, Table::Txh]);
             }
             if inex {
-                tables.extend(REPLAY);
+                tables.extend(INEXACT_TABLES);
                 covers.push(Table::Inex);
             }
             // Every key is shorter than 32 bytes and starts with a number: this range holds them all.
@@ -431,7 +431,7 @@ impl Index {
     /// has made what they hold stale, and builds them again.
     pub fn drop_inex(&self) -> Result<(), IndexError> {
         let mut wb = WriteBatch::default();
-        for name in REPLAY {
+        for name in INEXACT_TABLES {
             wb.delete_range_cf(self.cf(name), &[0u8][..], &[0xff; 32][..]);
         }
         wb.delete_cf(self.cf(COV), [Table::Inex.id()]);

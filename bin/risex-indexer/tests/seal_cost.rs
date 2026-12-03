@@ -84,9 +84,14 @@ fn block_shreds(block: &Block, alter: bool) -> Vec<rise_source::shred::Shred> {
     shreds
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// On the engine's stack, as every test that polls `run` is: the libtest thread's 2 MiB is not enough for it.
+#[test]
+fn the_cost_of_a_seal_on_the_loop() {
+    common::threaded_test(measure);
+}
+
 #[expect(clippy::too_many_lines, reason = "one replay, start to report")]
-async fn the_cost_of_a_seal_on_the_loop() {
+async fn measure() {
     let Some(dir) = env("RISEX_LOG_DIR") else {
         eprintln!("RISEX_LOG_DIR is not set: nothing measured");
         return;
@@ -95,9 +100,10 @@ async fn the_cost_of_a_seal_on_the_loop() {
     let alter_every: Option<u64> = env("RISEX_ALTER_EVERY").map(|n| n.parse().unwrap());
     let dir = Path::new(&dir);
 
-    // The newest state range with room for `want` blocks after its anchor, else the widest.
+    // The newest state range this build holds with room for `want` blocks after its anchor, else the widest: a range
+    // whose anchor another build wrote has no state to start from.
     let history = risex_dapp::history::open(dir).unwrap();
-    let ranges = history.state_ranges();
+    let (ranges, _) = history.held_and_set_aside();
     let range = ranges
         .iter()
         .rev()

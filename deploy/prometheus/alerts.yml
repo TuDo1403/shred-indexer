@@ -163,13 +163,12 @@ groups:
       # target) is held quiet for the hour by the covered block's drop to 0, and for one sample less (one scrape in
       # compose) by the counters' reset (`increase()` adds the value before a reset back, so the passes clause holds until
       # the window's first sample is the last one before it), and pages 1 h 15 m after it. Limits: `index --idle` above
-      # about 4,500 s
-      # (the window and the 15 minutes) pages a healthy builder, since it makes one pass in that time (compose and helm use
-      # 60 s); a builder that stops for less than the window is not seen; a hang while no segment is sealed is not seen
-      # until one is; an event pass over a backfill below the index's coverage moves no gauge (the covered block stays the
-      # live end), so one that runs over an hour, about 10 million blocks, pages with nothing wrong (the shipped stacks
-      # run the builder beside `backfill`, so each pass is short; it takes a builder down for days of one). The series is
-      # the process that builds, the only one there is.
+      # about 4,500 s (the window and the 15 minutes) pages a healthy builder, since it makes one pass in that time
+      # (compose and helm use 60 s); a builder that stops for less than the window is not seen; a hang while no segment
+      # is sealed is not seen until one is; an event pass over a backfill below the index's coverage moves no gauge (the
+      # covered block stays the live end), so one that runs over an hour, about 10 million blocks, pages with nothing
+      # wrong (the shipped stacks run the builder beside `backfill`, so each pass is short; it takes a builder down for
+      # days of one). The series is the process that builds, the only one there is.
       - alert: IndexStalled
         expr: increase(shred_indexer_index_passes_total[1h]) == 0 and changes(shred_indexer_index_covered_block[1h]) == 0 and on(job) increase(shred_indexer_log_segments_sealed_total[1h]) > 0 unless on(job, instance) increase(shred_indexer_index_failures_total[1h]) > 0
         for: 15m

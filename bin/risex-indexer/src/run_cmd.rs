@@ -148,7 +148,7 @@ pub(crate) struct RunArgs {
     /// With `--feed`, the sealed side writes every market's row and every active account's record, as of its
     /// own sealed state, beside the ring every this many sealed blocks (about this many seconds), for readers
     /// that start late or were lapped. A write still running when the next is due skips that one. 0 writes none.
-    #[arg(long, default_value_t = 10, requires = "feed")]
+    #[arg(long, default_value_t = rise_engine::options::DEFAULT_FEED_FULL_EVERY, requires = "feed")]
     pub(crate) feed_full_every: u64,
     /// Storage layout file (`audit/layout/layout.json`). With `--roots`, a field the reducer marks inexact
     /// is set from the storage words of its shred (pending) or read from the node at its block (sealed).

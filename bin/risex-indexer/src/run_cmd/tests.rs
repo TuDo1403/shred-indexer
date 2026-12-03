@@ -143,6 +143,28 @@ async fn a_log_the_writer_cannot_open_ends_the_run_with_an_error_serve_parks_on(
     );
 }
 
+/// The sealed side's full set is written every `DEFAULT_FEED_FULL_EVERY` blocks by a `run` that does not say, and by
+/// `serve`, which has no setting for it: one owner for the figure, as `DEFAULT_SNAPSHOT_EVERY` is.
+#[test]
+fn run_and_serve_default_the_feed_full_set_to_the_one_constant() {
+    use rise_engine::options::DEFAULT_FEED_FULL_EVERY;
+    let parsed = |words: &str| Cli::try_parse_from(words.split(' ')).unwrap().command;
+    let Command::Run(run) =
+        parsed("x run --config c --ws ws://x --rpc http://x --snapshot s --out-snapshot s --out o")
+    else {
+        panic!("not `run`")
+    };
+    let Command::Serve(serve) = parsed("x serve --rpc-http-url=http://x --rpc-ws-url=ws://x")
+    else {
+        panic!("not `serve`")
+    };
+    assert_eq!(run.feed_full_every, DEFAULT_FEED_FULL_EVERY);
+    assert_eq!(
+        serve.run_args().unwrap().feed_full_every,
+        DEFAULT_FEED_FULL_EVERY
+    );
+}
+
 /// A replay runs the monitor as a run with no flags does (`plugins::for_replay`): the shards and the wake filter
 /// `run`'s flags default to are the figures the replay reads from their owners.
 #[test]

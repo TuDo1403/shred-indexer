@@ -227,7 +227,7 @@ impl ServeArgs {
             monitor_batch: BATCH as u64,
             feed: self.feed_path.clone(),
             feed_size: self.feed_size_mb << 20,
-            feed_full_every: 10,
+            feed_full_every: rise_engine::options::DEFAULT_FEED_FULL_EVERY,
             layout: Some(LAYOUT.into()),
             roots: Some(ROOTS.into()),
             import: true,

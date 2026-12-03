@@ -68,6 +68,10 @@ impl OnError {
 /// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` unless the caller says otherwise.
 pub const DEFAULT_SNAPSHOT_EVERY: u64 = 600;
 
+/// Sealed blocks between two full sets written beside a feed's ring ([`RunOptions::feed_full_every`]) unless the caller
+/// says otherwise: about as many seconds, on a chain that makes about a block a second.
+pub const DEFAULT_FEED_FULL_EVERY: u64 = 10;
+
 /// Messages the pending side may send ahead of the sealed side before it waits ([`RunOptions::sealed_queue`]) unless
 /// the caller says otherwise: sealed blocks, mostly.
 pub const DEFAULT_SEALED_QUEUE: usize = 1_024;

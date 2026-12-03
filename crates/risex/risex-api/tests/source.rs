@@ -319,6 +319,29 @@ fn a_limit_above_the_maximum_is_clamped_and_said() {
     assert!(!page.limit_clamped);
 }
 
+/// A page reads one position past its end to know whether another follows; at the largest limit that is not a sum
+/// that fits, and the page must still answer: everything there is, and no next page.
+#[test]
+fn a_limit_of_usize_max_answers_with_no_next_page() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        page_default: usize::MAX,
+        page_max: usize::MAX,
+        ..Limits::default()
+    });
+    for query in [
+        newest(usize::MAX),
+        PageQuery {
+            limit: None,
+            ..newest(1)
+        },
+    ] {
+        let page = source.account_txs(ALICE_USER, query).unwrap();
+        assert!(page.items.len() > 5 && page.next.is_none() && !page.limit_clamped);
+        assert_eq!(page.limit, usize::MAX);
+    }
+}
+
 #[test]
 fn an_unresolved_address_is_not_found_with_its_pending_count() {
     let f = Fixture::new(true);

@@ -540,7 +540,10 @@ impl View {
             Ok(user) => user,
             Err(address) => self.unregistered(address, &plan, tail.as_deref())?,
         };
-        let found = self.positions(user, &q, (lo, hi), &plan, tail.as_deref(), limit + 1)?;
+        // One position past the page tells whether another follows. At `usize::MAX` there is no such count, and the
+        // page then holds every position there is, so `more` is false, as it should be.
+        let want = limit.saturating_add(1);
+        let found = self.positions(user, &q, (lo, hi), &plan, tail.as_deref(), want)?;
         let more = found.len() > limit;
         let mut items = Vec::new();
         let mut partial = false;

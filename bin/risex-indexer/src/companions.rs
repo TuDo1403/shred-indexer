@@ -125,8 +125,8 @@ impl std::fmt::Display for Panicked {
 
 impl std::error::Error for Panicked {}
 
-/// Says that a pass failed, which both builders do with what [`counted`] returned: a panic at `error`, any other
-/// failure at `warn`, and that the next pass tries again.
+/// Says that a pass failed, which both builders do with what [`catch_and_count`] returned: a panic at `error`, any
+/// other failure at `warn`, and that the next pass tries again.
 pub fn say_failed(error: &eyre::Report) {
     if error.is::<Panicked>() {
         error!(%error, "an index pass failed; trying again at the next one");
@@ -138,7 +138,7 @@ pub fn say_failed(error: &eyre::Report) {
 /// Runs `work` as one pass and counts it as failed in `service` if it returns an error or panics. A panic is an error
 /// of the pass too, and the store and the listing are opened afresh at the next one. What the two builders share, so
 /// that neither keeps a copy of it.
-pub fn counted<W>(
+pub fn catch_and_count<W>(
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
     service: &Service,
@@ -162,8 +162,8 @@ where
     result
 }
 
-/// [`build_pass`], counted by [`counted`]: what `serve`'s builder thread and the `index` process both run, so that
-/// `index_*` means the same in both.
+/// [`build_pass`], counted by [`catch_and_count`]: what `serve`'s builder thread and the `index` process both run, so
+/// that `index_*` means the same in both.
 pub fn counted_pass(
     log: &Path,
     index: &mut Option<Index>,
@@ -171,7 +171,7 @@ pub fn counted_pass(
     stop: &AtomicBool,
     service: &Service,
 ) -> eyre::Result<BuildReport> {
-    counted(index, listing, service, |index, listing| {
+    catch_and_count(index, listing, service, |index, listing| {
         build_pass(log, index, listing, stop, service)
     })
 }
@@ -470,11 +470,11 @@ mod tests {
     fn a_panicked_pass_is_told_from_a_failed_one() {
         let service = Service::default();
         let (mut index, mut listing) = (None, None);
-        let panicked = counted(&mut index, &mut listing, &service, |_, _| {
+        let panicked = catch_and_count(&mut index, &mut listing, &service, |_, _| {
             panic!("a defect")
         });
         assert!(panicked.unwrap_err().is::<Panicked>());
-        let failed = counted(&mut index, &mut listing, &service, |_, _| {
+        let failed = catch_and_count(&mut index, &mut listing, &service, |_, _| {
             Err(IndexError::Anchor("a failure".into()))
         });
         assert!(!failed.unwrap_err().is::<Panicked>());

@@ -128,7 +128,7 @@ mod tests {
     use clap::Parser;
     use std::{sync::atomic::AtomicU32, time::Instant};
 
-    use risex_indexer::companions::counted;
+    use risex_indexer::companions::catch_and_count;
 
     use super::*;
     use crate::{Cli, Command};
@@ -290,7 +290,7 @@ mod tests {
         let report = standing(
             Duration::from_millis(10),
             |index, listing| {
-                counted(index, listing, &service, |_, _| {
+                catch_and_count(index, listing, &service, |_, _| {
                     if calls.fetch_add(1, Ordering::Relaxed) == 0 {
                         panic!("an overflow in a replay");
                     }

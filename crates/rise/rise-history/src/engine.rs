@@ -73,13 +73,13 @@ fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
 /// [`History`]), the API's listing and the audit's (through [`History::held_and_set_aside`]), the index builder's seed
 /// and an audit of the index's address table.
 pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
-    other_reducers(refused_by_header::<D>(dir, anchor)).ok()
+    refusal_or_damage(refused_by_header::<D>(dir, anchor)).ok()
 }
 
 /// What a header says of an anchor, told by who is refused: `Ok` with the refusal when another reducer wrote it, else
 /// `Err` with what it says of damage, if anything, for a caller that goes on to read the anchor. The one place that
 /// tells the two apart for headers.
-fn other_reducers(refusal: Option<HistoryError>) -> Result<HistoryError, Option<HistoryError>> {
+fn refusal_or_damage(refusal: Option<HistoryError>) -> Result<HistoryError, Option<HistoryError>> {
     match refusal {
         Some(error) if error.other_reducer().is_some() => Ok(error),
         says => Err(says),
@@ -361,7 +361,7 @@ impl<D: Dapp> History<D> {
         let cached = found.map(Arc::unwrap_or_clone);
         // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range
         // does. The header is read once for the whole start: what it says of damage is `anchor_end`'s to return.
-        let header_says = match other_reducers(self.refused_by_header(range.anchor)) {
+        let header_says = match refusal_or_damage(self.refused_by_header(range.anchor)) {
             Ok(refused) => return cached.ok_or(refused),
             Err(says) => says,
         };

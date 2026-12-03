@@ -357,7 +357,12 @@ fn a_plugin_that_is_unknown_or_given_options_is_refused_with_what_is_known() {
         ];
         Cli::try_parse_from(args).unwrap_err().to_string()
     };
-    assert!(run("nothing").contains("the plugins are risk, funding, limits, stale, drift"));
+    // Every name of the table the parser reads, so a plugin dropped from the message fails here.
+    let names: Vec<_> = risex_indexer::plugins::TABLE
+        .iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(run("nothing").contains(&format!("the plugins are {}", names.join(", "))));
     assert!(run("risk:shards=2").contains("--shards"));
 }
 

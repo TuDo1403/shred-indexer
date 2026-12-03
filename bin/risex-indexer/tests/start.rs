@@ -814,7 +814,7 @@ fn find_start_with_nothing_on_disk_is_none() {
 fn a_log_holding_only_its_open_segment_is_not_a_new_log() {
     let dir = open_only();
     let found = find_start(None, Some(dir.path())).unwrap();
-    let Next::Start(start) = start_or_import((found, None), true) else {
+    let Next::Start(start) = start_or_import((found, None), true, Some(dir.path())) else {
         panic!("`--import` imports over a log whose open segment the start can read");
     };
     assert_eq!(
@@ -1082,6 +1082,48 @@ fn an_import_refused_for_an_anchor_at_its_block_is_made_again_once_the_anchor_is
         Some((120, StartFrom::Own))
     );
     assert_eq!(refused, None);
+}
+
+/// With a log given, every refusal of the start names the block to import after: the log's last block, whichever state
+/// was refused first. Here the own snapshot is, at read, beside a log of the old config.
+#[test]
+fn run_names_the_block_to_import_after_whichever_state_it_refused_first() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 115, &state());
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let message = said(&refusal(run_start(
+        Some(&own),
+        Some(log.path()),
+        &listed,
+        false,
+    )));
+    assert!(
+        message.starts_with("the indexer's own snapshot cannot be used"),
+        "{message}"
+    );
+    assert!(
+        message.contains("risex-audit bootstrap` after block 120 and give it"),
+        "{message}"
+    );
+    // The in-range refusal says it too.
+    snapshot(&own, 110, &state_with_dai());
+    let message = said(&refusal(run_start(
+        Some(&own),
+        Some(log.path()),
+        &listed,
+        false,
+    )));
+    assert!(message.contains("after block 120 and give it"), "{message}");
+    // With no log there is no block to name.
+    let message = said(&refusal(run_start(
+        Some(&own),
+        None,
+        &imported_config(),
+        false,
+    )));
+    assert!(!message.contains("after block"), "{message}");
 }
 
 /// A snapshot that is there and cannot be read ends the start in its own error whatever the log gives: beside a log

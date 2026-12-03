@@ -209,11 +209,12 @@ async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
         ctx.paths.log.clone(),
         ctx.emitters.clone(),
     );
+    let log = dir.clone();
     let located =
         tokio::task::spawn_blocking(move || locate(own.as_deref(), dir.as_deref(), &emitters))
             .await
             .wrap_err("choosing the starting state")??;
-    match start_or_import(located, args.import) {
+    match start_or_import(located, args.import, log.as_deref()) {
         Next::Start(start) => Ok(*start),
         Next::Fail(error) => Err(error),
         Next::Import => import(args, ctx).await,

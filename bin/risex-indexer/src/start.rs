@@ -16,12 +16,15 @@ pub type Start = rise_engine::start::Start<State>;
 pub type Located = rise_engine::start::Located<State>;
 
 /// What `run` says to do when it has no state to use: import the chain's state with `risex-audit bootstrap`, after
-/// `block` when the log's state is the one refused, and give it as `--snapshot`. After it, and not at it: a snapshot at
-/// the log's last block ties the log, and is the start but no anchor, so the old config's range would run on through
-/// the run's blocks; one past it is registered as an anchor. `serve` has no such flag, and says its own way.
-fn remedy(block: Option<u64>) -> String {
-    let at = block.map_or_else(String::new, |block| format!(" after block {block}"));
-    format!("import the chain's state with `risex-audit bootstrap`{at} and give it as --snapshot")
+/// `reach` when a log is given (its last state block), and give it as `--snapshot`. After it, and not at it: a snapshot
+/// at the log's last block lies in the last range, which an anchor of another config may start, and is refused like one
+/// below it; one past it lies in no range and is registered as an anchor. `serve` has no such flag, and says its own
+/// way.
+fn remedy(reach: Option<u64>) -> String {
+    let after = reach.map_or_else(String::new, |block| format!(" after block {block}"));
+    format!(
+        "import the chain's state with `risex-audit bootstrap`{after} and give it as --snapshot"
+    )
 }
 
 /// [`rise_engine::start::nothing_to_start_from`] for RISEx.
@@ -29,17 +32,12 @@ pub(crate) fn nothing_to_start_from(why: &str) -> String {
     rise_engine::start::nothing_to_start_from(why, &remedy(None))
 }
 
-/// [`rise_engine::start::refused_to_start_from`] for RISEx: `run --import` imports the state in its place.
-pub(crate) fn refused_to_start_from(refused: Unusable) -> eyre::Report {
-    let block = match &refused {
-        Unusable::Config {
-            own: false, block, ..
-        } => Some(*block),
-        _ => None,
-    };
+/// [`rise_engine::start::refused_to_start_from`] for RISEx: `run --import` imports the state in its place, and the
+/// state to give it comes after `reach`, the log's last state block when there is a log.
+pub(crate) fn refused_to_start_from(refused: Unusable, reach: Option<u64>) -> eyre::Report {
     let with_import = format!(
         "`run --import` imports the chain's state in its place, or {}",
-        remedy(block)
+        remedy(reach)
     );
     rise_engine::start::refused_to_start_from(refused, &with_import)
 }

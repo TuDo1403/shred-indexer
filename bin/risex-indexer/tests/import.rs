@@ -158,12 +158,15 @@ fn import_is_not_reached_when_a_start_is_found() {
     let found = || find_start(Some(&own), None).unwrap().unwrap();
     for flag in [true, false] {
         assert!(matches!(
-            start_or_import((Some(found()), None), flag),
+            start_or_import((Some(found()), None), flag, None),
             Next::Start(_)
         ));
     }
-    assert!(matches!(start_or_import((None, None), true), Next::Import));
-    let Next::Fail(error) = start_or_import((None, None), false) else {
+    assert!(matches!(
+        start_or_import((None, None), true, None),
+        Next::Import
+    ));
+    let Next::Fail(error) = start_or_import((None, None), false, None) else {
         panic!("nothing on disk and no --import must fail");
     };
     let message = format!("{error:#}");

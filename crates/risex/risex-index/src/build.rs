@@ -460,6 +460,7 @@ fn read_registry(path: &Path) -> Result<Vec<(Address, u32)>, StoreError> {
 /// pending under them. An anchor that cannot be read costs the timelines those addresses and nothing else: every pass
 /// tries it again, and says so once per call (`unreadable`): once in `index`, at every pass of `serve`'s builder. The
 /// handle remembers the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
+/// An anchor another reducer wrote is set aside by its header, said once per handle, and no failure.
 fn seed_from_anchor(
     index: &Index,
     log: &Path,
@@ -479,17 +480,23 @@ fn seed_from_anchor(
     if index.seeded() == Some(newest) {
         return Ok(());
     }
+    // Another reducer's anchor is decided from its header, as the walkers of the state ranges decide it: nothing of it
+    // is read, it is no failure, and it is said once through this handle, whichever of the passes meets it first.
+    if let Some(error) = rise_history::set_aside::<risex_dapp::Risex>(log, newest) {
+        if index.first_aside(newest) {
+            tracing::warn!(anchor = newest, %error, "{}", rise_history::SET_ASIDE);
+        }
+        return Ok(());
+    }
     let path = rise_history::anchor_path(log, newest);
     let registry = match read_registry(&path) {
         Ok(registry) => registry,
         Err(e) => {
             // Tried again at every pass, of this call and of the next, because the failure may be a moment's;
             // the cost is one snapshot read per pass while the anchor stays unreadable. Said once by this
-            // call. A conflict or a failed write below is not remembered either. Another reducer's anchor is a range
-            // set aside, which the inexact pass says and no pass counts; damage is counted, as the inexact pass's is.
-            if !matches!(e, StoreError::Reducer { .. }) {
-                report.anchor_failed = Some(format!("{}: {e}", path.display()));
-            }
+            // call. A conflict or a failed write below is not remembered either. A damaged anchor is counted, as
+            // the inexact pass's failure is.
+            report.anchor_failed = Some(format!("{}: {e}", path.display()));
             if *unreadable != Some(newest) {
                 tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
                 *unreadable = Some(newest);

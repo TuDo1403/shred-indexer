@@ -4,7 +4,7 @@ use std::{
     collections::VecDeque,
     fs,
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -34,6 +34,43 @@ fn header_of(source: impl Read) -> Option<rise_store::Header> {
         .read_to_end(&mut prefix)
         .ok()?;
     rise_store::peek_header(&prefix).ok()
+}
+
+/// What the header of the anchor of block `anchor` in the log directory `dir` says is wrong with it, if it says: that
+/// it is of another block (damage, whoever wrote the file), or that another reducer wrote it. A file that is missing or
+/// has no header says nothing: the read of the whole file says why not. At most [`rise_store::HEADER_PREFIX`] bytes are
+/// read.
+fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+    let path = anchor_path(dir, anchor);
+    let header = fs::File::open(&path).ok().and_then(header_of)?;
+    if header.block != anchor {
+        return Some(HistoryError::Anchor {
+            path,
+            why: format!("its header is of block {}", header.block),
+            store: None,
+        });
+    }
+    let expected = D::reducer_version();
+    if rise_store::is_compatible(&header.reducer, &expected) {
+        return None;
+    }
+    let refusal = StoreError::Reducer {
+        found: header.reducer,
+        expected,
+    };
+    Some(HistoryError::Anchor {
+        path,
+        why: String::new(),
+        store: Some(refusal),
+    })
+}
+
+/// The refusal of the anchor of block `anchor` in `dir` when its header says another reducer wrote it, which no read
+/// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
+/// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
+/// decision of every walker of the state ranges, the start of a state, the API's listing and the index builder's seed.
+pub fn set_aside<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+    refused_by_header::<D>(dir, anchor).filter(|error| error.other_reducer().is_some())
 }
 
 /// A state as of the end of a block.
@@ -155,40 +192,14 @@ impl<D: Dapp> History<D> {
             .collect()
     }
 
-    /// What the header of the anchor of block `anchor` says is wrong with it, if it says: that it is of another block
-    /// (damage, whoever wrote the file), or that another reducer wrote it. A file that is missing or has no header
-    /// says nothing: the read of the whole file says why not. At most [`rise_store::HEADER_PREFIX`] bytes are read.
+    /// [`refused_by_header`] of this log directory's anchor.
     fn refused_by_header(&self, anchor: u64) -> Option<HistoryError> {
-        let path = anchor_path(&self.dir, anchor);
-        let header = fs::File::open(&path).ok().and_then(header_of)?;
-        if header.block != anchor {
-            return Some(HistoryError::Anchor {
-                path,
-                why: format!("its header is of block {}", header.block),
-                store: None,
-            });
-        }
-        let expected = D::reducer_version();
-        if rise_store::is_compatible(&header.reducer, &expected) {
-            return None;
-        }
-        let refusal = StoreError::Reducer {
-            found: header.reducer,
-            expected,
-        };
-        Some(HistoryError::Anchor {
-            path,
-            why: String::new(),
-            store: Some(refusal),
-        })
+        refused_by_header::<D>(&self.dir, anchor)
     }
 
-    /// The refusal of the anchor of block `anchor` when its header says another reducer wrote it, which no read
-    /// changes: its range has no state for this build, and nothing in the range is looked into to find out (not its
-    /// history snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included.
+    /// [`set_aside`] of this log directory's anchor.
     pub(crate) fn set_aside(&self, anchor: u64) -> Option<HistoryError> {
-        self.refused_by_header(anchor)
-            .filter(|error| error.other_reducer().is_some())
+        set_aside::<D>(&self.dir, anchor)
     }
 
     /// Whether the anchor of block `anchor` is not one that another reducer wrote, from its header alone: for a

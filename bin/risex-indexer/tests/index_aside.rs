@@ -278,3 +278,29 @@ fn a_reducer_error_in_the_replay_is_a_failed_pass() {
     let covered = index.coverage(risex_index::Table::Inex).unwrap();
     assert_eq!(covered, [(101, 102)]);
 }
+
+/// While another reducer's anchor is the newest, the builder that serves passes every minute over it: the seed of
+/// the registry is decided from the anchor's header, as the replay's start is, and says the range set aside once
+/// (not "the newest anchor cannot be read" at each pass).
+#[test]
+fn another_reducers_newest_anchor_is_said_once_by_the_seed_and_not_at_every_pass() {
+    let log = log_with_anchor(of_another_revision);
+    let index = Index::open(&log.path().join(INDEX_DIR)).unwrap();
+    let (said, _guard) = capture();
+    let stop = AtomicBool::new(false);
+    for _ in 0..3 {
+        let pass = build_index_with(
+            &index,
+            log.path(),
+            true,
+            Duration::ZERO,
+            &stop,
+            &mut None,
+            &mut |_| {},
+        );
+        assert!(!pass.unwrap().failed(), "a range set aside is no failure");
+    }
+    let said = said.log();
+    assert_eq!(said.matches("is set aside").count(), 1, "{said}");
+    assert!(!said.contains("newest anchor cannot be read"), "{said}");
+}

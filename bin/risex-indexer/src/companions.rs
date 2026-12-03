@@ -119,7 +119,10 @@ struct Panicked;
 
 impl std::fmt::Display for Panicked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the index builder panicked; opening the index afresh at the next pass")
+        f.write_str(
+            "the index builder panicked; `index --once` ends here, and a standing builder opens the index afresh at \
+             its next pass",
+        )
     }
 }
 
@@ -473,7 +476,14 @@ mod tests {
         let panicked = catch_and_count(&mut index, &mut listing, &service, |_, _| {
             panic!("a defect")
         });
-        assert!(panicked.unwrap_err().is::<Panicked>());
+        let panicked = panicked.unwrap_err();
+        assert!(panicked.is::<Panicked>());
+        // `index --once` returns it as its own error and ends: it says what comes next in each mode.
+        let said = panicked.to_string();
+        assert!(
+            said.contains("--once") && said.contains("next pass"),
+            "{said}"
+        );
         let failed = catch_and_count(&mut index, &mut listing, &service, |_, _| {
             Err(IndexError::Anchor("a failure".into()))
         });

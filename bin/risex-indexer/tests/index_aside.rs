@@ -76,10 +76,11 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 }
 
 /// An inexact pass that fails is a failed pass to whoever watches the metrics, though the event index it ran
-/// after passed and is what the gauge says: both are counted, at each pass.
+/// after passed and is what the gauge says: both are counted, at each pass. The anchor reads (the seed passes), so the
+/// inexact pass is the only part that fails: a reducer error in its replay.
 #[test]
 fn a_failed_inexact_pass_is_counted_and_the_event_index_still_passed() {
-    let log = log_with_anchor(damaged);
+    let log = log_failing_at_103();
     let service = Arc::new(Service::default());
     let builder = spawn_builder(
         log.path().to_owned(),
@@ -91,7 +92,7 @@ fn a_failed_inexact_pass_is_counted_and_the_event_index_still_passed() {
         service.figures().index_failures >= 2
     });
     let figures = service.figures();
-    assert_eq!(figures.index_covered_block, 110);
+    assert_eq!(figures.index_covered_block, 105);
     assert!(figures.index_passes >= 2, "the event index passed");
     builder.stop_within(Duration::from_secs(10));
 }

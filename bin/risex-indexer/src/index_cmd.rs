@@ -125,13 +125,33 @@ mod tests {
     }
 
     /// The pass that could not be made is not a pass that was: the event index is built and the report printed,
-    /// and the exit says the inexact pass failed, which a script that runs `--once` and goes on would not see.
+    /// and the exit says the inexact pass failed, which a script that runs `--once` and goes on would not see. The
+    /// damaged anchor is not the newest, which the seed reads: the inexact pass is the only part that fails.
     #[tokio::test]
     async fn a_once_pass_whose_inexact_pass_failed_exits_non_zero() {
+        use risex_state::state::{Contracts, State};
         let log = log_with_anchor(|path| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"not a snapshot").unwrap();
         });
+        let contract = alloy::primitives::Address::repeat_byte;
+        let state = State::new(Contracts {
+            perps_manager: contract(1),
+            orders_manager: contract(2),
+            collateral_manager: contract(3),
+            collateral_limit_keeper: contract(4),
+            fee_manager: contract(5),
+            funding: contract(6),
+            account_registry: contract(7),
+            oracle: contract(8),
+            stork: contract(9),
+        });
+        let newest = rise_history::anchor_path(log.path(), 105);
+        let (reducer, hash) = (
+            risex_state::reducer_version(),
+            alloy::primitives::B256::ZERO,
+        );
+        rise_store::write(&newest, &reducer, 4153, 105, hash, 0, &state).unwrap();
         assert_eq!(exit_of_once(log.path()).await, ExitCode::FAILURE);
     }
 

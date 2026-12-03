@@ -16,7 +16,10 @@ use rise_engine::{
     serve::serve_index_on_thread,
     service::{Service, counted},
 };
-use risex_indexer::builder::{IDLE, LONGEST_INTERVAL, passes};
+use risex_indexer::{
+    builder::{IDLE, passes},
+    waiting::LONGEST_INTERVAL,
+};
 
 use crate::{emit_report, signals};
 

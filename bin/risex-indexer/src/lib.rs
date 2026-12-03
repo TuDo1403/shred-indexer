@@ -15,3 +15,4 @@ mod reads;
 pub mod scan;
 pub mod start;
 mod storage;
+pub mod waiting;

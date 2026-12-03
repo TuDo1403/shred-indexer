@@ -22,8 +22,7 @@ use risex_index::{
 };
 use tracing::{error, info, warn};
 
-pub use waiting::LONGEST_INTERVAL;
-pub(crate) use waiting::openable;
+use crate::waiting::{openable, wait};
 
 /// The index builder's thread, stopped by [`Builder::stop_within`].
 #[derive(Debug)]
@@ -221,48 +220,6 @@ where
 /// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
 /// both wait.
 pub const IDLE: Duration = Duration::from_secs(60);
-
-pub mod waiting {
-    //! What the loops that wait share: the longest period a setting may name ([`LONGEST_INTERVAL`]), the sleep that
-    //! sees a stop (`wait`) and whether the log is open to be waited for (`openable`). The builder (between passes)
-    //! and the API's refresher (between reopenings) wait a period; the builder and the history service wait for the
-    //! writer to open the log.
-
-    use std::path::Path;
-
-    /// The longest period a setting may name between two runs of its work, in seconds: a day. `index --idle`
-    /// (between passes) and `api --refresh-secs` (between reopenings) both end at it: a builder or a refresher that
-    /// leaves a day between runs is none anyone means, and their defaults are a minute and 2 s. It is input
-    /// validation: `wait` refuses by itself a period that ends past the clock's range (`u64::MAX` seconds does;
-    /// where the range ends is the platform's) as its own error, so this bound is not what keeps the process from a
-    /// panic.
-    pub const LONGEST_INTERVAL: u64 = 86_400;
-
-    /// Whether the builder and the history service may open `log` now: the writer has opened it
-    /// ([`rise_log::is_log`]). A directory that cannot be looked at is not "no log yet", which would wait for ever
-    /// without a word: it is let through, and the open says what the disk said (a pass that fails is logged and
-    /// counted, an open that fails is reported and tried again at a growing wait).
-    pub(crate) fn openable(log: &Path) -> bool {
-        rise_log::is_log(log).unwrap_or(true)
-    }
-}
-
-/// Sleeps `period`, in slices short enough to see `stop`, which it returns at once when it is set. A `period` that ends
-/// past what the clock can count is an error, where `Instant + Duration` would panic, even when `stop` is set: the
-/// deadline is computed first. This owns its limit, and a bound on the setting that gives `period` is input validation.
-pub(crate) fn wait(period: Duration, stop: &AtomicBool) -> eyre::Result<()> {
-    let until = Instant::now()
-        .checked_add(period)
-        .ok_or_else(|| eyre::eyre!("a wait of {period:?} ends past what the clock can count"))?;
-    while !stop.load(Ordering::Relaxed) {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        std::thread::sleep(left.min(Duration::from_millis(100)));
-    }
-    Ok(())
-}
 
 impl Builder {
     /// Asks the builder to stop (it looks between segments) and waits up to `limit` for its thread. A pass

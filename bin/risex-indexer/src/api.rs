@@ -30,7 +30,7 @@ use tracing::{error, info, warn};
 
 use rise_engine::serve::{Reply, Target, serve_with};
 
-use crate::builder::{LONGEST_INTERVAL, wait};
+use crate::waiting::{LONGEST_INTERVAL, wait};
 
 /// The routes, as `openapi.json` writes them: every one is a `GET`.
 pub const ROUTES: &[&str] = &[

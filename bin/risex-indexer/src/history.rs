@@ -18,7 +18,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     api::{ApiConfig, handle, refresher},
-    builder::openable,
+    waiting::openable,
 };
 use rise_engine::{
     serve::{Reply, serve_with},

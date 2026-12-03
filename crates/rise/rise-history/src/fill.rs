@@ -102,6 +102,10 @@ impl<D: Dapp> History<D> {
         checked: bool,
         have: &[u64],
     ) -> Result<Option<FillStart<D::State>>, HistoryError> {
+        // Decided from the anchor's header before anything of the range is read: not its snapshots, not its marker.
+        if let Some(refused) = self.set_aside(range.anchor) {
+            return Err(refused);
+        }
         let first = (range.anchor / every + 1) * every;
         let Ok(step) = usize::try_from(every) else {
             return Ok(None);

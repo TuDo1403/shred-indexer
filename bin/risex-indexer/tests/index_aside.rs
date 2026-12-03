@@ -17,15 +17,14 @@ use rise_log::{LoggedBlock, Meta, write_segment};
 use risex_index::{INDEX_DIR, Index, build::build_index_with};
 use risex_indexer::companions::spawn_builder;
 
-/// A sealed segment of blocks 101 to 110 and an anchor at block 100 that `anchor` writes at the path it is given.
-fn log_with_anchor(anchor: impl FnOnce(&Path)) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+/// Seals blocks `first..=last`, which log nothing, as a segment of `dir`.
+fn seal(dir: &Path, first: u64, last: u64) {
     let meta = Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
         tracked: vec![CM],
     };
-    let blocks: Vec<_> = (101..=110)
+    let blocks: Vec<_> = (first..=last)
         .map(|number| LoggedBlock {
             number,
             hash: B256::repeat_byte(number as u8),
@@ -33,9 +32,21 @@ fn log_with_anchor(anchor: impl FnOnce(&Path)) -> tempfile::TempDir {
             txs: Vec::new(),
         })
         .collect();
-    write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+    write_segment(dir, &meta, &blocks, 3).unwrap();
+}
+
+/// A sealed segment of blocks 101 to 110 and an anchor at block 100 that `anchor` writes at the path it is given.
+fn log_with_anchor(anchor: impl FnOnce(&Path)) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 101, 110);
     anchor(&rise_history::anchor_path(dir.path(), 100));
     dir
+}
+
+/// An anchor of this build: `common::state()` as of block 100.
+fn of_this_build(path: &Path) {
+    let reducer = risex_state::reducer_version();
+    rise_store::write(path, &reducer, 4153, 100, B256::ZERO, 0, &common::state()).unwrap();
 }
 
 /// An anchor that is not a snapshot at all: damage.
@@ -120,4 +131,46 @@ fn a_range_set_aside_is_said_once_by_the_handle_that_keeps_passing() {
     assert_eq!(said.matches("is set aside").count(), 1, "{said}");
     assert!(said.contains("anchor=100"), "{said}");
     assert!(!said.contains("the inexact pass failed"), "{said}");
+}
+
+/// A log that outlived a release: the old builder covered the range while it could read the anchor, the old live run
+/// left a history snapshot in it, and the new process sealed the segment after it. The anchor is another revision's
+/// now. The range is set aside at the first pass and not looked into again: no pass scans its snapshots for a start
+/// (which would say, every pass, that they are another build's), whatever the handle has seen.
+#[test]
+fn a_set_aside_range_with_snapshots_of_the_old_build_is_said_once_and_not_scanned() {
+    let log = log_with_anchor(of_this_build);
+    risex_index::build::build(log.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    rise_history::write_snapshot(
+        log.path(),
+        old,
+        4153,
+        (105, B256::ZERO, 0),
+        &common::state(),
+    )
+    .unwrap();
+    of_another_revision(&rise_history::anchor_path(log.path(), 100));
+    seal(log.path(), 111, 120);
+    let index = Index::open(&log.path().join(INDEX_DIR)).unwrap();
+    let (said, _guard) = capture();
+    let stop = AtomicBool::new(false);
+    for _ in 0..3 {
+        let pass = build_index_with(
+            &index,
+            log.path(),
+            true,
+            Duration::ZERO,
+            &stop,
+            &mut None,
+            &mut |_| {},
+        );
+        pass.unwrap();
+    }
+    let said = said.log();
+    assert_eq!(said.matches("is set aside").count(), 1, "{said}");
+    assert!(
+        !said.contains("snapshots of another reducer build skipped"),
+        "{said}"
+    );
 }

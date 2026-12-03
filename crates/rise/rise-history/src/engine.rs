@@ -11,6 +11,7 @@ use std::{
 use alloy::primitives::B256;
 use rise_log::{LogError, Reader};
 use rise_plugin::Dapp;
+use rise_store::StoreError;
 use tracing::warn;
 
 use crate::{
@@ -154,15 +155,47 @@ impl<D: Dapp> History<D> {
             .collect()
     }
 
-    /// Whether this build can read the anchor of block `anchor`, from its header alone: `false` when another reducer
-    /// wrote it, which no read changes. A file that is missing or has no header is `true`: the read says why not, and
-    /// damage is an error. For a listing of the ranges that have state, which is read at every refresh and cannot
-    /// decode each anchor; a walker sets a range aside on the error its read returns.
+    /// What the header of the anchor of block `anchor` says is wrong with it, if it says: that it is of another block
+    /// (damage, whoever wrote the file), or that another reducer wrote it. A file that is missing or has no header
+    /// says nothing: the read of the whole file says why not. At most [`rise_store::HEADER_PREFIX`] bytes are read.
+    fn refused_by_header(&self, anchor: u64) -> Option<HistoryError> {
+        let path = anchor_path(&self.dir, anchor);
+        let header = fs::File::open(&path).ok().and_then(header_of)?;
+        if header.block != anchor {
+            return Some(HistoryError::Anchor {
+                path,
+                why: format!("its header is of block {}", header.block),
+                store: None,
+            });
+        }
+        let expected = D::reducer_version();
+        if rise_store::is_compatible(&header.reducer, &expected) {
+            return None;
+        }
+        let refusal = StoreError::Reducer {
+            found: header.reducer,
+            expected,
+        };
+        Some(HistoryError::Anchor {
+            path,
+            why: refusal.to_string(),
+            store: Some(refusal),
+        })
+    }
+
+    /// The refusal of the anchor of block `anchor` when its header says another reducer wrote it, which no read
+    /// changes: its range has no state for this build, and nothing in the range is looked into to find out (not its
+    /// history snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included.
+    pub(crate) fn set_aside(&self, anchor: u64) -> Option<HistoryError> {
+        self.refused_by_header(anchor)
+            .filter(|error| error.other_reducer().is_some())
+    }
+
+    /// Whether the anchor of block `anchor` is not one that another reducer wrote, from its header alone: for a listing of
+    /// the ranges that have state, which is made at every refresh and cannot decode each anchor. An anchor that is
+    /// damaged is listed: a query in its range says so.
     pub fn reads_anchor(&self, anchor: u64) -> bool {
-        fs::File::open(anchor_path(&self.dir, anchor))
-            .ok()
-            .and_then(header_of)
-            .is_none_or(|header| rise_store::is_compatible(&header.reducer, &D::reducer_version()))
+        self.set_aside(anchor).is_none()
     }
 
     /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
@@ -288,6 +321,10 @@ impl<D: Dapp> History<D> {
             .map(Arc::clone);
         // The state is copied here, with the lock let go.
         let cached = found.map(Arc::unwrap_or_clone);
+        // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range does.
+        if let Some(refused) = self.set_aside(range.anchor) {
+            return cached.ok_or(refused);
+        }
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
         let snapshots = snapshot_blocks(&self.dir);
         let mut stale = 0;
@@ -319,15 +356,9 @@ impl<D: Dapp> History<D> {
     fn anchor_end(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
         let path = anchor_path(&self.dir, range.anchor);
         // Anchors come from the file names, so a copied file would start the range with another block's state: the
-        // header says so before the state is read, whoever wrote the file. No header is for the read to explain.
-        if let Some(header) = fs::File::open(&path).ok().and_then(header_of)
-            && header.block != range.anchor
-        {
-            return Err(HistoryError::Anchor {
-                path,
-                why: format!("its header is of block {}", header.block),
-                store: None,
-            });
+        // header says so before the state is read, whoever wrote the file.
+        if let Some(refused) = self.refused_by_header(range.anchor) {
+            return Err(refused);
         }
         let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
             .map_err(|error| HistoryError::Anchor {

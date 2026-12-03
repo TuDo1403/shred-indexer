@@ -267,3 +267,45 @@ fn an_anchor_is_read_by_this_build_unless_its_header_says_another_reducer_wrote_
     assert!(history.reads_anchor(300), "damaged: the read says so");
     assert!(history.reads_anchor(400), "missing");
 }
+
+/// A copy of another reducer's anchor under another block's name is damage in the listing as in a query: it is
+/// listed, and the query says why it is refused.
+#[test]
+fn a_misnamed_anchor_is_damage_in_the_listing_and_the_query_alike() {
+    let dir = log_dir(100, 250);
+    anchor_of_another_reducer(dir.path(), 100);
+    std::fs::copy(
+        dir.path().join("anchors/100.snap"),
+        dir.path().join("anchors/150.snap"),
+    )
+    .unwrap();
+    let history = history(dir.path());
+    assert!(!history.reads_anchor(100), "another reducer's");
+    assert!(
+        history.reads_anchor(150),
+        "misnamed: damage, which is listed"
+    );
+    let error = history.state_at(160, Some(0)).unwrap_err();
+    assert!(error.other_reducer().is_none(), "{error}");
+}
+
+/// A state handed in is this build's: it serves inside a range whose anchor another reducer wrote, where nothing else
+/// does (the start's own snapshot is offered so).
+#[test]
+fn an_offered_state_serves_in_a_range_whose_anchor_another_reducer_wrote() {
+    let dir = old_range_then_new();
+    let history = history(dir.path());
+    let header = rise_store::Header {
+        schema: rise_store::SCHEMA_VERSION,
+        reducer: "0.1.0+toy".to_owned(),
+        chain_id: 1,
+        block: 120,
+        block_hash: Default::default(),
+        timestamp: 0,
+        checksum: Default::default(),
+    };
+    assert!(history.state_at(130, None).is_err());
+    history.offer(&header, &20u64);
+    let at = history.state_at(130, None).unwrap();
+    assert_eq!((at.from, at.replayed, at.state), (120, 10, 30));
+}

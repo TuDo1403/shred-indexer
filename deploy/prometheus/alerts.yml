@@ -101,6 +101,24 @@ groups:
         for: 15m
         annotations:
           summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
+      # The feed's full set (`<ring>.full`) is written every 10 sealed blocks (about 10 s), so one failed write is made up
+      # for by the next and pages nobody, unlike a snapshot that is an hour from its next: the form is IndexFailing's, two
+      # failures within 10 minutes held for 5. A cause that stands (the feed's tmpfs full, the file unwritable) fails every
+      # write, and a reader that starts late or is lapped then has no full set to join from and exits 1. The window keeps it
+      # firing for up to 10 minutes after the cause is fixed, until it empties of failures.
+      - alert: FeedFullSetFailures
+        expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
+        for: 5m
+        annotations:
+          summary: "The feed's full sets keep failing to be written (two within 10 minutes, for 5): the log says `feed full set write failed` with the cause, usually the feed's volume full (compose: the `feed` tmpfs, 2 GiB; a ring over 1 GiB needs it larger). A reader that starts late or is lapped has nothing to join from and exits 1; `accounts_negative_equity` stays as the backstop. After a fix it goes on firing for up to 10 minutes. docs/operations.md sections 10 and 15."
+      # A frame the ring could not carry (an account in more than 256 markets) is not a retry: it is lost, and every reader
+      # stops at the marker that took its place (the run goes on), so the first one pages, as EventLogDropping does for the
+      # event log. It keeps firing for up to 10 minutes after the last one, when the window empties.
+      - alert: FeedFrameLost
+        expr: increase(shred_indexer_feed_lost_total[10m]) > 0
+        for: 1m
+        annotations:
+          summary: "The feed lost a frame (one too large to carry, an account in more than 256 markets): the log says `the feed could not carry a record`, once per run. Every reader stops at the marker and exits 1, and that update is missing from what they see. The run goes on. docs/operations.md sections 10 and 15."
       - alert: MonitorOverflows
         expr: increase(shred_indexer_monitor_queue_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_resets_total{plugin="risk"}[10m]) > 0
         for: 5m

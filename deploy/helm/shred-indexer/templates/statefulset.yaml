@@ -107,10 +107,10 @@ spec:
       - name: index
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
         imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
-        args: ["index", "--log", "/data/log", "--metrics", "0.0.0.0:{{ required "indexSidecar.metricsPort is not set: values.mainnet.yaml owns the `index` container's port" .Values.indexSidecar.metricsPort }}"]
+        args: ["index", "--log", "/data/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
         # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
         ports:
-        - containerPort: {{ required "indexSidecar.metricsPort is not set: values.mainnet.yaml owns the `index` container's port" .Values.indexSidecar.metricsPort }}
+        - containerPort: {{ include "index_metrics_port" . }}
           name: index-metric
         {{- with .Values.indexSidecar.resources }}
         resources:

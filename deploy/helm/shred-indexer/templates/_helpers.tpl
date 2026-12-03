@@ -23,3 +23,12 @@ the values reads the same here, with `from: secret:<name>` and `from: configmap:
   {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The port the `index` container serves its counters on: the values file's alone (`indexSidecar.metricsPort`, in
+values.mainnet.yaml, which the owner keeps in argocd), with no default here. Rendering fails with this message when a
+values file leaves it out while the sidecar is on.
+*/}}
+{{- define "index_metrics_port" -}}
+{{- required "indexSidecar.metricsPort is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.indexSidecar.metricsPort -}}
+{{- end -}}

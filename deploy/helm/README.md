@@ -12,7 +12,7 @@ What it deploys: one StatefulSet (one replica, never more: two processes on one 
 default: the in-process builder was not shown to leave the live loop alone). The `index` container serves its own
 counters (`index_*`, which `IndexFailing` and `IndexStalled` read) on 9091, `indexSidecar.metricsPort`; the indexer
 publishes none while it is the container that builds. The port is the values file's alone: the templates have no default
-for it, and `helm template` fails with a message when a values file leaves it out.
+for it, and with the sidecar on `helm template` fails with a message when a values file leaves it out.
 
 | Probe | Path | Why |
 |---|---|---|

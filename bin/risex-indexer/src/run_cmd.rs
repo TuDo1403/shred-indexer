@@ -388,9 +388,12 @@ pub(crate) async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let _locks = paths.lock()?;
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let ctx = Ctx::new(paths, provider, emitters)?;
-    let start = starting_state(&args, &ctx).await?;
+    // Before the start, which an import makes last for minutes: a metrics address in use is an error before them, not
+    // after. The event log's writer is opened inside `live_run`, which `serve` calls for each run, so it stays after
+    // the import: it needs no start block, but opening it first means passing an opened log into both callers.
     let stats = Arc::new(StreamStats::default());
     let status = start_metrics(args.metrics, &stats, args.health_limits())?;
+    let start = starting_state(&args, &ctx).await?;
     let (readers, listener) = status.unzip();
     let report = live_run(&args, &ctx, start, stats, readers, signals(args.seconds)?).await;
     // The listener answered through the drain and ends with the run.

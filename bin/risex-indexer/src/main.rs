@@ -74,7 +74,8 @@ enum Command {
     /// Keep the index store under `<log>/index` up to date with the log's sealed segments: an account's
     /// transactions, transactions by hash, the address registry and what waits for an address not in it, the
     /// positions the reducer could not make exact and each account's and market's stored history. Never writes
-    /// the log. Prints a JSON report. Exits 1 if it could not read the log or write the store. A part of a pass that
+    /// the log. Prints a JSON report. Exits 1 if it could not read the log or write the store (a standing builder
+    /// does not exit for that: it says it, counts it and tries again at the next pass). A part of a pass that
     /// failed is a warning and the event tables are indexed all the same (`remaining_blocks` counts the blocks the
     /// `acct` table lacks): the inexact pass (a damaged anchor, or a reducer error met while it indexes the inexact
     /// positions and the history) and the newest anchor's registry (a damaged anchor, or anchors that cannot be

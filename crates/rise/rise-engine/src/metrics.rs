@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::status::{PluginDrops, Snapshot};
+use crate::status::{PluginDrops, ServiceFigures, Snapshot};
 
 /// The `le` bounds of the latency histogram, in microseconds: powers of two from 8 µs to about 4 s.
 const BOUNDS_US: std::ops::RangeInclusive<u32> = 3..=22;
@@ -395,6 +395,11 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         "Imports of the chain's state this process made after a stop on a cause (RECOVERY__REIMPORT). Each is also logged at error.",
         s.reimports,
     );
+    index(m, s);
+}
+
+/// The index builder's figures: what `serve` and the `index` process both say of it, from this one function.
+fn index(m: &mut Out, s: ServiceFigures) {
     m.counter(
         "shred_indexer_index_passes_total",
         "Passes the index builder finished.",
@@ -410,6 +415,13 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         "The highest block the account index covers; 0 before the first pass.",
         s.index_covered_block,
     );
+}
+
+/// What the `index` process says at `/metrics`: the builder's figures and nothing else.
+pub fn render_index(figures: ServiceFigures) -> String {
+    let mut m = Out(String::new());
+    index(&mut m, figures);
+    m.0
 }
 
 /// The shred-to-applied histogram: the 256 internal buckets folded to the `le` bounds above. A bucket that

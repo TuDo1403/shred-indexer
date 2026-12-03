@@ -15,7 +15,10 @@ use std::{
 
 use rise_log::Reader;
 use risex_api::{Limits, Source};
-use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index_with};
+use risex_index::{
+    INDEX_DIR, Index, IndexError, Table,
+    build::{BuildReport, build_index_with},
+};
 use tokio::{net::TcpListener, sync::watch};
 use tracing::{error, info, warn};
 
@@ -70,17 +73,20 @@ fn openable(log: &Path) -> bool {
     rise_log::is_log(log).unwrap_or(true)
 }
 
-/// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store and the
-/// listing are opened afresh at the next one.
-fn pass(
+/// One pass over the sealed segments of `log` that the index lacks, counted through `service`: the pass and the block
+/// the index covers, a part of it that failed beside the event index (the inexact pass, or the newest anchor's registry
+/// or its listing, since what it was to build is not built where it failed) and a pass that failed altogether. What
+/// `serve`'s builder thread and the `index` process both run, so that `index_*` means the same in both. The store and
+/// the listing are what the passes keep (`None` opens them).
+pub fn counted_pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
     idle: Duration,
     stop: &AtomicBool,
     service: &Service,
-) {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(u64, bool), IndexError> {
+) -> Result<BuildReport, IndexError> {
+    let result = (|| -> Result<BuildReport, IndexError> {
         let index = match index {
             Some(index) => index,
             None => index.insert(Index::open(&log.join(INDEX_DIR))?),
@@ -102,21 +108,34 @@ fn pass(
             .coverage(Table::Txh)?
             .last()
             .map_or(0, |&(_, last)| last);
-        Ok((covered, report.failed()))
-    }));
-    match result {
-        // The event index passed, and the gauge says how far; a part that failed beside it (the inexact pass, or the
-        // newest anchor's registry or its listing) is counted, since what it was to build is not built where it failed.
-        Ok(Ok((covered, failed))) => {
-            service.index_passed(covered);
-            if failed {
-                service.index_failed();
-            }
-        }
-        Ok(Err(error)) => {
-            warn!(%error, "an index pass failed; trying again at the next one");
+        service.index_passed(covered);
+        if report.failed() {
             service.index_failed();
         }
+        Ok(report)
+    })();
+    if result.is_err() {
+        service.index_failed();
+    }
+    result
+}
+
+/// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store and the
+/// listing are opened afresh at the next one.
+fn pass(
+    log: &Path,
+    index: &mut Option<Index>,
+    listing: &mut Option<Reader>,
+    idle: Duration,
+    stop: &AtomicBool,
+    service: &Service,
+) {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        counted_pass(log, index, listing, idle, stop, service)
+    }));
+    match result {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => warn!(%error, "an index pass failed; trying again at the next one"),
         Err(_) => {
             error!("the index builder panicked; opening the index afresh at the next pass");
             *index = None;
@@ -127,7 +146,7 @@ fn pass(
 }
 
 /// Sleeps `idle`, in slices short enough to see `stop`.
-fn wait(idle: Duration, stop: &AtomicBool) {
+pub fn wait(idle: Duration, stop: &AtomicBool) {
     let until = Instant::now() + idle;
     while !stop.load(Ordering::Relaxed) {
         let left = until.saturating_duration_since(Instant::now());

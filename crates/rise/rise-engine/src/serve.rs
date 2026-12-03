@@ -16,7 +16,7 @@ use tokio::{
 use tracing::warn;
 
 use crate::{
-    metrics::render,
+    metrics::{render, render_index},
     service::{Service, ServicePhase},
     status::{Health, HealthLimits, Snapshot, Status},
 };
@@ -304,6 +304,30 @@ pub async fn serve_service(
     .await;
 }
 
+/// [`serve`] for the `index` process: `GET /metrics` says the index builder's figures through `service` and nothing
+/// else (no run, so none of the run's), at most `MAX_CONNECTIONS` at once.
+pub async fn serve_index(
+    listener: TcpListener,
+    service: Arc<Service>,
+    stop: impl Future<Output = ()>,
+) {
+    serve_with(listener, MAX_CONNECTIONS, stop, move |target| {
+        let (code, content_type, body) = match Request::from(target) {
+            Request::Get(path) if path == "/metrics" => {
+                ("200 OK", PROMETHEUS, render_index(service.figures()))
+            }
+            other => refusal(&other),
+        };
+        std::future::ready(Reply {
+            code,
+            content_type,
+            body,
+            headers: Vec::new(),
+        })
+    })
+    .await;
+}
+
 /// Stops [`serve_on_thread`]'s listener when dropped, and waits for its thread.
 #[derive(Debug)]
 pub struct ListenerGuard {
@@ -343,6 +367,16 @@ pub fn serve_service_on_thread(
 ) -> std::io::Result<ListenerGuard> {
     on_thread(listener, move |listener, stopped| {
         serve_service(listener, service, limits, stopped)
+    })
+}
+
+/// [`serve_index`] on the thread of [`serve_on_thread`].
+pub fn serve_index_on_thread(
+    listener: std::net::TcpListener,
+    service: Arc<Service>,
+) -> std::io::Result<ListenerGuard> {
+    on_thread(listener, move |listener, stopped| {
+        serve_index(listener, service, stopped)
     })
 }
 

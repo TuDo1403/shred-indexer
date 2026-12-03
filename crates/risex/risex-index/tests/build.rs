@@ -332,3 +332,24 @@ fn a_log_naming_many_accounts_beside_an_unknown_one_is_indexed() {
         vec![(Pos { block: 11, tx: 0 }, 1), (Pos { block: 12, tx: 0 }, 1)]
     );
 }
+
+/// A builder that runs one pass at a time reports what its passes did together, and where the last one ended: the
+/// blocks still lacking and the part that failed are the last pass's, so a failure that a later pass cured is not one.
+#[test]
+fn the_reports_of_passes_add_up_and_the_last_one_says_where_it_ended() {
+    let pass = |blocks, remaining_blocks, inexact_failed: Option<&str>| BuildReport {
+        blocks,
+        txs: 2 * blocks,
+        seconds: 1,
+        remaining_blocks,
+        inexact_failed: inexact_failed.map(str::to_owned),
+        ..BuildReport::default()
+    };
+    let mut total = pass(3, 5, Some("a damaged anchor"));
+    total.absorb(pass(4, 0, None));
+    let want = BuildReport {
+        seconds: 2,
+        ..pass(7, 0, None)
+    };
+    assert_eq!(total, want);
+}

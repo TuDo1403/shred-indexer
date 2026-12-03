@@ -83,6 +83,28 @@ impl BuildReport {
     pub const fn failed(&self) -> bool {
         self.inexact_failed.is_some() || self.anchor_failed.is_some()
     }
+
+    /// Adds `pass`, a later pass's report, to this one: what a builder that runs one pass at a time reports for all of
+    /// them, as `build_index_with`'s own loop does. What describes the end of the last pass (the blocks still lacking
+    /// and why a part failed, if it did) is the later pass's.
+    pub fn absorb(&mut self, pass: Self) {
+        self.blocks += pass.blocks;
+        self.txs += pass.txs;
+        self.logs += pass.logs;
+        self.undecodable += pass.undecodable;
+        self.unattributed += pass.unattributed;
+        self.seeded += pass.seeded;
+        self.acct += pass.acct;
+        self.txh += pass.txh;
+        self.inexact_blocks += pass.inexact_blocks;
+        self.inexact += pass.inexact;
+        self.changes += pass.changes;
+        self.change_bytes += pass.change_bytes;
+        self.seconds += pass.seconds;
+        self.remaining_blocks = pass.remaining_blocks;
+        self.inexact_failed = pass.inexact_failed;
+        self.anchor_failed = pass.anchor_failed;
+    }
 }
 
 /// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder

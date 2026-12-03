@@ -1,7 +1,8 @@
 //! `shred-indexer index`: the account history index builder, its flags and its loop.
 
 use std::{
-    path::PathBuf,
+    net::SocketAddr,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
@@ -11,7 +12,14 @@ use std::{
 };
 
 use clap::Args;
-use rise_engine::service::counted;
+use eyre::WrapErr;
+use rise_engine::{
+    serve::{ListenerGuard, serve_index_on_thread},
+    service::{Service, counted},
+};
+use risex_index::build::BuildReport;
+use risex_indexer::companions::{counted_pass, wait};
+use tracing::{info, warn};
 
 use crate::{emit_report, signals};
 
@@ -32,6 +40,51 @@ pub(crate) struct IndexArgs {
     /// Also write the JSON report to this file.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Serve `GET /metrics` (Prometheus text) on this address, for as long as the builder runs: the passes it finished
+    /// and the ones that failed (`index_passes_total`, `index_failures_total`) and the block the index covers
+    /// (`index_covered_block`), which `serve`'s own builder counts the same way. Off unless given; bind `127.0.0.1`
+    /// unless something else must reach it. An address that cannot be bound ends the start.
+    #[arg(long)]
+    metrics: Option<SocketAddr>,
+}
+
+/// Binds `addr` and serves the builder's figures from `service` on a thread of its own, until the guard is dropped.
+/// Bound before the first pass: an address in use is an error now, not a missing series later.
+fn start_metrics(addr: SocketAddr, service: &Arc<Service>) -> eyre::Result<ListenerGuard> {
+    let listener = std::net::TcpListener::bind(addr)
+        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
+    // The bound address, which says the port for `:0`.
+    info!(addr = %listener.local_addr()?, "serving /metrics");
+    serve_index_on_thread(listener, Arc::clone(service)).wrap_err("starting the metrics listener")
+}
+
+/// The builder: one pass with `once`, otherwise a pass every `idle` until `stop`, each counted through `service` as
+/// `serve`'s builder counts its own. A pass that fails ends a `--once` run with its error; a standing builder says it,
+/// counts it and tries again at the next pass, which is the failure an operator's alert reads (an exit would restart
+/// the process into the same error with its counters gone). Returns what the passes did together.
+fn passes(
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+    service: &Service,
+) -> Result<BuildReport, risex_index::IndexError> {
+    let (mut index, mut listing, mut total) = (None, None, BuildReport::default());
+    loop {
+        match counted_pass(log, &mut index, &mut listing, idle, stop, service) {
+            Ok(report) => total.absorb(report),
+            Err(error) if once => return Err(error),
+            Err(error) => warn!(%error, "an index pass failed; trying again at the next one"),
+        }
+        if once {
+            return Ok(total);
+        }
+        // Returns at once when `stop` is set, in the pass or in the wait.
+        wait(idle, stop);
+        if stop.load(Ordering::Relaxed) {
+            return Ok(total);
+        }
+    }
 }
 
 pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
@@ -48,10 +101,14 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
         counted(signals, 1).await;
         flag.store(true, Ordering::Relaxed);
     });
+    let service = Arc::new(Service::default());
+    let _metrics = args
+        .metrics
+        .map(|addr| start_metrics(addr, &service))
+        .transpose()?;
     let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
     let report =
-        tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
-            .await??;
+        tokio::task::spawn_blocking(move || passes(&log, once, idle, &stop, &service)).await??;
     emit_report(&report, args.out.as_deref())?;
     // The one pass of a script: the event index it built is in the report, and a part that failed (the inexact pass,
     // or the newest anchor's registry, which fails when the anchors cannot be listed too) is why it exits 1.
@@ -69,6 +126,7 @@ mod tests {
     use std::process::ExitCode;
 
     use clap::Parser;
+    use rise_engine::service::Service;
 
     use crate::{Cli, Command};
 
@@ -163,6 +221,31 @@ mod tests {
             rise_store::write(path, other, 4153, 100, Default::default(), 0, &0u64).unwrap();
         });
         assert_eq!(exit_of_once(log.path()).await, ExitCode::SUCCESS);
+    }
+
+    /// A store that cannot be opened (here `index` is a file) fails every pass. `--once` ends with the error, counted;
+    /// the standing builder counts each and tries again, so that a failure that stands is two in a row and an alert
+    /// can read it, where an exit would restart the process into it with its counters gone.
+    #[test]
+    fn a_failing_pass_ends_a_once_run_and_is_counted_and_retried_by_a_standing_builder() {
+        use std::sync::atomic::AtomicBool;
+        let log = tempfile::tempdir().unwrap();
+        std::fs::write(log.path().join("index"), b"a file").unwrap();
+        let idle = std::time::Duration::from_millis(10);
+        let once = Service::default();
+        assert!(super::passes(log.path(), true, idle, &AtomicBool::new(false), &once).is_err());
+        assert_eq!(once.figures().index_failures, 1);
+
+        let (service, stop) = (Service::default(), AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(|| super::passes(log.path(), false, idle, &stop, &service));
+            while service.figures().index_failures < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(builder.join().unwrap().is_ok());
+        });
+        assert_eq!(service.figures().index_passes, 0);
     }
 
     /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.

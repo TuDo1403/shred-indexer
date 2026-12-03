@@ -26,7 +26,7 @@ mod fill;
 
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
-pub use engine::{History, StateAt, set_aside};
+pub use engine::{History, StateAt, other_reducers_refusal};
 pub use files::{
     add_anchor, anchor_path, anchors_dir, record_stop, snapshot_blocks, snapshot_path,
     snapshots_dir, write_snapshot,

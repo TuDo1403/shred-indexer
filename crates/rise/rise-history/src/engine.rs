@@ -69,7 +69,7 @@ fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
 /// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
 /// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
 /// decision of every walker of the state ranges, the start of a state, the API's listing and the index builder's seed.
-pub fn set_aside<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     refused_by_header::<D>(dir, anchor).filter(|error| error.other_reducer().is_some())
 }
 
@@ -197,16 +197,16 @@ impl<D: Dapp> History<D> {
         refused_by_header::<D>(&self.dir, anchor)
     }
 
-    /// [`set_aside`] of this log directory's anchor.
-    pub(crate) fn set_aside(&self, anchor: u64) -> Option<HistoryError> {
-        set_aside::<D>(&self.dir, anchor)
+    /// [`other_reducers_refusal`] of this log directory's anchor.
+    pub(crate) fn other_reducers_refusal(&self, anchor: u64) -> Option<HistoryError> {
+        other_reducers_refusal::<D>(&self.dir, anchor)
     }
 
     /// Whether the anchor of block `anchor` is not one that another reducer wrote, from its header alone: for a
     /// listing of the ranges that have state, which is made at every refresh and cannot decode each anchor. An anchor
     /// that is damaged is listed: a query in its range says so.
     pub fn reads_anchor(&self, anchor: u64) -> bool {
-        self.set_aside(anchor).is_none()
+        self.other_reducers_refusal(anchor).is_none()
     }
 
     /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
@@ -334,7 +334,7 @@ impl<D: Dapp> History<D> {
         let cached = found.map(Arc::unwrap_or_clone);
         // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range
         // does.
-        if let Some(refused) = self.set_aside(range.anchor) {
+        if let Some(refused) = self.other_reducers_refusal(range.anchor) {
             return cached.ok_or(refused);
         }
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);

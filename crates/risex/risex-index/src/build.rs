@@ -484,7 +484,7 @@ fn seed_from_anchor(
     // is read, it is no failure, and it is said once through this handle, whichever of the passes meets it first. A
     // pass seeds before its inexact pass looks at the ranges, so this is the one that says it, with what it costs here;
     // for an anchor written between the two it is the inexact pass, without the clause.
-    if let Some(error) = rise_history::set_aside::<risex_dapp::Risex>(log, newest) {
+    if let Some(error) = rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, newest) {
         if index.first_aside(newest) {
             tracing::warn!(
                 anchor = newest,

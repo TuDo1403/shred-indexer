@@ -50,6 +50,12 @@ argocd), with no default here. The process's LISTEN__METRICS and API__LISTEN are
 {{- end -}}
 {{/* The API port's name, written once for the Service's port and target and the container's port (no values key). */}}
 {{- define "api_port_name" -}}api{{- end -}}
+{{/*
+The `index` container's metrics port name, written once for the container's port, the Service's port and target and the
+ServiceMonitor's second endpoint (no values key: the name is not the owner's to set, and a copy that differs leaves the
+builder unscraped with no alert).
+*/}}
+{{- define "index_metrics_port_name" -}}index-metric{{- end -}}
 
 {{/*
 Where the indexer keeps its data (`DATA__DIR`), for the three places that must agree with it: the indexer's volume mount,

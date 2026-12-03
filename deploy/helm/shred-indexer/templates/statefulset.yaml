@@ -117,7 +117,7 @@ spec:
         # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
         ports:
         - containerPort: {{ include "index_metrics_port" . }}
-          name: index-metric
+          name: {{ include "index_metrics_port_name" . }}
         {{- with .Values.indexSidecar.resources }}
         resources:
           {{- toYaml . | nindent 10 }}

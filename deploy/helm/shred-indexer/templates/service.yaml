@@ -26,7 +26,7 @@ spec:
     protocol: TCP
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container's metrics.
-  - name: index-metric
+  - name: {{ include "index_metrics_port_name" . }}
     port: {{ include "index_metrics_port" . }}
-    targetPort: index-metric
+    targetPort: {{ include "index_metrics_port_name" . }}
   {{- end }}

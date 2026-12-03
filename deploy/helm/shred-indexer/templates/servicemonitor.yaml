@@ -20,7 +20,7 @@ spec:
     honorLabels: true
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container: index_passes_total, index_failures_total and index_covered_block, which IndexFailing and IndexStalled read.
-  - port: index-metric
+  - port: {{ include "index_metrics_port_name" . }}
     interval: {{ include "monitor_interval" . | quote }}
     path: {{ include "monitor_path" . }}
     honorLabels: true

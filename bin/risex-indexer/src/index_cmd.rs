@@ -18,8 +18,7 @@ use rise_engine::{
 };
 use rise_log::Reader;
 use risex_index::{Index, build::BuildReport};
-use risex_indexer::companions::{counted_pass, wait};
-use tracing::warn;
+use risex_indexer::companions::{counted_pass, say_failed, wait};
 
 use crate::{emit_report, signals};
 
@@ -66,7 +65,7 @@ fn passes(
         match pass(&mut index, &mut listing) {
             Ok(report) => total.absorb(report),
             Err(error) if once => return Err(error),
-            Err(error) => warn!(%error, "an index pass failed; trying again at the next one"),
+            Err(error) => say_failed(&error),
         }
         // Returns at once when `stop` is set, in the pass or in the wait.
         if !once {

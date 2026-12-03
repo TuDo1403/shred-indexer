@@ -112,6 +112,29 @@ pub fn build_pass(
     Ok(report)
 }
 
+/// A pass that panicked: [`say_failed`] says it at `error`, since a panic is a defect where a failed pass may be the
+/// disk's.
+#[derive(Debug)]
+struct Panicked;
+
+impl std::fmt::Display for Panicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the index builder panicked; opening the index afresh at the next pass")
+    }
+}
+
+impl std::error::Error for Panicked {}
+
+/// Says that a pass failed, which both builders do with what [`counted`] returned: a panic at `error`, any other
+/// failure at `warn`, and that the next pass tries again.
+pub fn say_failed(error: &eyre::Report) {
+    if error.is::<Panicked>() {
+        error!(%error, "an index pass failed; trying again at the next one");
+    } else {
+        warn!(%error, "an index pass failed; trying again at the next one");
+    }
+}
+
 /// Runs `work` as one pass and counts it as failed in `service` if it returns an error or panics. A panic is an error
 /// of the pass too, and the store and the listing are opened afresh at the next one. What the two builders share, so
 /// that neither keeps a copy of it.
@@ -130,9 +153,7 @@ where
         Err(_) => {
             *index = None;
             *listing = None;
-            Err(eyre::eyre!(
-                "the index builder panicked; opening the index afresh at the next pass"
-            ))
+            Err(eyre::Report::new(Panicked))
         }
     };
     if result.is_err() {
@@ -164,7 +185,7 @@ fn pass(
     service: &Service,
 ) {
     if let Err(error) = counted_pass(log, index, listing, stop, service) {
-        warn!(%error, "an index pass failed; trying again at the next one");
+        say_failed(&error);
     }
 }
 
@@ -442,6 +463,22 @@ mod tests {
         std::fs::remove_dir(log.join(SEGMENTS_DIR)).unwrap();
         std::os::unix::fs::symlink(INDEX_DIR, log.join(INDEX_DIR)).unwrap();
         assert!(!ready(log), "no segments: not yet, whatever the index says");
+    }
+
+    /// A pass that panics comes back as the panic, which is what the builders say at `error`; one that fails does not.
+    #[test]
+    fn a_panicked_pass_is_told_from_a_failed_one() {
+        let service = Service::default();
+        let (mut index, mut listing) = (None, None);
+        let panicked = counted(&mut index, &mut listing, &service, |_, _| {
+            panic!("a defect")
+        });
+        assert!(panicked.unwrap_err().is::<Panicked>());
+        let failed = counted(&mut index, &mut listing, &service, |_, _| {
+            Err(IndexError::Anchor("a failure".into()))
+        });
+        assert!(!failed.unwrap_err().is::<Panicked>());
+        assert_eq!(service.figures().index_failures, 2);
     }
 
     /// What `retry_open` reports, as the test reads it.

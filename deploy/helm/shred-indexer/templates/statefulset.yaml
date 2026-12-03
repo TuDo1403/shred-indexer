@@ -8,7 +8,7 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: {{ .Values.name }}
-    owner: {{ .Values.owner | default "nobody" }}
+    owner: {{ include "owner" . }}
   annotations:
     version: {{ .Values.imageVersion | quote }}
     chartVersion: {{ .Chart.Version }}

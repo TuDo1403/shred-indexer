@@ -7,7 +7,7 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: {{ .Values.name }}
-    owner: {{ .Values.owner | default "nobody" }}
+    owner: {{ include "owner" . }}
 spec:
   clusterIP: None
   # Not ready is a state this service has on purpose (importing, parked): Prometheus must scrape it then, and the

@@ -51,6 +51,15 @@ argocd), with no default here. The process's LISTEN__METRICS and API__LISTEN are
 {{/* The API port's name, written once for the Service's port and target and the container's port (no values key). */}}
 {{- define "api_port_name" -}}api{{- end -}}
 {{/*
+The `owner` label of the Service and the StatefulSet: the values file's alone (`owner`, in values.mainnet.yaml, which the
+owner keeps in argocd), with no default here: a default would label a pod nobody owns without a word. Rendering fails with
+this message when a values file leaves it out.
+*/}}
+{{- define "owner" -}}
+{{- required "owner is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.owner -}}
+{{- end -}}
+
+{{/*
 The `index` container's metrics port name, written once for the container's port, the Service's port and target and the
 ServiceMonitor's second endpoint (no values key: the name is not the owner's to set, and a copy that differs leaves the
 builder unscraped with no alert).

@@ -68,10 +68,10 @@ impl DataDir {
     }
 
     /// Whether the directory is truly empty as far as a start is concerned: no snapshot and nothing in the log
-    /// directory but the lock this process holds and `derived`, the directory of what a second container
-    /// (an index-only process) makes the moment it starts and which is derived from segments that are not
-    /// there. Anything unreadable counts as something there: an import must never be the answer to a directory
-    /// that could not be looked at.
+    /// directory but the lock this process holds and `derived`, the directory of what an index builder derives
+    /// from the segments. A builder makes it only once the writer has opened the log, so a fresh directory has none:
+    /// one that is there was left by an earlier run or release, and holds no state. Anything unreadable counts as
+    /// something there: an import must never be the answer to a directory that could not be looked at.
     pub fn is_empty(&self, derived: &str) -> bool {
         if self.snapshot().try_exists().unwrap_or(true) {
             return false;

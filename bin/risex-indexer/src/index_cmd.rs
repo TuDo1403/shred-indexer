@@ -51,8 +51,7 @@ pub(crate) struct IndexArgs {
 /// as `serve`'s builder counts its own (`counted_pass`, panics included). A pass that fails ends a `--once` run with
 /// its error; a standing builder says it and tries again at the next pass, which is the failure an operator's alert
 /// reads (an exit would restart the process into the same error with its counters gone). Returns what the passes did
-/// together,
-/// with the wall time of all of them, idle included, as its `seconds`.
+/// together, with the wall time of all of them, idle included, as its `seconds`.
 fn passes(
     once: bool,
     idle: Duration,

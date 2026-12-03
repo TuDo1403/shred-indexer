@@ -353,8 +353,8 @@ pub fn locate<D: Dapp>(
     let start = if own_wins && let Some((header, state)) = held {
         // Registered only when the log was listed and no range holds the block: a log that could not be listed may
         // hold a range that does, and an anchor made inside one cuts it. The run goes on from the snapshot with no
-        // state range for the blocks it writes: a later start registers its own snapshot at its own block, so the gap
-        // stays until someone anchors the state at the block (`risex-audit bootstrap --block`, `history anchor`).
+        // state range for the blocks it writes: a later start registers its own snapshot at its own block (the same one
+        // if it comes before the snapshot is rewritten), so the gap stays until the state is anchored at this block.
         if let (Some(log), Some(path)) = (log, own)
             && listed
             && !in_a_range(header.block)

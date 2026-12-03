@@ -56,11 +56,8 @@ pub(in crate::build) fn index_inexact(
     // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (a start registers the
     // snapshot it begins from as one when no state range holds its block, and an import always) means the state
     // engine now answers from an imported state there, so the marks are replayed from the anchors that stand now.
-    let allowed: Vec<(u64, u64)> = history
-        .state_ranges()
-        .iter()
-        .map(|r| (r.anchor + 1, r.last))
-        .collect();
+    let ranges = history.state_ranges();
+    let allowed: Vec<(u64, u64)> = ranges.iter().map(|r| (r.anchor + 1, r.last)).collect();
     let inside = |&(a, b): &(u64, u64)| allowed.iter().any(|&(lo, hi)| lo <= a && b <= hi);
     if !index.coverage(Table::Inex)?.iter().all(inside) {
         tracing::warn!("the anchors changed under the inexact index; it is built again");
@@ -68,7 +65,7 @@ pub(in crate::build) fn index_inexact(
     }
     // The first error of a range whose state could not be had, for after the ranges that can.
     let mut failed = None;
-    'ranges: for range in history.state_ranges() {
+    'ranges: for range in ranges {
         // The anchor's block holds the imported state: its marks, if any, are not in the log.
         let lo = range.anchor + 1;
         for &(a, b) in &sealed {

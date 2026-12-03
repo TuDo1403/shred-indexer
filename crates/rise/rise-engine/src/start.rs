@@ -237,7 +237,7 @@ fn offer_to_history<D: Dapp>(
     else {
         return Ok(());
     };
-    let reason = match history.state_at(range.anchor, None) {
+    let reason = match history.state_at_in(*range, range.anchor, None) {
         Ok(at) => match fits(&at.state) {
             Ok(()) => {
                 // Offered only below the log's end: at it the snapshot wins by its block and nothing reads the cache.

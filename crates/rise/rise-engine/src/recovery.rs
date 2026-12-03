@@ -19,8 +19,9 @@
 //! cannot meet it again.
 //!
 //! Damage is not a row: a damaged log with no own snapshot that reads and fits to start from instead, or an own
-//! snapshot that is there and cannot be read, finding the state fails (also beside a refusal), and the failure is the
-//! start's: `serve` parks with it and imports nothing.
+//! snapshot that is there and cannot be read when nothing else gives a state, finding the state fails (also beside a
+//! refusal), and the failure is the start's: `serve` parks with it and imports nothing. An own snapshot that cannot
+//! be read beside a log whose state fits is set aside with a warning, and the start goes on from the log's.
 
 use std::{
     io,

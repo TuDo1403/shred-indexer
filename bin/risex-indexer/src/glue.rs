@@ -30,27 +30,30 @@ use crate::{
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
 
-/// The name and help text of each of the four gauges `figures` and `audit` return.
-const MARKETS: (&str, &str) = (
+/// The name and help text of each of the four gauges `figures` and `audit` return, public for the tests, which take
+/// each by its name and not by its place in [`GAUGES`]. This one counts the markets the pending state holds.
+pub const MARKETS: (&str, &str) = (
     "shred_indexer_markets",
     "Markets the pending state holds. Up to five seconds old.",
 );
-const WITHOUT_MARK: (&str, &str) = (
+/// The markets among them that have no mark.
+pub const WITHOUT_MARK: (&str, &str) = (
     "shred_indexer_markets_without_mark",
     "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
 );
-const NEGATIVE_EQUITY: (&str, &str) = (
+/// The accounts whose balance is below zero in the last state the periodic snapshot copied.
+pub const NEGATIVE_EQUITY: (&str, &str) = (
     "shred_indexer_accounts_negative_equity",
     "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.",
 );
-const UNKNOWN: (&str, &str) = (
+/// The accounts whose risk verdict is unknown in that state.
+pub const UNKNOWN: (&str, &str) = (
     "shred_indexer_accounts_unknown",
     "Accounts whose risk verdict is unknown in that same state.",
 );
 
-/// The four gauges as `(name, help)`: the two `figures` returns, then the two `audit` returns. `gauges` lists them, and
-/// `tests/metrics.rs` builds its snapshots from this list, so the table of what the service exposes is checked against
-/// these names and not against a copy.
+/// The four gauges as `(name, help)`. `gauges` lists them, and `tests/metrics.rs` builds its snapshots from them, so
+/// the table of what the service exposes is checked against these names and not against a copy.
 pub const GAUGES: [(&str, &str); 4] = [MARKETS, WITHOUT_MARK, NEGATIVE_EQUITY, UNKNOWN];
 
 /// What a run reads from the node besides blocks, each at the block's hash: the order book's grid and storage words.

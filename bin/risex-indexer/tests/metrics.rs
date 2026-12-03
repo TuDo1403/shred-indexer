@@ -14,13 +14,7 @@ use rise_engine::{
     metrics::render,
     status::{PluginDrops, ServiceFigures, Snapshot, Status, Ticked},
 };
-use risex_indexer::glue::GAUGES;
-
-/// The dapp's gauges, in the order of `GAUGES`: the two the tick carries, then the two the audit does.
-const MARKETS: (&str, &str) = GAUGES[0];
-const WITHOUT_MARK: (&str, &str) = GAUGES[1];
-const NEGATIVE_EQUITY: (&str, &str) = GAUGES[2];
-const UNKNOWN: (&str, &str) = GAUGES[3];
+use risex_indexer::glue::{GAUGES, MARKETS, NEGATIVE_EQUITY, UNKNOWN, WITHOUT_MARK};
 
 /// A status that no run has attached to yet already says which contracts the reducer implements.
 #[test]

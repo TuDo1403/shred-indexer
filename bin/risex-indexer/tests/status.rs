@@ -19,7 +19,7 @@ use rise_engine::{
 };
 use rise_source::shred::StreamStats;
 use risex_indexer::glue::NodeReads;
-use risex_indexer::glue::{check_accounts, marks};
+use risex_indexer::glue::{NEGATIVE_EQUITY, UNKNOWN, check_accounts, marks};
 use risex_state::CONTRACTS_TAG;
 use tokio::sync::mpsc;
 
@@ -370,13 +370,7 @@ fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
             .iter()
             .map(|&(name, _, value)| (name, value))
             .collect();
-        assert_eq!(
-            audit,
-            [
-                ("shred_indexer_accounts_negative_equity", 1),
-                ("shred_indexer_accounts_unknown", 0)
-            ]
-        );
+        assert_eq!(audit, [(NEGATIVE_EQUITY.0, 1), (UNKNOWN.0, 0)]);
     });
 }
 

@@ -36,7 +36,8 @@ pub(crate) struct IndexArgs {
     /// pass, until SIGTERM.
     #[arg(long)]
     once: bool,
-    /// Seconds a standing builder waits between passes; from 1 to 86,400 (a day).
+    /// Seconds a standing builder waits between passes, and between looks at a log the writer has not opened yet (it
+    /// starts up to this long after the log opens); from 1 to 86,400 (a day).
     #[arg(long, default_value_t = risex_index::build::IDLE.as_secs())]
     #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_IDLE))]
     idle: u64,

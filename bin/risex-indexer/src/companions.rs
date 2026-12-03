@@ -32,12 +32,14 @@ pub struct HistoryService {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// What the history port answers until the log is open.
+/// What the history port answers until the log is open. The body names both things the service waits for, since it is
+/// the same for every wait: the writer to open the log, an index that is a store, and an open that failed and is tried
+/// again.
 fn starting() -> Reply {
     Reply {
         code: "503 Service Unavailable",
         content_type: "text/plain; charset=utf-8",
-        body: "starting: waiting for the index\n".to_owned(),
+        body: "starting: waiting to open the log and the index\n".to_owned(),
         headers: vec![("Retry-After", "5".to_owned())],
     }
 }

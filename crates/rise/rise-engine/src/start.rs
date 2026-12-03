@@ -216,13 +216,14 @@ fn read_own<D: Dapp>(
     }
 }
 
-/// Offers `history` the own snapshot `snapshot` when it is inside a state range, and `Err` with the refusal when it is
-/// not the log's. History takes the caller's word that an offered state is the one the log gives, and replays the log
-/// from it; so the anchor of the range that holds it, which the log was recorded from, must be this config's too: one
-/// read of that anchor's state and one `fits`. Another reducer's anchor is no state of this build's, and an anchor that
-/// `fits` refuses is another config's: a snapshot imported under this one, below the log's end, would be replayed over
-/// blocks the log recorded under the old list. An anchor that cannot be read says nothing: the snapshot is neither
-/// offered nor refused, and competes by its block alone, as one outside every range does.
+/// Checks the own snapshot `snapshot` when it is inside a state range, offers it to `history` when it is below the
+/// log's end (where `latest()` replays from it), and gives `Err` with the refusal when it is not the log's. History
+/// takes the caller's word that an offered state is the one the log gives, and replays the log from it; so the anchor
+/// of the range that holds it, which the log was recorded from, must be this config's too: one read of that anchor's
+/// state and one `fits`. Another reducer's anchor is no state of this build's, and an anchor that `fits` refuses is
+/// another config's: a snapshot imported under this one, below the log's end, would be replayed over blocks the log
+/// recorded under the old list. An anchor that cannot be read says nothing: the snapshot is neither offered nor
+/// refused, and competes by its block alone, as one outside every range does.
 fn offer_to_history<D: Dapp>(
     history: &History<D>,
     ranges: &[StateRange],
@@ -235,10 +236,14 @@ fn offer_to_history<D: Dapp>(
     else {
         return Ok(());
     };
+    let reach = ranges.last().map_or(range.last, |last| last.last);
     let reason = match history.state_at(range.anchor, None) {
         Ok(at) => match fits(&at.state) {
             Ok(()) => {
-                history.offer(header, state);
+                // Offered only below the log's end: at it the snapshot wins by its block and nothing reads the cache.
+                if header.block < reach {
+                    history.offer(header, state);
+                }
                 return Ok(());
             }
             Err(why) => why,
@@ -249,7 +254,6 @@ fn offer_to_history<D: Dapp>(
             return Ok(());
         }
     };
-    let reach = ranges.last().map_or(range.last, |last| last.last);
     let why = format!(
         "its block {} is inside the log's blocks after the anchor at block {}, which cannot be used ({reason}); the \
          log reaches block {reach}, and its blocks up to there were recorded under that anchor, so they are not \

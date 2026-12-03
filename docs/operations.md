@@ -626,12 +626,13 @@ difference, as it does not decode the anchor; the exit is 1 on any difference, t
 damaged one; `shred-indexer replay` does not list it as a range state is held for. To have state in an old range again, import the
 chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
 `log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
-new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve`, `index` and any standalone `api`
-stopped, remove `log/index` and start the builder again: it indexes the log from the start and replays the range's `inex` and
+new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve`, `index` and any
+standalone `api` stopped, remove `log/index` and start the builder again: it indexes the log from the start and replays the range's `inex` and
 history tables from the new anchor. That last step is needed and has no narrower form in the code: an anchor at the same block moves
 no range, so the builder keeps what it built from the old anchor (it drops `inex` and the history tables only when an anchor appears
-inside what they cover, or the builder version changes), and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept (an `api`
-left running lists it at its next refresh, 2 s later, and answers points in it from the old revision's tables until the rebuild).
+inside what they cover, or the builder version changes), and those tables answer points with the old revision's values; the range is
+listed again as soon as the anchor is kept (an `api` left running lists it at its next refresh, 2 s later, and answers points in it
+from the old revision's tables until the rebuild).
 The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass (the audit's name for the inexact pass) took 32,367
 blocks (`docs/audit/2026-11-state-changes.md`, section 2), and the replay pass alone at 234 to 545 blocks a second, 30 to 70 minutes
 for each million blocks it replays; the two are for different mixes of blocks, so plan with the hour for each million sealed blocks.

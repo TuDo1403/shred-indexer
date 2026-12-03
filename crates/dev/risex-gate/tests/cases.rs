@@ -29,9 +29,11 @@ fn reduce_all_ends_in_the_recorded_end_state() {
         "/../../../fixtures/replay"
     ));
     let recorded = zstd::decode_all(&std::fs::read(dir.join("end.snap.zst")).unwrap()[..]).unwrap();
-    let (_, recorded) =
-        rise_store::decode::<risex_state::state::State>(&recorded, &risex_state::reducer_version())
-            .unwrap();
+    let (_, recorded) = rise_store::decode_compatible::<risex_state::state::State>(
+        &recorded,
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert!(
         reduce.state == recorded,
         "reduce_all no longer ends in fixtures/replay/end.snap.zst"

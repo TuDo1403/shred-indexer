@@ -28,12 +28,14 @@ fn replay_dir() -> &'static Path {
 
 /// The replay fixture's state before its first block.
 pub fn replay_state() -> State {
-    rise_store::read::<risex_state::state::State>(
-        &replay_dir().join("anchors/26946852.snap"),
-        &risex_state::reducer_version(),
-    )
-    .unwrap()
-    .1
+    anchor_state(&risex_state::reducer_version())
+}
+
+/// The fixture's anchor as a build whose reducer string is `reducer` reads it: as `History` reads any anchor.
+fn anchor_state(reducer: &str) -> State {
+    rise_store::read_compatible::<State>(&replay_dir().join("anchors/26946852.snap"), reducer)
+        .unwrap()
+        .1
 }
 
 /// The replay fixture's first `blocks` blocks (at most 100).
@@ -176,4 +178,22 @@ pub fn reference_units(state: &State, bookless: bool) -> Vec<(u32, Option<u16>, 
         .collect();
     units.sort_unstable_by_key(|&(user, market, _)| (user, market));
     units
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A release that changes only the crate's version leaves the fixture readable, as it leaves every anchor: the
+    /// first of them must not fail the tests and benches that start from the fixture.
+    #[test]
+    fn a_build_of_another_crate_version_and_the_same_state_revision_reads_the_fixture() {
+        let version = risex_state::reducer_version();
+        let (_, encoding) = version.split_once('+').unwrap();
+        assert_eq!(
+            anchor_state(&format!("9.9.9+{encoding}")),
+            replay_state(),
+            "the same state, whoever reads it"
+        );
+    }
 }

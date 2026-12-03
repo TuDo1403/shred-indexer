@@ -255,6 +255,14 @@ pub fn read_compatible<S: DeserializeOwned>(
     decode_checked(&fs::read(path)?, reducer, true)
 }
 
+/// [`read_compatible`] over bytes already in memory, as [`decode`] is [`read`] over them.
+pub fn decode_compatible<S: DeserializeOwned>(
+    bytes: &[u8],
+    reducer: &str,
+) -> Result<(Header, S), StoreError> {
+    decode_checked(bytes, reducer, true)
+}
+
 /// What a reducer string says after its first `+`.
 fn encoding(reducer: &str) -> Option<&str> {
     reducer.split_once('+').map(|(_, rest)| rest)
@@ -335,7 +343,8 @@ fn decode_checked<S: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::{
-        HEADER_PREFIX, StoreError, peek_header, read, read_compatible, write, write_steps,
+        HEADER_PREFIX, StoreError, decode, decode_compatible, encode, peek_header, read,
+        read_compatible, write, write_steps,
     };
 
     /// A reducer string with no `+` has no crate-version part to ignore: `read_compatible` does not read
@@ -353,6 +362,23 @@ mod tests {
                 matches!(&error, StoreError::Reducer { found, expected } if found == "a" && expected == other),
                 "{error}"
             );
+        }
+    }
+
+    /// The bytes twin applies the rule of `read_compatible`, and `decode` the exact one.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn decode_compatible_reads_another_crate_version_of_the_same_encoding() {
+        let (_, bytes) = encode("0.1.0+x", 1, 2, Default::default(), 3, &[7u32, 8]).unwrap();
+        assert_eq!(
+            decode_compatible::<[u32; 2]>(&bytes, "0.2.0+x").unwrap().1,
+            [7, 8]
+        );
+        for refused in [
+            decode_compatible::<[u32; 2]>(&bytes, "0.1.0+y"),
+            decode::<[u32; 2]>(&bytes, "0.2.0+x"),
+        ] {
+            assert!(matches!(refused, Err(StoreError::Reducer { .. })));
         }
     }
 

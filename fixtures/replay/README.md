@@ -39,6 +39,8 @@ every area, the limits included (the manager's balance moved by the 300 USDC wit
 
 ## When it must be made again
 
-When `STATE_REVISION` or the log's `FORMAT` changes, the files no longer read: make them again from the
-recordings with the new binaries. When the reducer's results change on purpose, only `end.snap.zst` changes;
-say why in the commit.
+When `CONTRACTS_TAG` or `STATE_REVISION` changes (what `reducer_version()` says after its first `+`) or the log's
+`FORMAT` changes, the files no longer read: make them again from the recordings with the new binaries. A release
+that changes only the crate's version leaves them readable: the tests and benches read the anchor and the end state
+as `History` reads any anchor (`read_compatible`), and the files keep the version they were made with. When the
+reducer's results change on purpose, only `end.snap.zst` changes; say why in the commit.

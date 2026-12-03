@@ -375,12 +375,14 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let data = args.data();
     std::fs::create_dir_all(&data.0)
         .wrap_err_with(|| format!("creating DATA__DIR {}", data.0.display()))?;
-    let listener = std::net::TcpListener::bind(args.listen_metrics)
-        .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
     let service = Arc::new(Service::new(CONTRACTS_TAG));
-    let guard = serve_service_on_thread(listener, Arc::clone(&service), run_args.health_limits())
-        .wrap_err("starting the listener")?;
-    info!(addr = %args.listen_metrics, "serving /livez, /healthz and /metrics");
+    let guard = crate::serve_metrics(
+        args.listen_metrics,
+        "/livez, /healthz and /metrics",
+        |listener| {
+            serve_service_on_thread(listener, Arc::clone(&service), run_args.health_limits())
+        },
+    )?;
     // Bound now too, so that the history port answers `503 starting` through an import. Its figure is 0 from here
     // on, whatever the node or the import take, until the service opens.
     let api = match args.api_listen {

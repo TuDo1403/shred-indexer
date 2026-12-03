@@ -39,6 +39,32 @@ fn the_engine_of_serve_refuses_a_state_that_is_not_the_configs() {
     assert!(error.contains(&token.to_string()), "{error}");
 }
 
+/// An address in use ends `serve`'s start at once, as it ends every command's `--metrics`: the error names the address
+/// (`serve_metrics` owns the bind, the log line and the error for all of them).
+#[tokio::test]
+async fn a_metrics_address_in_use_ends_the_start_naming_it() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let words = [
+        "x".to_owned(),
+        "serve".to_owned(),
+        "--rpc-http-url=http://127.0.0.1:1".to_owned(),
+        "--rpc-ws-url=ws://127.0.0.1:1".to_owned(),
+        format!("--listen-metrics={addr}"),
+        format!("--data-dir={}", data.path().display()),
+    ];
+    let Command::Serve(args) = Cli::try_parse_from(words).unwrap().command else {
+        panic!("not `serve`")
+    };
+    let error = super::serve(args).await.unwrap_err();
+    let said = format!("{error:#}");
+    assert!(
+        said.starts_with(&format!("binding the metrics address {addr}")),
+        "{said}"
+    );
+}
+
 /// What `serve` says to do for a start with no state is its own: `--snapshot` is a flag of `run`, and the state `serve`
 /// starts from is the data directory's `state.snap`.
 #[test]

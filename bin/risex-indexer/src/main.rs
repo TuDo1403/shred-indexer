@@ -223,8 +223,8 @@ fn live_with(
 }
 
 /// Binds the metrics address `addr`, says where it is bound (`:0` says its port) and has `serve` serve it, on a
-/// thread of its own: the bind, the line and the errors of every command that has a `--metrics`. Bound before the work
-/// starts: an address in use is an error now, not a missing series later.
+/// thread of its own: the bind, the line and the errors of every command that serves metrics (`--metrics`, or `serve`'s
+/// `LISTEN__METRICS`). Bound before the work starts: an address in use is an error now, not a missing series later.
 fn serve_metrics<G>(
     addr: std::net::SocketAddr,
     says: &str,

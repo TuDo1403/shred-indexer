@@ -155,11 +155,13 @@ pub fn find_start<D: Dapp>(
     labels: &'static [&'static str],
     remedy: impl Fn(Option<u64>) -> String,
 ) -> eyre::Result<Option<Start<D::State>>> {
-    locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|(start, _)| start)
+    locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|(start, ..)| start)
 }
 
-/// What [`locate`] found: the state to start from, or why there is none beyond nothing being there.
-pub type Located<S> = (Option<Start<S>>, Option<Unusable>);
+/// What [`locate`] found: the state to start from, or why there is none beyond nothing being there; and the last block
+/// the log gives a state at ([`History::last_state_block`]) when it was read, which a refusal names as the block to
+/// import after, so that nothing lists the log again for it.
+pub type Located<S> = (Option<Start<S>>, Option<Unusable>, Option<u64>);
 
 /// `why` as the refusal of a state by the app's check, said once where it is made.
 fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
@@ -365,11 +367,11 @@ pub fn locate<D: Dapp>(
     } else if let Some(at) = reached {
         if let Err(why) = fits(&at.state) {
             let refused = refused_by_config(false, at.block, why);
-            return without_a_state(other.or(Some(refused)), unreadable, failed, &remedy(reach));
+            return without_a_state(other.or(Some(refused)), unreadable, failed, reach, &remedy);
         }
         from_history::<D>(at)
     } else {
-        return without_a_state(other, unreadable, failed, &remedy(reach));
+        return without_a_state(other, unreadable, failed, reach, &remedy);
     };
     info!(
         from = %start.from,
@@ -378,7 +380,7 @@ pub fn locate<D: Dapp>(
         millis = began.elapsed().as_millis(),
         "starting state chosen"
     );
-    Ok((Some(start), None))
+    Ok((Some(start), None, reach))
 }
 
 /// What a start that found no state to start from is. A refusal is for the caller to act on (it is no damage, and a
@@ -389,12 +391,14 @@ fn without_a_state<S>(
     other: Option<Unusable>,
     unreadable: Option<String>,
     failed: Option<String>,
-    remedy: &str,
+    reach: Option<u64>,
+    remedy: &impl Fn(Option<u64>) -> String,
 ) -> eyre::Result<Located<S>> {
     let log = failed.map(|why| format!(" (the log: {why})"));
+    let remedy = remedy(reach);
     match (other, unreadable, log) {
-        (other, None, None) => Ok((None, other)),
-        (None, None, Some(log)) => bail!(nothing_to_start_from(&log, remedy)),
+        (other, None, None) => Ok((None, other, reach)),
+        (None, None, Some(log)) => bail!(nothing_to_start_from(&log, &remedy)),
         (Some(refused), None, Some(log)) => bail!(
             "{} cannot be used ({refused}) and the event log cannot give a state{log}; {remedy}",
             which(&refused)

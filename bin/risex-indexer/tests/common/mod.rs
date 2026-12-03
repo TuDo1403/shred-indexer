@@ -223,7 +223,7 @@ pub fn run_start(
     emitters: &Emitters,
     import: bool,
 ) -> Next {
-    start_or_import(locate(own, log, emitters).unwrap(), import, log)
+    start_or_import(locate(own, log, emitters).unwrap(), import)
 }
 
 /// The state a test runs from: what `find_start` finds on the disk.

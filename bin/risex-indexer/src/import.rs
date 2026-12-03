@@ -53,17 +53,14 @@ pub enum Next {
 }
 
 /// What to do with what [`locate`](crate::start::locate) found and whether `--import` was given. An import never
-/// happens when a state was found, so it can never replace a newer state with an older one. `log` is the event log
-/// the start read, for the refusal: it names the block to import after, the log's last state block.
-pub fn start_or_import((found, refused): Located, import: bool, log: Option<&Path>) -> Next {
+/// happens when a state was found, so it can never replace a newer state with an older one. A refusal names the block
+/// to import after, the log's last state block, which `locate` read with the log.
+pub fn start_or_import((found, refused, reach): Located, import: bool) -> Next {
     match (found, refused, import) {
         (Some(start), ..) => Next::Start(Box::new(start)),
         (None, _, true) => Next::Import,
         (None, None, false) => Next::Fail(eyre!(nothing_to_start_from(""))),
-        (None, Some(refused), false) => {
-            let reached = log.and_then(|log| reach(log).ok().flatten());
-            Next::Fail(refused_to_start_from(refused, reached))
-        }
+        (None, Some(refused), false) => Next::Fail(refused_to_start_from(refused, reach)),
     }
 }
 

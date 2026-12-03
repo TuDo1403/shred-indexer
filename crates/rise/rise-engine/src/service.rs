@@ -314,7 +314,7 @@ async fn decide<E: Engine>(
     let (own, log) = (data.snapshot(), data.log());
     let (labels, remedy) = (engine.history_labels(), engine.remedy());
     let fits = engine.fits();
-    let (found, unusable) = {
+    let (found, unusable, _) = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
             locate::<E::Dapp>(Some(&own), Some(&log), labels, |_| remedy.to_owned(), fits)

@@ -12,7 +12,7 @@ use risex_import::{
 };
 use risex_indexer::{
     import::{ImportAt, Next, refuse_failed_books, save_and_start, start_or_import},
-    start::{Start, StartFrom, find_start},
+    start::{Start, StartFrom, Unusable, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
@@ -158,17 +158,35 @@ fn import_is_not_reached_when_a_start_is_found() {
     let found = || find_start(Some(&own), None).unwrap().unwrap();
     for flag in [true, false] {
         assert!(matches!(
-            start_or_import((Some(found()), None), flag, None),
+            start_or_import((Some(found()), None, None), flag),
             Next::Start(_)
         ));
     }
     assert!(matches!(
-        start_or_import((None, None), true, None),
+        start_or_import((None, None, None), true),
         Next::Import
     ));
-    let Next::Fail(error) = start_or_import((None, None), false, None) else {
+    let Next::Fail(error) = start_or_import((None, None, None), false) else {
         panic!("nothing on disk and no --import must fail");
     };
     let message = format!("{error:#}");
     assert!(message.contains("risex-audit bootstrap"), "{message}");
+}
+
+/// A refusal names the block to import after from what `locate` read with the log: nothing lists the log again.
+#[test]
+fn a_refusal_names_the_block_the_start_read() {
+    let refused = Unusable::Reducer {
+        own: true,
+        found: "an older build".to_owned(),
+        expected: "this build".to_owned(),
+    };
+    let Next::Fail(error) = start_or_import((None, Some(refused), Some(120)), false) else {
+        panic!("a refusal with no --import must fail");
+    };
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("`risex-audit bootstrap` after block 120"),
+        "{message}"
+    );
 }

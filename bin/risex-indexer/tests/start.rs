@@ -349,7 +349,7 @@ fn an_own_snapshot_that_cannot_be_read_beside_a_damaged_log_leads_with_the_snaps
     let log = history();
     let own = log.path().join("own.snap");
     fs::write(&own, b"junk").unwrap();
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     assert_eq!(found.map(|start| start.header.block), Some(120));
     assert_eq!(refused, None);
 }
@@ -466,7 +466,7 @@ fn a_snapshot_of_another_config_inside_the_logs_range_is_not_offered_to_history(
     let log = history();
     let own = log.path().join("own.snap");
     snapshot(&own, 110, &state_with_dai());
-    let (found, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, ..) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     let start = found.expect("the history fits the config");
     assert_eq!(
         (start.header.block, start.from, start.replayed),
@@ -482,7 +482,7 @@ fn a_snapshot_of_another_config_beside_a_history_that_fits_starts_from_the_histo
     let log = history();
     let own = log.path().join("own.snap");
     snapshot(&own, 130, &state_with_dai());
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     let start = found.expect("the history fits the config");
     assert_eq!(
         (start.header.block, start.from, start.replayed),
@@ -502,7 +502,7 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
     let log = history_from(&state_with_dai());
     let own = log.path().join("own.snap");
     snapshot(&own, 50, &state());
-    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &under).unwrap();
     assert!(found.is_none());
     let Some(Unusable::Config {
         own: snapshot_refused,
@@ -517,7 +517,7 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
 
     // The own snapshot refused first: its refusal stays.
     snapshot(&own, 50, &state_with_dai());
-    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &under).unwrap();
     assert!(found.is_none());
     assert!(
         matches!(
@@ -535,7 +535,7 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
     let b = block(100);
     let other = "0.1.0+contracts-v0.1.31+state-5";
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
-    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &under).unwrap();
     assert!(found.is_none());
     assert!(
         matches!(&refused, Some(Unusable::Reducer { found, .. }) if found == other),
@@ -814,7 +814,7 @@ fn find_start_with_nothing_on_disk_is_none() {
 fn a_log_holding_only_its_open_segment_is_not_a_new_log() {
     let dir = open_only();
     let found = find_start(None, Some(dir.path())).unwrap();
-    let Next::Start(start) = start_or_import((found, None), true, Some(dir.path())) else {
+    let Next::Start(start) = start_or_import((found, None, None), true) else {
         panic!("`--import` imports over a log whose open segment the start can read");
     };
     assert_eq!(
@@ -914,7 +914,7 @@ fn a_snapshot_that_fits_inside_a_range_whose_anchor_does_not_is_refused_naming_b
     snapshot(&own, 110, &state_with_dai());
     let keeper = state().contracts().collateral_limit_keeper;
     let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
-    let (found, refused) = locate(Some(&own), Some(log.path()), &listed).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &listed).unwrap();
     assert!(
         found.is_none(),
         "started from block {:?}",
@@ -958,7 +958,7 @@ fn a_snapshot_inside_a_range_whose_anchor_another_reducer_wrote_is_refused() {
     rise_store::write(&anchor, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
     let own = log.path().join("own.snap");
     snapshot(&own, 110, &replayed(101, 110));
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     assert!(found.is_none());
     let Some(Unusable::Config {
         own: true,
@@ -978,7 +978,7 @@ fn a_restart_inside_the_range_of_its_own_runs_anchor_is_offered_to_history() {
     let log = history();
     let own = log.path().join("own.snap");
     snapshot(&own, 110, &replayed(101, 110));
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     let start = found.expect("the anchor fits the config");
     assert_eq!(
         (start.header.block, start.from, start.replayed),
@@ -997,7 +997,7 @@ fn a_snapshot_inside_a_range_whose_anchor_is_damaged_is_not_offered_and_not_refu
     fs::write(log.path().join("anchors").join("100.snap"), b"damaged").unwrap();
     let own = log.path().join("own.snap");
     snapshot(&own, 110, &replayed(101, 110));
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     let start = found.expect("a damaged log does not keep an own snapshot from starting");
     assert_eq!(
         (start.header.block, start.from, start.replayed),
@@ -1015,7 +1015,7 @@ fn a_snapshot_of_the_new_config_at_the_logs_last_block_inside_an_old_anchors_ran
     snapshot(&own, 120, &state_with_dai());
     let keeper = state().contracts().collateral_limit_keeper;
     let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
-    let (found, refused) = locate(Some(&own), Some(log.path()), &listed).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &listed).unwrap();
     assert!(
         found.is_none(),
         "started from block {:?}",
@@ -1062,7 +1062,7 @@ fn an_import_refused_for_an_anchor_at_its_block_is_made_again_once_the_anchor_is
     assert!(save().is_err());
     fs::rename(&anchor, dir.path().join("120.snap.aside")).unwrap();
     // The next start: the kept import is inside the range of the old config's anchor, so it is refused.
-    let (found, refused) = locate(Some(&out), Some(log.path()), &listed).unwrap();
+    let (found, refused, _) = locate(Some(&out), Some(log.path()), &listed).unwrap();
     assert!(found.is_none());
     assert!(
         matches!(
@@ -1079,7 +1079,7 @@ fn an_import_refused_for_an_anchor_at_its_block_is_made_again_once_the_anchor_is
     let (start, _) = save().unwrap();
     assert_eq!((start.header.block, start.from), (120, StartFrom::Import));
     assert_eq!(anchors(log.path()), [100, 120]);
-    let (found, refused) = locate(Some(&out), Some(log.path()), &listed).unwrap();
+    let (found, refused, _) = locate(Some(&out), Some(log.path()), &listed).unwrap();
     assert_eq!(
         found.map(|start| (start.header.block, start.from)),
         Some((120, StartFrom::Own))
@@ -1239,7 +1239,7 @@ fn a_snapshot_at_the_block_of_another_reducers_anchor_is_refused_without_a_word_
     rise_store::write(&anchor, other, 4153, 120, b.hash, b.timestamp, &state()).unwrap();
     let own = log.path().join("own.snap");
     snapshot(&own, 120, &state());
-    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let (found, refused, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
     assert!(found.is_none());
     let Some(Unusable::Config {
         own: true,

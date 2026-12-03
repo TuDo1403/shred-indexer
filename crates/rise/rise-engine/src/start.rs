@@ -9,7 +9,7 @@ use std::{fmt, path::Path, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::bail;
-use rise_history::{History, HistoryError, StateRange};
+use rise_history::{History, HistoryError, StateAt, StateRange};
 use rise_plugin::Dapp;
 use rise_store::{Header, SCHEMA_VERSION, StoreError};
 use tracing::{error, info, warn};
@@ -279,26 +279,37 @@ pub fn locate<D: Dapp>(
         .map(History::<D>::state_ranges)
         .unwrap_or_default();
     let in_a_range = |block: u64| ranges.iter().any(|r| r.anchor <= block && block <= r.last);
+    // The own snapshot wins a tie and anything newer than the log's state, which ends the last range: it is known to
+    // from its block alone, so the log is not asked for a state (a replay of the log's tail) and no anchor is read.
+    let reach = ranges.last().map(|range| range.last);
+    let own_ahead = held
+        .as_ref()
+        .is_some_and(|(header, _)| reach.is_none_or(|last| header.block >= last));
     // An own snapshot that history is not offered is not the log's: it is refused, and the choice is made without it.
     let mut own_refused = None;
-    if let (Some(history), Some(snapshot)) = (&history, &held)
+    if !own_ahead
+        && let (Some(history), Some(snapshot)) = (&history, &held)
         && let Err(refused) = offer_to_history(history, &ranges, snapshot, &fits)
     {
         own_refused = Some(refused);
         held = None;
     }
-    let reached = history.as_ref().and_then(|history| match history.latest() {
-        Ok(at) => Some(at),
-        Err(HistoryError::NoState { .. }) => None,
-        Err(error) => {
-            warn!(%error, "the event log cannot give a state to start from");
-            cannot_give(&error);
-            None
-        }
-    });
+    let reached =
+        history
+            .as_ref()
+            .filter(|_| !own_ahead)
+            .and_then(|history| match history.latest() {
+                Ok(at) => Some(at),
+                Err(HistoryError::NoState { .. }) => None,
+                Err(error) => {
+                    warn!(%error, "the event log cannot give a state to start from");
+                    cannot_give(&error);
+                    None
+                }
+            });
 
     other = own_refused.or(other);
-    // The own snapshot wins a tie and anything newer than history.
+    // With no state from history (it was not asked, or gave none) the own snapshot is the one there is.
     let own_wins = held
         .as_ref()
         .is_some_and(|(header, _)| reached.as_ref().is_none_or(|at| header.block >= at.block));
@@ -324,20 +335,7 @@ pub fn locate<D: Dapp>(
             let refused = refused_by_config(false, at.block, why);
             return Ok((None, other.or(Some(refused))));
         }
-        Start {
-            header: Header {
-                schema: SCHEMA_VERSION,
-                reducer: D::reducer_version(),
-                chain_id: at.chain_id,
-                block: at.block,
-                block_hash: at.hash,
-                timestamp: at.timestamp,
-                checksum: B256::ZERO,
-            },
-            state: at.state,
-            from: StartFrom::History,
-            replayed: at.replayed,
-        }
+        from_history::<D>(at)
     } else if let Some(why) = failed {
         let why = format!(" (the log: {why})");
         match &other {
@@ -359,6 +357,24 @@ pub fn locate<D: Dapp>(
         "starting state chosen"
     );
     Ok((Some(start), None))
+}
+
+/// The start from the state `at` that history gave. The header's other fields are this build's own: nothing reads them.
+fn from_history<D: Dapp>(at: StateAt<D::State>) -> Start<D::State> {
+    Start {
+        header: Header {
+            schema: SCHEMA_VERSION,
+            reducer: D::reducer_version(),
+            chain_id: at.chain_id,
+            block: at.block,
+            block_hash: at.hash,
+            timestamp: at.timestamp,
+            checksum: B256::ZERO,
+        },
+        state: at.state,
+        from: StartFrom::History,
+        replayed: at.replayed,
+    }
 }
 
 /// Which state `refused` was.

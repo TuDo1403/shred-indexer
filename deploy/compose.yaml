@@ -19,7 +19,9 @@ services:
       # so they stay literal: change all four together, or the builder waits for ever for a log the indexer never opens
       # (IndexStalled pages that).
       DATA__DIR: /data
-      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
+      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15). Its directory is the
+      # `feed:/feed` mounts' and its path the watch service's `--feed` below: a path that differs makes the watch exit 1
+      # and restart.
       FEED__PATH: /feed/updates.ring
       FEED__SIZE_MB: ${RISEX_FEED_SIZE_MB:-64}
       # The builder is the `index` service below, a process of its own (docs/operations.md section 2).
@@ -80,6 +82,7 @@ services:
     image: shred-indexer:local
     entrypoint: ["feed-watch"]
     command:
+      # The indexer's FEED__PATH above.
       - --feed=/feed/updates.ring
       - --poll-us=${RISEX_WATCH_POLL_US:-200}
     volumes:
@@ -108,6 +111,8 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      # The `path` of the provider in grafana/provisioning/dashboards/dashboards.yaml, which names this directory: with
+      # another, Grafana shows no dashboard.
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana:/var/lib/grafana
     ports:

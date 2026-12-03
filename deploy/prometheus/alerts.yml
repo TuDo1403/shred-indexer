@@ -39,6 +39,9 @@
 groups:
   - name: shred-indexer
     rules:
+      # `job` is compose's `job_name` (prometheus.yml) and, under helm, the Service's name (`name` in the values file):
+      # the copies are not checked, so rename them together or this rule never fires. The matcher stays: a cluster's
+      # Prometheus scrapes every job, and `up` of another one is not this indexer.
       - alert: IndexerDown
         expr: up{job="shred-indexer"} == 0
         for: 1m

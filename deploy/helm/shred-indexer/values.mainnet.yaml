@@ -1,4 +1,7 @@
 # RISE mainnet. Chart: deploy/helm/shred-indexer; what to add to the argocd repository: deploy/helm/README.md.
+# The Service's name, which is the ServiceMonitor's `job` label: IndexerDown (deploy/prometheus/alerts.yml) matches
+# `job="shred-indexer"`, so a rename needs that rule's matcher changed with it, or the rule that pages a process that is
+# down matches nothing.
 name: shred-indexer
 namespace: risex-indexer
 owner: devops

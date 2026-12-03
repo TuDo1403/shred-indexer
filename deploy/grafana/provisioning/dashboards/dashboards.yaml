@@ -3,4 +3,5 @@ providers:
   - name: shred-indexer
     type: file
     options:
+      # The mount of ./grafana/dashboards in deploy/compose.yaml: with another path Grafana shows no dashboard.
       path: /var/lib/grafana/dashboards

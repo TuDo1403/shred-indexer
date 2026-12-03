@@ -42,9 +42,10 @@ pub(crate) struct IndexArgs {
     #[arg(long)]
     out: Option<PathBuf>,
     /// Serve `GET /metrics` (Prometheus text) on this address, for as long as the builder runs: the passes it finished
-    /// and the ones that failed (`index_passes_total`, `index_failures_total`) and the block the index covers
-    /// (`index_covered_block`), which `serve`'s own builder counts the same way. Off unless given; bind `127.0.0.1`
-    /// unless something else must reach it. An address that cannot be bound ends the start.
+    /// and the ones that failed (`shred_indexer_index_passes_total`, `shred_indexer_index_failures_total`) and the
+    /// block the index covers (`shred_indexer_index_covered_block`), which `serve`'s own builder counts the same way.
+    /// Off unless given; bind `127.0.0.1` unless something else must reach it. An address that cannot be bound ends
+    /// the start.
     #[arg(long)]
     metrics: Option<SocketAddr>,
 }

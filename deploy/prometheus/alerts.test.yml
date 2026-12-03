@@ -56,7 +56,7 @@ tests:
         values: '0x60'
       - series: 'shred_indexer_importing{job="shred-indexer",instance="stuck"}'
         values: '0x60'
-      # One block sealed from shreds is enough: shreds are used from the first, so a threshold of 1 would miss it.
+      # One block sealed from shreds is enough: shreds are used from the first, so a threshold raised to 1 misses it.
       - series: 'shred_indexer_ticked_age_seconds{job="shred-indexer",instance="one"}'
         values: '0x9 31x19 0x30'
       - series: 'shred_indexer_orderer_seals_from_shreds_total{job="shred-indexer",instance="one"}'

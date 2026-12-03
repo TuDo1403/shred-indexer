@@ -511,6 +511,29 @@ fn state_in_a_range_whose_anchor_another_reducer_wrote_is_not_covered() {
     assert_eq!(source.status().unwrap().state, covered);
 }
 
+/// What the index's history tables hold for the old range is another revision's values: this build does not stand
+/// behind them, so a point they hold answers as one they do not.
+#[test]
+fn a_point_the_history_tables_hold_in_a_set_aside_range_is_not_covered_too() {
+    let f = Fixture::new(false);
+    let held = state_at(&f.source(), 110, None).unwrap();
+    assert_eq!(held.replay.blocks, 0, "the tables hold block 110");
+    rise_store::write(
+        &rise_history::anchor_path(f.path(), ANCHOR),
+        "0.0.1+contracts-v0.1.30+state-3",
+        4153,
+        ANCHOR,
+        common::block(ANCHOR, false).hash,
+        1_100,
+        &common::start(),
+    )
+    .unwrap();
+    match state_at(&f.source(), 110, None).unwrap_err() {
+        ApiError::NotCovered { block, covered } => assert_eq!((block, covered), (110, vec![])),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn an_account_that_is_not_registered_at_the_point_is_not_found() {
     let f = Fixture::new(false);

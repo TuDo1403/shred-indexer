@@ -10,10 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::B256;
-use common::{CM, capture};
+use alloy::{
+    primitives::{Address, B256, Log, U256},
+    sol_types::SolEvent,
+};
+use common::{ALICE, CM, capture};
 use rise_engine::service::Service;
 use rise_log::{LoggedBlock, Meta, write_segment};
+use rise_source::{Block, TxLogs};
+use risex_abi::RisexEvents::DepositedCollateral;
 use risex_index::{INDEX_DIR, Index, build::build_index_with};
 use risex_indexer::companions::spawn_builder;
 
@@ -205,4 +210,71 @@ fn a_set_aside_range_with_snapshots_of_the_old_build_is_said_once_and_not_scanne
         !said.contains("snapshots of another reducer build skipped"),
         "{said}"
     );
+}
+
+/// Blocks 101 to 105 of one segment, the anchor of this build at 100, and in block 103 a deposit of a token the state
+/// has no decimals for: a reducer error, which the log and the replay disagree on.
+fn log_failing_at_103() -> tempfile::TempDir {
+    let log = log_with_anchor(of_this_build);
+    std::fs::remove_dir_all(log.path().join("segments")).unwrap();
+    let meta = Meta {
+        chain_id: 4153,
+        contracts: "v0.1.30".into(),
+        tracked: vec![CM],
+    };
+    let blocks: Vec<_> = (101..=105)
+        .map(|number| {
+            let unknown = DepositedCollateral {
+                payer: ALICE,
+                receiver: ALICE,
+                token: Address::repeat_byte(0x71),
+                amount: U256::from(5),
+            };
+            let txs = if number == 103 {
+                vec![TxLogs {
+                    tx_index: 0,
+                    tx_hash: B256::repeat_byte(0x40),
+                    from: ALICE,
+                    first_log_index: 0,
+                    logs: vec![Log {
+                        address: CM,
+                        data: unknown.encode_log_data(),
+                    }],
+                }]
+            } else {
+                Vec::new()
+            };
+            let block = Block {
+                parent_hash: None,
+                number,
+                hash: B256::repeat_byte(number as u8),
+                timestamp: 1_000 + number,
+                txs,
+            };
+            LoggedBlock::from_block(&block, &meta.tracked)
+        })
+        .collect();
+    write_segment(log.path(), &meta, &blocks, 3).unwrap();
+    log
+}
+
+/// A reducer error in the replay ends the range's index there and is a failed pass, which `serve` counts.
+#[test]
+fn a_reducer_error_in_the_replay_is_a_failed_pass() {
+    let log = log_failing_at_103();
+    let service = Arc::new(Service::default());
+    let builder = spawn_builder(
+        log.path().to_owned(),
+        Duration::from_millis(20),
+        Arc::clone(&service),
+    )
+    .unwrap();
+    wait_for("a counted failure", || {
+        service.figures().index_failures >= 1
+    });
+    builder.stop_within(Duration::from_secs(10));
+    let index = Index::open_read_only(&log.path().join(INDEX_DIR)).unwrap();
+    // The error is in block 103: what was covered before it stays.
+    let covered = index.coverage(risex_index::Table::Inex).unwrap();
+    assert_eq!(covered, [(101, 102)]);
 }

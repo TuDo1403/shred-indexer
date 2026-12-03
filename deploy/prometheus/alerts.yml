@@ -10,12 +10,13 @@
 # made strict or loose, each fail. The scenarios evaluate every minute (compose's Prometheus every 15 s), so a change of
 # a minute or more is seen and a finer one may not be: it moves a page by under a minute, and a threshold moved by less
 # than its last place passes (SealedFetchErrors' `> 0.1` made `> 0.11`). Three kinds of change leave the result as it
-# is, and pass: an `==` made `>=` or `<=` where the series cannot pass the other side (the 0/1 gauges; the `alert`
-# gauge, which emits only 1; `up`, `history_serving`, `changes()` and `increase()`, which are never negative); any one
-# of MonitorOverflows' three `{plugin="risk"}` matchers dropped (`+` matches whole label sets, so the others still
-# filter the sum); and IndexStalled's `unless on(job, instance)` made `on(instance)` (an `instance` is a `host:port`
-# that no two jobs share; `on(job)`, which two builders under one job would tell apart, is killed). What is pinned is
-# the expression: the words of a `summary` are read, not tested. IndexerDown, PendingThreadStuck,
+# is, and pass: a comparison made another that no value of its series tells from it, since the series cannot take the
+# other side (the 0/1 gauges; the `alert` gauge, which emits only 1; `up`, `history_serving`, `changes()` and
+# `increase()`, which are never negative), as `== 0` made `<= 0` or `== 1` made `>= 1`; any one of MonitorOverflows'
+# three `{plugin="risk"}` matchers dropped (`+` matches whole label sets, so the others still filter the sum); and
+# IndexStalled's `unless on(job, instance)` made `on(instance)` (an `instance` is a `host:port` that no two jobs share;
+# the scenario with two builders under one job tells `on(job)` from `on(job, instance)`, and the tests kill `on(job)`).
+# What is pinned is the expression: the words of a `summary` are read, not tested. IndexerDown, PendingThreadStuck,
 # NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors,
 # EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing
 # beyond their `for:`: their scenarios pin that, their thresholds and their clauses.

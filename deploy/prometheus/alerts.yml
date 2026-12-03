@@ -4,12 +4,14 @@
 # `for:` would filter nothing. The `summary` says what to do first.
 #
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
-# ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for HistoryRefreshFailing;
-# 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for HistorySnapshotFailures.
-# AccountsNegativeEquity reads a gauge as old as the last periodic snapshot. HistoryNotServing (a gauge) and IndexStalled
-# (a count of nothing) have no window to empty: they resolve at the first evaluation that sees the cause gone. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and MonitorOverflows in their rows of
-# docs/operations.md section 10; the two feed rules, the two history rules and AccountsNegativeEquity in their comments and
-# rows; the others in their comments, their summaries and their rows.
+# ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for
+# HistoryRefreshFailing; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for
+# HistorySnapshotFailures. AccountsNegativeEquity reads a gauge as old as the last periodic snapshot. HistoryNotServing
+# (a gauge) and IndexStalled (true only while nothing moves) have no window to empty: they resolve at the first
+# evaluation that sees the cause gone. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and
+# MonitorOverflows in their rows of docs/operations.md section 10; the two feed rules, the two history rules,
+# IndexStalled and AccountsNegativeEquity in their comments and rows; the others in their comments, their summaries
+# and their rows.
 groups:
   - name: shred-indexer
     rules:
@@ -137,15 +139,16 @@ groups:
         annotations:
           summary: "The index builder has finished no pass and covered no new block for an hour while segments were being sealed, with its process up: it is hung or its thread is gone (both passes of a rebuild cover new blocks as they go, so a long rebuild is not this). Take a stack of the `index` container (or of the indexer with INDEX__ENABLED=true), then restart it: the index is derived, and the next start resumes what is missing. docs/operations.md section 10."
       # The history port answers `503 starting` until the service has opened the log: once the writer has opened it (after
-      # the start's import, under four minutes on the public endpoint) and the `index` process has made the store, the
-      # open itself takes about a second, and a failed one is tried again at most 60 s apart. `for: 15m` is that import
-      # and a retry with 10 minutes to spare, and it counts from the first scrape of the process, which already says 0, so
-      # a service that has not opened 15 minutes after its start pages and one that opens within them does not. The
-      # gauge is published only where `API__LISTEN` is set: an indexer with no history service has no series, and the rule
-      # does not fire for it. It resolves at the first scrape after the service opens, up to 60 s after the cause is
-      # repaired, with no window to empty. Limits: an import that takes longer than about 14 minutes pages with nothing
-      # wrong; an `index` process that is not running pages it as well on a volume with no store yet, which is right: the
-      # port answers 503.
+      # the start's import, under four minutes on the public endpoint) and the `index` process has made the store. The
+      # open itself took 0.9 s in the measured case (a log of 19,000 one-block segments beside a small index; what the
+      # index's size adds is not measured, docs/operations.md section 2), and a failed one is tried again at most 60 s
+      # apart. `for: 15m` is that import and a retry with 10 minutes to spare, and it counts from the first scrape of the
+      # process, which already says 0, so a service that has not opened 15 minutes after its start pages and one that
+      # opens within them does not. The gauge is published only where `API__LISTEN` is set: an indexer with no history
+      # service has no series, and the rule does not fire for it. It resolves at the first scrape after the service
+      # opens, up to 60 s after the cause is repaired, with no window to empty. Limits: an import that takes longer than
+      # about 14 minutes pages with nothing wrong; an `index` process that is not running pages it as well on a volume
+      # with no store yet, which is right: the port answers 503.
       - alert: HistoryNotServing
         expr: shred_indexer_history_serving == 0
         for: 15m

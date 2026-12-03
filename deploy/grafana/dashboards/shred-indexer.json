@@ -1241,7 +1241,7 @@
    "type": "timeseries",
    "title": "History refresh failures (5 m)",
    "id": 40,
-   "description": "Reopens of what the history service reads that failed in the last 5 minutes (it tries every 2 s, so a cause that stands is about 150): the service answers from the last good set, `head` stops and blocks sealed since are `not_covered`. HistoryRefreshFailing fires when failures span 5 minutes, held for 10.",
+   "description": "Reopens of what the history service reads that failed in the last 5 minutes (it tries every 2 s, so a cause that stands is about 150): the service answers from the last good set, `head` stops and blocks sealed since are `not_covered`. HistoryRefreshFailing fires when failures span 5 minutes and it has held for 10: a cause that stands pages 10 minutes after its first failure.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

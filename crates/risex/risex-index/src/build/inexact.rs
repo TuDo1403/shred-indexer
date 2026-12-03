@@ -23,7 +23,8 @@ use crate::{
 /// Replays the log inside its state ranges, the sealed part of them, and indexes what the reducer could not
 /// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
 /// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
-/// run already made state for.
+/// run already made state for. A range whose anchor another reducer wrote has no state to start from: it is set
+/// aside, and the ranges after it are built. Any other error of a range's state is returned after them.
 pub(in crate::build) fn index_inexact(
     index: &Index,
     log: &Path,

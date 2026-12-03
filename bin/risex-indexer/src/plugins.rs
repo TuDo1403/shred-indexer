@@ -110,8 +110,8 @@ pub const DELIST: Entry = Entry {
     replay_only: false,
 };
 
-/// The airdrop: one worker, which averages each user's balance of a token over the replay's range and writes the Merkle tree
-/// of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
+/// The airdrop: one worker, which averages each user's balance of a token over the replay's range and writes the
+/// Merkle tree of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
 pub const AIRDROP: Entry = Entry {
     name: <Airdrop as Plugin<Risex>>::NAME,
     options: |options| Airdrop::from_options(Some(options)).map(drop),
@@ -128,33 +128,14 @@ fn split(spec: &str) -> (&str, Option<&str>) {
         .map_or((spec, None), |(name, options)| (name, Some(options)))
 }
 
-/// `--plugin`'s parser: a name in [`TABLE`] with options its row accepts, which is returned as typed, for the
-/// row's `build`. A message that says what is wrong otherwise.
+/// `--plugin`'s parser for a replay: a name in [`TABLE`] with options its row accepts, which is returned as typed, for
+/// the row's `build`. A message that says what is wrong otherwise.
 pub fn parse(spec: &str) -> Result<String, String> {
-    let (name, options) = split(spec);
-    let Some(entry) = TABLE.iter().find(|entry| entry.name == name) else {
-        // `stale,max_age_s=5`: the options of a plugin follow its name after a `:`, and a comma ends the spec.
-        if let Some((head, _)) = name.split_once(',')
-            && TABLE.iter().any(|entry| entry.name == head)
-        {
-            return Err(format!(
-                "{name:?} is not a plugin: the options of {head} follow its name after a ':', as {head}:key=value"
-            ));
-        }
-        let names: Vec<_> = TABLE.iter().map(|entry| entry.name).collect();
-        return Err(format!(
-            "unknown plugin {name:?}: the plugins are {}",
-            names.join(", ")
-        ));
-    };
-    if let Some(options) = options {
-        (entry.options)(options)?;
-    }
-    Ok(spec.to_owned())
+    check(spec, false)
 }
 
 /// [`parse`] for a live run (`run`, `serve`): a plugin that runs in a replay only is refused, naming it, before its
-/// options are read.
+/// options are read, and the message for an unknown name lists the plugins a live run takes, not that one.
 pub fn parse_live(spec: &str) -> Result<String, String> {
     let (name, _) = split(spec);
     if TABLE
@@ -165,7 +146,32 @@ pub fn parse_live(spec: &str) -> Result<String, String> {
             "{name} is replay-only: run it with `shred-indexer replay --plugin {name}:...`, not live"
         ));
     }
-    parse(spec)
+    check(spec, true)
+}
+
+/// [`parse`] and [`parse_live`]: `live` leaves the replay-only rows out of the names a message offers.
+fn check(spec: &str, live: bool) -> Result<String, String> {
+    let (name, options) = split(spec);
+    let offered = || TABLE.iter().filter(|entry| !(live && entry.replay_only));
+    let Some(entry) = offered().find(|entry| entry.name == name) else {
+        // `stale,max_age_s=5`: the options of a plugin follow its name after a `:`, and a comma ends the spec.
+        if let Some((head, _)) = name.split_once(',')
+            && offered().any(|entry| entry.name == head)
+        {
+            return Err(format!(
+                "{name:?} is not a plugin: the options of {head} follow its name after a ':', as {head}:key=value"
+            ));
+        }
+        let names: Vec<_> = offered().map(|entry| entry.name).collect();
+        return Err(format!(
+            "unknown plugin {name:?}: the plugins are {}",
+            names.join(", ")
+        ));
+    };
+    if let Some(options) = options {
+        (entry.options)(options)?;
+    }
+    Ok(spec.to_owned())
 }
 
 /// `PLUGINS__ENABLED`'s text split into `--plugin` specs. Options hold commas (`drift:raise_bps=100,clear_bps=50`), so
@@ -281,7 +287,7 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Entry, FUNDING, RISK, build_from, enabled, parse, parse_list, plugins};
+    use super::{Entry, FUNDING, RISK, TABLE, build_from, enabled, parse, parse_list, plugins};
 
     /// A comma ends a plugin only where the next token is not `key=value`: a plugin's options hold commas.
     #[test]
@@ -482,6 +488,35 @@ mod tests {
         assert!(refused.contains("replay-only"), "{refused}");
         assert_eq!(super::parse_live("funding"), Ok("funding".to_owned()));
         assert_eq!(parse(spec), Ok(spec.to_owned()));
+    }
+
+    /// The names an unknown plugin's message offers are the ones its parser takes: a replay's include the replay-only
+    /// rows, a live run's (`run`, and `serve` through its list) leave them out.
+    #[test]
+    fn an_unknown_plugin_is_refused_with_the_names_its_parser_takes() {
+        let names = |live: bool| {
+            let offered = TABLE.iter().filter(|entry| !(live && entry.replay_only));
+            offered
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let replay = parse("nothing").unwrap_err();
+        assert!(
+            replay.ends_with(&format!("the plugins are {}", names(false))),
+            "{replay}"
+        );
+        assert!(replay.contains("airdrop"), "{replay}");
+        for live in [
+            super::parse_live("nothing").unwrap_err(),
+            parse_list("nothing").unwrap_err(),
+        ] {
+            assert!(
+                live.ends_with(&format!("the plugins are {}", names(true))),
+                "{live}"
+            );
+            assert!(!live.contains("airdrop"), "{live}");
+        }
     }
 
     #[test]

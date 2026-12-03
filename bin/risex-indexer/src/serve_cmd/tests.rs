@@ -357,12 +357,15 @@ fn a_plugin_that_is_unknown_or_given_options_is_refused_with_what_is_known() {
         ];
         Cli::try_parse_from(args).unwrap_err().to_string()
     };
-    // Every name of the table the parser reads, so a plugin dropped from the message fails here.
+    // Every live name of the table the parser reads, so a plugin dropped from the message, or a replay-only one
+    // listed in it, fails here.
     let names: Vec<_> = risex_indexer::plugins::TABLE
         .iter()
+        .filter(|entry| !entry.replay_only)
         .map(|entry| entry.name)
         .collect();
-    assert!(run("nothing").contains(&format!("the plugins are {}", names.join(", "))));
+    // The line ends there: clap's own text follows on the next line, and a name past the list would not match.
+    assert!(run("nothing").contains(&format!("the plugins are {}\n", names.join(", "))));
     assert!(run("risk:shards=2").contains("--shards"));
 }
 

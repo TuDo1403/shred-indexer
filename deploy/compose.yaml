@@ -24,6 +24,8 @@ services:
       FEED__SIZE_MB: ${RISEX_FEED_SIZE_MB:-64}
       # The builder is the `index` service below, a process of its own (docs/operations.md section 2).
       INDEX__ENABLED: ${INDEX__ENABLED:-false}
+      # Its port is the container side of the published `8080` below, which compose cannot take from this value: an
+      # `API__LISTEN` on another port needs that mapping changed with it, or the published port answers nothing.
       API__LISTEN: ${API__LISTEN:-0.0.0.0:8080}
       RECOVERY__REIMPORT: ${RECOVERY__REIMPORT:-false}
       RUST_LOG: ${RUST_LOG:-info}
@@ -33,6 +35,7 @@ services:
     # Published on this machine only: neither port has authentication.
     ports:
       - "127.0.0.1:${RISEX_METRICS_PORT:-9184}:9090"
+      # The container side is the port of `API__LISTEN` above (8080 unless it is set).
       - "127.0.0.1:${RISEX_API_PORT:-8080}:8080"
     healthcheck:
       # 200 is ok or starting (catching up); 503 is importing, parked (with the cause) or unhealthy.

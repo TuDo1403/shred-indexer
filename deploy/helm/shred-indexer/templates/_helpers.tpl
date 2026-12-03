@@ -32,3 +32,17 @@ values file leaves it out while the sidecar is on.
 {{- define "index_metrics_port" -}}
 {{- required "indexSidecar.metricsPort is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.indexSidecar.metricsPort -}}
 {{- end -}}
+
+{{/*
+Where the indexer keeps its data (`DATA__DIR`), for the three places that must agree with it: the indexer's volume mount,
+the `index` container's volume mount and its `--log`, which is this directory plus `/log`. The `env` entry of that name
+in the values file, which the owner keeps in argocd, is the one place it is written: there is no default and no key of
+its own here. Rendering fails with this message when a values file leaves it out. With a `--log` that is not the
+indexer's, the `index` container waits for ever for a log that is never opened (IndexStalled pages it), and a mount that
+is not `DATA__DIR` puts the state off the volume, lost at the pod's restart.
+*/}}
+{{- define "data_dir" -}}
+{{- $dir := "" -}}
+{{- range .Values.env }}{{ if eq .name "DATA__DIR" }}{{ $dir = .value }}{{ end }}{{ end -}}
+{{- required "env has no DATA__DIR entry: it is where the indexer writes, and the volume is mounted there; it belongs in values.mainnet.yaml, which the owner keeps in argocd" $dir -}}
+{{- end -}}

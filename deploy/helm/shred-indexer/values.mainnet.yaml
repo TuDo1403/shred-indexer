@@ -56,6 +56,8 @@ env:
 # that this replica serves `shreds`; if not, point it at the node that does.
 - name: RPC__WS_URL
   value: "ws://rise-ec2-nodes-replica-headless-svc.rise-mainnet-ec2-nodes.svc.cluster.local.:8546"
+# Where the indexer writes. The pod's two volume mounts and the `index` container's `--log` (this plus `/log`) read this
+# value (`data_dir` in templates/_helpers.tpl): change it here and the three follow.
 - name: DATA__DIR
   value: /data
 - name: LISTEN__METRICS

@@ -13,6 +13,9 @@ default: the in-process builder was not shown to leave the live loop alone). The
 counters (`index_*`, which `IndexFailing` and `IndexStalled` read) on 9091, `indexSidecar.metricsPort`; the indexer
 publishes none while it is the container that builds. The port is the values file's alone: the templates have no default
 for it, and with the sidecar on `helm template` fails with a message when a values file leaves it out.
+The data path is the values file's alone too: `DATA__DIR` in `env` is read by the indexer's volume mount, the `index`
+container's, and its `--log` (`<DATA__DIR>/log`), so that the builder never waits for a log the indexer does not write
+(`IndexStalled` pages that). The template fails with a message when `env` has no `DATA__DIR`.
 
 | Probe | Path | Why |
 |---|---|---|

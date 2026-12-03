@@ -95,19 +95,19 @@ spec:
           failureThreshold: 3
         volumeMounts:
         - name: data
-          mountPath: /data
+          mountPath: {{ include "data_dir" . }}
         {{- if .Values.feed.enabled }}
         - name: feed
           mountPath: /feed
         {{- end }}
       {{- if .Values.indexSidecar.enabled }}
       # The account index builder as a process of its own (INDEX__ENABLED is off by default: the in-process builder
-      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps /data/log/index,
+      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps <DATA__DIR>/log/index,
       # which the history service reads. Never beside INDEX__ENABLED=true: one writer of the store.
       - name: index
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
         imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
-        args: ["index", "--log", "/data/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
+        args: ["index", "--log", "{{ include "data_dir" . }}/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
         # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
         ports:
         - containerPort: {{ include "index_metrics_port" . }}
@@ -121,7 +121,7 @@ spec:
           value: info
         volumeMounts:
         - name: data
-          mountPath: /data
+          mountPath: {{ include "data_dir" . }}
       {{- end }}
       {{- if .Values.feed.enabled }}
       volumes:

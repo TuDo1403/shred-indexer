@@ -46,3 +46,15 @@ is not `DATA__DIR` puts the state off the volume, lost at the pod's restart.
 {{- range .Values.env }}{{ if eq .name "DATA__DIR" }}{{ $dir = .value }}{{ end }}{{ end -}}
 {{- required "env has no DATA__DIR entry: it is where the indexer writes, and the volume is mounted there; it belongs in values.mainnet.yaml, which the owner keeps in argocd" $dir -}}
 {{- end -}}
+
+{{/*
+How often and where the ServiceMonitor scrapes, for both endpoints: the values file's alone
+(`serviceMonitor.endpoint.interval` and `.path`, in values.mainnet.yaml, which the owner keeps in argocd), with no default
+here. Rendering fails with these messages when a values file leaves one out while there is a ServiceMonitor.
+*/}}
+{{- define "monitor_interval" -}}
+{{- required "serviceMonitor.endpoint.interval is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.serviceMonitor.endpoint.interval -}}
+{{- end -}}
+{{- define "monitor_path" -}}
+{{- required "serviceMonitor.endpoint.path is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.serviceMonitor.endpoint.path -}}
+{{- end -}}

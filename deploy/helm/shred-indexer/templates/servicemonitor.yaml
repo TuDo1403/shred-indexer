@@ -15,14 +15,14 @@ spec:
       {{- end }}
   endpoints:
   - port: {{ .Values.serviceMonitor.endpoint.portName | default "metric" }}
-    interval: {{ quote .Values.serviceMonitor.endpoint.interval | default "10s" }}
-    path: {{ .Values.serviceMonitor.endpoint.path | default "/metrics" }}
+    interval: {{ include "monitor_interval" . | quote }}
+    path: {{ include "monitor_path" . }}
     honorLabels: true
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container: index_passes_total, index_failures_total and index_covered_block, which IndexFailing and IndexStalled read.
   - port: index-metric
-    interval: {{ quote .Values.serviceMonitor.endpoint.interval | default "10s" }}
-    path: {{ .Values.serviceMonitor.endpoint.path | default "/metrics" }}
+    interval: {{ include "monitor_interval" . | quote }}
+    path: {{ include "monitor_path" . }}
     honorLabels: true
   {{- end }}
 {{- end }}

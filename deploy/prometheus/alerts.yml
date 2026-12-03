@@ -159,14 +159,16 @@ groups:
       # process, which already says 0, so a service that has not opened 15 minutes after its start pages and one that
       # opens within them does not. The gauge is published only where `API__LISTEN` is set: an indexer with no history
       # service has no series, and the rule does not fire for it. It resolves at the first scrape after the service
-      # opens, up to 60 s after the cause is repaired, with no window to empty. Limits: an import that takes longer than
+      # opens, up to 60 s after the cause is repaired, with no window to empty. A refresher thread that cannot start
+      # (the `error` line `the history service's refresher thread did not start: it stays down`) leaves the gauge at 0
+      # for good, so the rule pages and stays firing until the process restarts. Limits: an import that takes longer than
       # about 14 minutes pages with nothing wrong; an `index` process that is not running pages it as well on a volume
       # with no store yet, which is right: the port answers 503.
       - alert: HistoryNotServing
         expr: shred_indexer_history_serving == 0
         for: 15m
         annotations:
-          summary: "The account history service has not opened the log 15 minutes after the process started: its port answers `503 starting` to every request. The `warn` line `the history service cannot open the log yet; retrying` names the cause (a damaged sealed head or open file, or an `index/` it may not write to); without it the service is waiting for the writer to open the log or for the `index` process to make the store. docs/operations.md sections 10 and 16."
+          summary: "The account history service has not opened the log 15 minutes after the process started: its port answers `503 starting` to every request. The `warn` line `the history service cannot open the log yet; retrying` names the cause (a damaged sealed head or open file, or an `index/` it may not write to); the `error` line `the history service's refresher thread did not start: it stays down` says it opened and cannot refresh (restart the process: the port stays 503); without either line the service is waiting for the writer to open the log or for the `index` process to make the store. docs/operations.md sections 10 and 16."
       # The refresher reopens what the service reads every 2 s (`ApiConfig`'s default, which `serve` does not change), so a
       # cause that stands fails every one, 30 a minute, and the service goes on answering from the set of the last good
       # one: `head` stops, and blocks sealed since are `not_covered`. `increase[5m] > 0` is true from the first failure

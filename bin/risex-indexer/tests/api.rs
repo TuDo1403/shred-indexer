@@ -610,6 +610,18 @@ fn a_connection_cap_of_zero_is_refused() {
     zero_is_refused("--max-connections");
 }
 
+/// A page asks the index for one position more than it returns (`limit + 1`), which overflows at `usize::MAX`: the
+/// parser stops one below it, for the page's maximum and its default, so no request can reach the sum that overflows.
+#[test]
+fn a_page_size_that_overflows_a_read_is_refused() {
+    for flag in ["--page-max", "--page-default"] {
+        let parse = |n: usize| ApiArgs::try_parse_from(["api", "--log", "x", flag, &n.to_string()]);
+        let kind = parse(usize::MAX).unwrap_err().kind();
+        assert_eq!(kind, clap::error::ErrorKind::ValueValidation, "{flag}");
+        assert!(parse(usize::MAX - 1).is_ok(), "{flag}");
+    }
+}
+
 /// A default page above the maximum would answer every request that names no limit with the maximum and
 /// `limit_clamped: true`, for a limit the request never gave: the start is refused, before the log is opened.
 #[tokio::test]

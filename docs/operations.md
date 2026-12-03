@@ -264,7 +264,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `snapshot_failures_total` | a periodic snapshot write failed (an error or a panic of the write) |
 | `history_snapshot_failures_total` | a history snapshot write (`--history-every`, under `log/snapshots/`) failed (an error or a panic of the write) |
 | `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
-| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed` or `the newest anchor cannot be read` (a damaged one), a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
+| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed`, `the newest anchor cannot be read` (a damaged one) or `the anchors cannot be listed`, a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, 0 before the first tick |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at; the first two are the RISEx glue's gauges; all three are 0 before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
@@ -568,7 +568,7 @@ belongs to the reducer build that wrote it, so until then a state query replays 
 one reads: the range of such an anchor has no state for this build, and is not an error.** A state query in it answers `404 not_covered`
 at every point, also at one the index's history tables hold (their values are the old revision's, which this build does not stand
 behind), and `covered` and `/v1/status` do not list the range. So after a revision release, history before the release answers `not_covered`
-until its range is anchored again (below). The index builder, `risex-audit history snapshots` and `backfill --replay` decide it from the
+until its range is anchored again and its index rebuilt (below). The index builder, `risex-audit history snapshots` and `backfill --replay` decide it from the
 anchor's header, without looking into the range, say it once with one `warn` (`the range of this anchor is set aside: another reducer wrote
 it, ...`, one text for the three; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
 those as usual (the first start of the release imports the chain's state, which it registers as an anchor of the new revision, so the
@@ -578,8 +578,14 @@ names the stops it recorded meanwhile in that error), and a damaged newest ancho
 inexact pass's failure is. To have state in an
 old range again, import the chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
 `log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
-new snapshot with `risex-audit history anchor`, and run `risex-audit history snapshots`; or leave the range as it is, which costs
-nothing but its queries, and the history tables and `inex` for its blocks.
+new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve` and `index` stopped, remove `log/index`
+and start the builder again: it indexes the log from the start and replays the range's `inex` and history tables from the new anchor. That
+last step is needed and has no narrower form in the code: an anchor at the same block moves no range, so the builder keeps what it built from
+the old anchor (it drops `inex` and the history tables only when an anchor appears inside what they cover, or the builder version changes),
+and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept. The cost is the whole
+index again, event tables included: about an hour for each million sealed blocks (the one-time rebuild of a builder-version change,
+`docs/audit/2026-11-state-changes.md`, section 2), and the history port answers from what is rebuilt by then. Or leave the range as it is, which
+costs nothing but its queries, and the history tables and `inex` for its blocks.
 `backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It stops a range on all four causes the live run stops on (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation `--versions` (default `config/versions.toml`) does not list, a market grid the node does not store), so blocks behind an anchor added by hand stop at the block a live run would have stopped at (a block with several causes records the live run's choice among the undecodable log and the upgrade, the earliest transaction's; a reducer error is recorded before them, the grid after). It takes the live run's lock on the log directory (`log/LOCK`) as the history files are the live run's too, and is refused while a run holds it; it refuses a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`) before it takes any lock, as the locks would make the directory; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.
 
 **`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),

@@ -598,8 +598,9 @@ tests:
     interval: 1m
     input_series:
       # A healthy builder (a pass and a covered block a minute) until minute 69; it restarts at minute 70 and hangs: the
-      # covered block is back at 0 and the counters are reset to 0, and neither moves again. The window holds the drop and
-      # the reset until minute 129, and `for:` is met 15 minutes after that.
+      # covered block is back at 0 and the counters are reset to 0, and neither moves again. The window holds the drop
+      # through minute 129 and the reset (the counter's increase, with the value before it added back) through minute 128,
+      # a minute less: the rule is true from minute 130, and `for:` is met 15 minutes after that.
       - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
         values: '0+1x69 0x130'
       - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
@@ -607,9 +608,6 @@ tests:
       - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
         values: '0+1x200'
     alert_rule_test:
-      - eval_time: 129m
-        alertname: IndexStalled
-        exp_alerts: []
       - eval_time: 144m
         alertname: IndexStalled
         exp_alerts: []

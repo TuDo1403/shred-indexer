@@ -350,6 +350,31 @@ mod tests {
         assert_eq!(without_try("damaged head"), "damaged head");
     }
 
+    /// The error `risex-index` really gives for an `index/` the process may not write to, twice: it names a new
+    /// secondary store at each try, and `without_try` makes the two one. A rename of that store's directory in
+    /// `risex-index` that `without_try` does not know fails here, not in a deployment whose volume has another owner.
+    #[test]
+    fn the_real_error_of_an_unwritable_index_is_the_same_at_every_try() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(INDEX_DIR);
+        drop(Index::open(&store).unwrap());
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let tries: Vec<_> = (0..2).map(|_| Index::open_read_only(&store)).collect();
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A process that may write anywhere (root) opens it: nothing to compare.
+        let [Err(first), Err(second)] = <[_; 2]>::try_from(tries).unwrap() else {
+            return;
+        };
+        let (first, second) = (first.to_string(), second.to_string());
+        assert_ne!(first, second, "each try names its own store");
+        assert_eq!(
+            without_try(&first),
+            without_try(&second),
+            "{first} / {second}"
+        );
+    }
+
     /// [`without_try`] where it is used: five tries that fail alike are one report, and the change to another failure
     /// is a second.
     #[tokio::test(start_paused = true)]

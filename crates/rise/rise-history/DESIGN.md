@@ -34,7 +34,7 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
   names (or the anchor) to the range's end, calling `check` after every block, writing its own snapshot at every multiple it
   passes (over one of unknown origin) and moving the marker. A reducer error or a failed check records a stop and writes nothing
   at or past it; the fill goes on to the next range, and past one whose anchor another reducer wrote (a warning; damage is returned
-  after the rest). `Abort` (a check that could not be made) ends the fill with an error carrying the stops so far, and records nothing.
+  after the rest, with the stops). `Abort` (a check that could not be made) ends the fill with an error carrying the stops so far, and records nothing.
 
 ## Invariants
 

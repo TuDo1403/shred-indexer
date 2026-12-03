@@ -3,14 +3,20 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Barrier},
+    thread::JoinHandle,
+    time::Duration,
+};
 
 use alloy::primitives::B256;
 use common::{
     ALICE, ALICE_ID, ANCHOR, BIG, BOB, BOB_ID, CAROL, Fixture, H1, H2, H3, OPEN, S1, S2, TOKEN,
     alice_all, amount, build_index, ids, seal_blocks, tx_hash,
 };
-use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Replay, Source, parse_cursor};
+use risex_api::{
+    AccountId, ApiError, Limits, Page, PageQuery, Point, Replay, Source, TxOut, parse_cursor,
+};
 use risex_index::{BUILDER_VERSION, Index, Pos, Table};
 use risex_state::reduce::Inexact;
 
@@ -864,6 +870,28 @@ fn a_held_permit_makes_a_replay_busy_and_a_decompression_wait_until_the_request_
     assert!(source.account_txs(ALICE_USER, oldest(5)).is_ok());
 }
 
+/// Asks `account_txs` of Alice on a thread, while the caller holds every permit for heavy work, so that the request
+/// waits for one. The thread passes a barrier first, so it is running, and the request has 200 ms after it to reach its
+/// wait. The source counts no waiters, so a host that holds the thread longer than that lets the caller's change
+/// come before the request has planned, and the test then passes without having shown the request meet the change: the
+/// request is answered either way, and this cannot tell the two apart.
+fn request_waiting(
+    source: &Arc<Source>,
+    q: PageQuery,
+) -> JoinHandle<Result<Page<TxOut>, ApiError>> {
+    let barrier = Arc::new(Barrier::new(2));
+    let waiting = {
+        let (source, barrier) = (Arc::clone(source), Arc::clone(&barrier));
+        std::thread::spawn(move || {
+            barrier.wait();
+            source.account_txs(ALICE_USER, q)
+        })
+    };
+    barrier.wait();
+    std::thread::sleep(Duration::from_millis(200));
+    waiting
+}
+
 #[test]
 fn a_decompression_that_waits_gets_the_permit_when_it_comes_back() {
     let f = Fixture::new(false);
@@ -873,11 +901,7 @@ fn a_decompression_that_waits_gets_the_permit_when_it_comes_back() {
         ..Limits::default()
     }));
     let held = source.try_heavy().unwrap();
-    let waiting = {
-        let source = std::sync::Arc::clone(&source);
-        std::thread::spawn(move || source.account_txs(ALICE_USER, oldest(5)))
-    };
-    std::thread::sleep(Duration::from_millis(200));
+    let waiting = request_waiting(&source, oldest(5));
     drop(held);
     assert!(waiting.join().unwrap().is_ok());
 }
@@ -921,11 +945,7 @@ fn a_request_whose_set_was_replaced_by_one_listed_before_the_seal_still_answers(
         ..Limits::default()
     }));
     let held = source.try_heavy().unwrap();
-    let waiting = {
-        let source = std::sync::Arc::clone(&source);
-        std::thread::spawn(move || source.account_txs(ALICE_USER, oldest(60)))
-    };
-    std::thread::sleep(Duration::from_millis(200));
+    let waiting = request_waiting(&source, oldest(60));
     source.refresh().unwrap();
     f.seal_open();
     build_index(f.path());
@@ -946,11 +966,7 @@ fn a_request_that_planned_under_coverage_an_index_drop_took_still_answers() {
         ..Limits::default()
     }));
     let held = source.try_heavy().unwrap();
-    let waiting = {
-        let source = std::sync::Arc::clone(&source);
-        std::thread::spawn(move || source.account_txs(ALICE_USER, newest(3)))
-    };
-    std::thread::sleep(Duration::from_millis(200));
+    let waiting = request_waiting(&source, newest(3));
     let newer = Index::open_versioned(&f.path().join("index"), BUILDER_VERSION + 1).unwrap();
     assert!(newer.drop_stale().unwrap());
     drop(newer);
@@ -972,11 +988,7 @@ fn a_request_still_answers_when_the_set_in_use_lists_another_change_but_not_the_
         ..Limits::default()
     }));
     let held = source.try_heavy().unwrap();
-    let waiting = {
-        let source = std::sync::Arc::clone(&source);
-        std::thread::spawn(move || source.account_txs(ALICE_USER, newest(3)))
-    };
-    std::thread::sleep(Duration::from_millis(200));
+    let waiting = request_waiting(&source, newest(3));
     seal_blocks(f.path(), 91, 100, false);
     source.refresh().unwrap();
     f.seal_open();

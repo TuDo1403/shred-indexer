@@ -122,9 +122,14 @@ spec:
         resources:
           {{- toYaml . | nindent 10 }}
         {{- end }}
+        # The log filter is the values file's `env` entry of that name, as the indexer's is (the other entries are the
+        # indexer's alone).
         env:
-        - name: RUST_LOG
-          value: info
+        {{- range .Values.env }}
+        {{- if eq .name "RUST_LOG" }}
+        {{- include "envvar_inject" (dict "env" (list .)) | indent 8 }}
+        {{- end }}
+        {{- end }}
         volumeMounts:
         - name: data
           mountPath: {{ include "data_dir" . }}

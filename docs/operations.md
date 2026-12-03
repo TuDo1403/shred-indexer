@@ -521,8 +521,9 @@ It works with the indexer and the index builder (`shred-indexer index`) running,
 cannot start beside an `index/` it may not write to: `shred-indexer api` exits 1 at once and never listens, printing
 `While mkdir if missing: …/index/secondary-<pid>-0` and then `Permission denied` for a directory without write permission
 (observed with `chmod a-w`) or `Read-only file system` for a read-only mount (observed on a read-only APFS volume), and in
-`serve` the history port stays `503 starting`, logging at `warn` at each try `the history service cannot open the log yet;
-retrying, up to 60 s apart` with that error. Give it a copy of the log directory. Design: `crates/risex/risex-api/DESIGN.md`.
+`serve` the history port stays `503 starting`, logging at `warn` `the history service cannot open the log yet; retrying, up to
+60 s apart` with that error, once: a try that fails as the last did, but for the number in the name of the store it made
+(`secondary-<pid>-<n>`), is not said again. Give it a copy of the log directory. Design: `crates/risex/risex-api/DESIGN.md`.
 
 Inside `serve` the port is bound at the start and answers `503 starting` (any path, `Retry-After: 5`) until the service has
 opened the log. That waits for the writer to open it (an import takes up to four minutes on the public endpoint) and for the

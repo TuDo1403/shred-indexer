@@ -157,10 +157,27 @@ const FIRST_WAIT: Duration = Duration::from_millis(500);
 /// failed.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
+/// `error` without the name of the secondary store a try made, `secondary-<pid>-<n>` (`risex-index`'s `secondary_dir`):
+/// `n` counts the tries, so the same failure to make that directory (an `index/` the process may not write to) names a
+/// new one at each, and would read as a new failure each time.
+fn without_try(error: &str) -> String {
+    const NAME: &str = "secondary-";
+    let (mut kind, mut rest) = (String::new(), error);
+    while let Some(at) = rest.find(NAME) {
+        kind.push_str(&rest[..at]);
+        let after = &rest[at + NAME.len()..];
+        let name = after.find(|c: char| !(c.is_ascii_digit() || c == '-'));
+        rest = &after[name.unwrap_or(after.len())..];
+    }
+    kind.push_str(rest);
+    kind
+}
+
 /// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.
-/// After a failure the wait doubles up to [`LONGEST_WAIT`]. `report` gets the error when it is a different one than the
-/// last (an operator needs the first failure and each change, not a line every retry). A look at a log that is not
-/// ready starts both again: nothing was listed then, and what fails next is a new failure.
+/// After a failure the wait doubles up to [`LONGEST_WAIT`]. `report` gets the error when it is of a different kind than
+/// the last, which is the error without the name of the store the try made ([`without_try`]): an operator needs the
+/// first failure and each change, not a line every retry. A look at a log that is not ready starts both again: nothing
+/// was listed then, and what fails next is a new failure.
 async fn retry_open<T: Send + 'static>(
     ready: impl Fn() -> bool,
     open: impl Fn() -> Result<T, String> + Clone + Send + 'static,
@@ -176,9 +193,10 @@ async fn retry_open<T: Send + 'static>(
                 // The open panicked (its `JoinError` text has the task's id, which would differ at each retry).
                 Err(_) => "the open panicked".to_owned(),
             };
-            if last.as_ref() != Some(&error) {
+            let kind = without_try(&error);
+            if last.as_ref() != Some(&kind) {
                 report(&error);
-                last = Some(error);
+                last = Some(kind);
             }
             let delay = wait;
             wait = (wait * 2).min(LONGEST_WAIT);
@@ -315,6 +333,50 @@ mod tests {
         assert_eq!(
             *reported.lock().unwrap(),
             ["damaged head", "damaged open file"]
+        );
+    }
+
+    /// The open of an `index/` the process may not write to fails naming a new `secondary-<pid>-<n>` at each try: it is
+    /// one failure, reported once; a different one after it is reported too.
+    #[test]
+    fn a_failure_that_names_a_new_secondary_store_at_each_try_is_reported_once() {
+        let denied = |n: u32| {
+            format!(
+                "IO error: While mkdir if missing: /data/log/index/secondary-7-{n}: Permission denied"
+            )
+        };
+        assert_eq!(without_try(&denied(0)), without_try(&denied(41)));
+        assert_ne!(without_try(&denied(0)), without_try("damaged head"));
+        assert_eq!(without_try("damaged head"), "damaged head");
+    }
+
+    /// [`without_try`] where it is used: five tries that fail alike are one report, and the change to another failure
+    /// is a second.
+    #[tokio::test(start_paused = true)]
+    async fn tries_that_fail_alike_but_for_the_name_of_their_store_are_one_report() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let reported = Said::default();
+        let (stop, mut stopped) = watch::channel(false);
+        let (report, count) = (recorder(&reported), Arc::clone(&calls));
+        let open = move || -> Result<(), String> {
+            match count.fetch_add(1, Ordering::Relaxed) {
+                n @ 0..5 => Err(format!("mkdir /data/log/index/secondary-7-{n}: denied")),
+                _ => Err("damaged head".to_owned()),
+            }
+        };
+        let task =
+            tokio::spawn(async move { retry_open(|| true, open, report, &mut stopped).await });
+        // Opens at 0, 0.5, 1.5, 3.5, 7.5 and 15.5 s: the sixth is the other failure.
+        tokio::time::sleep(Duration::from_secs(16)).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 6);
+        let _ = stop.send(true);
+        assert!(task.await.unwrap().is_none());
+        assert_eq!(
+            *reported.lock().unwrap(),
+            [
+                "mkdir /data/log/index/secondary-7-0: denied",
+                "damaged head"
+            ]
         );
     }
 

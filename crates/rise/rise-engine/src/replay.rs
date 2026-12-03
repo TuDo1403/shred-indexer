@@ -179,8 +179,10 @@ fn covered<D: Dapp>(
 ) -> eyre::Result<rise_history::StateAt<D::State>> {
     let held = reader.coverage_of(labels);
     let refuse = |why: String| {
+        // A range whose anchor another reducer wrote holds no state for this build: its refusal is `why`, not a hold.
         let state: Vec<_> = history
-            .state_ranges()
+            .held_and_set_aside()
+            .0
             .iter()
             .map(|range| (range.anchor, range.last))
             .collect();

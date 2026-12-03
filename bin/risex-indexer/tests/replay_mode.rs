@@ -169,6 +169,27 @@ fn log_with_stops(stops: &str) -> tempfile::TempDir {
     log
 }
 
+/// A range whose anchor another reducer wrote has no state for this build: a window in it is refused with the anchor's
+/// reducer error, and the refusal does not list that range as one the state is held for.
+#[test]
+fn a_window_in_a_range_set_aside_is_refused_without_listing_it_as_held() {
+    let log = log_with_stops(r#"{"stops":[]}"#);
+    let anchor = log.path().join(format!("anchors/{}.snap", FIRST - 1));
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    let hash = alloy::primitives::B256::ZERO;
+    rise_store::write(&anchor, old, 4153, FIRST - 1, hash, 1_000, &0u64).unwrap();
+    let out = tempfile::tempdir().unwrap().path().join("out");
+    let plugins = monitor_options().plugins().unwrap();
+    let error = run_range::<Risex>(log.path(), LABELS, FIRST + 5, FIRST + 9, plugins, &out)
+        .err()
+        .expect("a window in a set-aside range is refused")
+        .to_string();
+    assert!(error.contains("not wholly covered"), "{error}");
+    assert!(error.contains(old), "{error}");
+    assert!(error.ends_with("state is held for blocks none)"), "{error}");
+    assert!(!out.exists(), "a refused range wrote under --out");
+}
+
 /// A stop is a block the state could not be carried through: a range with one in `from - 1..=to` is refused,
 /// naming it, before any block runs; one that ends before it is replayed.
 #[test]

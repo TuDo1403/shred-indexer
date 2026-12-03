@@ -457,7 +457,7 @@ impl<D: Dapp> History<D> {
     /// started from. With `upto`, the state after the stored transactions of `target` up to that index: the
     /// replay starts below `target`, goes on through it in the same pass over the log, and the state before
     /// `target` is the one it keeps for the next query.
-    fn reach(
+    fn replay_to(
         &self,
         range: StateRange,
         target: u64,
@@ -530,7 +530,7 @@ impl<D: Dapp> History<D> {
         tx_index: Option<u32>,
     ) -> Result<StateAt<D::State>, HistoryError> {
         let range = self.range_for(block, tx_index)?;
-        let (end, from) = self.reach(range, block, tx_index)?;
+        let (end, from) = self.replay_to(range, block, tx_index)?;
         Ok(StateAt {
             state: end.state,
             chain_id: end.chain_id,

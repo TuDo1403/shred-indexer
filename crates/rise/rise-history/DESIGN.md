@@ -25,7 +25,7 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 - **`state_at(block, tx)`**: `range_of` picks the last range with an anchor at or before the block (else `NoState`
   saying why). `start_for` takes the newest cached state in `[anchor, target]`, then a newer readable snapshot
   (one missing, damaged, of another block or of another build, which its header says, is skipped; the other builds'
-  count is one warning), else the anchor (`read_compatible`, its header's block checked first). `reach` replays to
+  count is one warning), else the anchor (`read_compatible`, its header's block checked first). `replay_to` replays to
   the end of the target block in one pass and caches it (8 states, tens of MB each; why 8 is not recorded). With a
   transaction index it applies the last block up to `upto` in that pass and caches the state of `block - 1`.
 - **Filling snapshots**: for each range, the multiples of `every` past the anchor with no snapshot whose header names this build

@@ -3,6 +3,9 @@
 # docs/operations.md lists per rule. ReimportedAfterStop is a notice on an event that is over by the time it fires, so a
 # `for:` would filter nothing. The `summary` says what to do first.
 #
+# The timings stated in a rule's comment are tested in alerts.test.yml, beside this file, which scripts/check-alerts.sh
+# runs in CI: a rule changed without its scenario fails there.
+#
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
 # ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for
 # HistoryRefreshFailing; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for

@@ -11,15 +11,16 @@
 //! | some | | none | [`Begin::Resume`] |
 //! | some | | some, re-import off or the budget spent | [`Begin::Park`] |
 //! | some | | some, re-import on and the budget has room | [`Begin::ReimportAfter`] |
-//! | none, refused: another reducer's or config's | anything in it | | [`Begin::Reimport`], whatever the policy |
+//! | none, refused (no damage): another reducer's or config's | anything in it | | [`Begin::Reimport`], any policy |
 //!
 //! The last row is no table row of [`begin`]: `serve` makes it from what finding the state failed on or what the
 //! app's check refused (a state of another reducer's or another config's is not damage, and nothing about it needs a
 //! person), and it costs no budget and needs no policy, since an import of this build's reducer under this config
 //! cannot meet it again.
 //!
-//! A damaged log is not a row: with no own snapshot that reads and fits to start from instead, finding the state fails,
-//! and the failure is the start's.
+//! Damage is not a row: a damaged log with no own snapshot that reads and fits to start from instead, or an own
+//! snapshot that is there and cannot be read, finding the state fails (also beside a refusal), and the failure is the
+//! start's: `serve` parks with it and imports nothing.
 
 use std::{
     io,

@@ -132,9 +132,16 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
             .spawn()
             .unwrap(),
     );
-    // The handler is installed a moment after the process starts; a signal before it would end the process
-    // by default, which is not what is under test.
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    // `serve` installs its signal handler and then takes the snapshot's lock, so the lock file is there once a signal
+    // would be caught; one before it would end the process by default, which is not what is under test. A deadline and
+    // not a fixed wait: a host under load may start the child late.
+    let lock = data.path().join("state.snap.lock");
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !lock.exists() {
+        assert!(child.try_wait().unwrap().is_none(), "ended by itself");
+        assert!(std::time::Instant::now() < by, "never took its lock");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(child.try_wait().unwrap().is_none(), "ended by itself");
     Command::new("kill")
         .args(["-TERM", &child.id().to_string()])

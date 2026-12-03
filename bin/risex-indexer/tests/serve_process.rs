@@ -266,7 +266,10 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 }
 
 /// The builder is a thread of the process: a segment sealed while the process serves is indexed, and what it did
-/// is counted.
+/// is counted. The 100 ms before the first two checks is the time the thread has to look at the empty directory, and
+/// nothing here tells that it has: a thread that starts later leaves "nothing created, no pass" unproven by this test
+/// (`builder::tests::a_standing_builder_makes_no_pass_and_no_store_until_the_log_is_open` proves it, by waiting for
+/// the thread's own line). The rest is waited for, and holds whenever the thread runs.
 #[test]
 fn the_builder_indexes_a_segment_sealed_while_serving() {
     let dir = tempfile::tempdir().unwrap();

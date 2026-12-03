@@ -156,9 +156,10 @@ groups:
       # or a new pod IP) is judged on the samples it has: a hang or a wait from the start pages about 16 minutes after its
       # first scrape, not after an hour, and a healthy, rebuilding or failing one does not, since its covered block
       # moves, it counts a pass or it counts a failure within minutes. A restart that keeps its series (compose's fixed
-      # target) is held quiet for the hour by the covered block's drop to 0, and for a minute less by the counters' reset
-      # (`increase()` adds the value before a reset back, so the passes clause holds until the window's first sample is
-      # the last one before it), and pages 1 h 15 m after it. Limits: `index --idle` above about 4,500 s
+      # target) is held quiet for the hour by the covered block's drop to 0, and for one sample less (one scrape in
+      # compose) by the counters' reset (`increase()` adds the value before a reset back, so the passes clause holds until
+      # the window's first sample is the last one before it), and pages 1 h 15 m after it. Limits: `index --idle` above
+      # about 4,500 s
       # (the window and the 15 minutes) pages a healthy builder, since it makes one pass in that time (compose and helm use
       # 60 s); a builder that stops for less than the window is not seen; a hang while no segment is sealed is not seen
       # until one is; an event pass over a backfill below the index's coverage moves no gauge (the covered block stays the

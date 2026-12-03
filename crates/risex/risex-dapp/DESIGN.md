@@ -1,7 +1,7 @@
 # risex-dapp: design
 
-The step the service, the audit tool and the gate run over a transaction (`risex-index` and `risex-api` open its
-`history`). `Risex` puts a `State` behind `rise_plugin::Dapp`, the engine's reducer (and so behind `rise_order::Apply`,
+The step the service, the audit tool, the gate and `risex-index`'s inexact pass run over a transaction (`risex-index`
+and `risex-api` open its `history`). `Risex` puts a `State` behind `rise_plugin::Dapp`, the engine's reducer (and so behind `rise_order::Apply`,
 which every `Dapp` has), applies each transaction's logs and keeps capped rows of what went wrong. `Exact` settles the
 marks `Risex` raised from the storage words a shred lists (or the node returns at a block). `write_jsonl` writes the
 rows. It is a library so that `bin/risex-audit` can run the same reducer over recorded data without linking the

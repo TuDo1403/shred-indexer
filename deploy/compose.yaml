@@ -124,9 +124,10 @@ services:
 volumes:
   state:
     # Set it in the env file, and name no other environment's volume: a snapshot is of one chain only. It has no `:?`
-    # because docs/operations.md runs `logs` and `restart` without the env file. With none, `docker compose up --dry-run
-    # --no-build` stops at this volume with `invalid volume name or ID: value is empty`, before any container; `config`
-    # still renders it (`state: {}`) and the feed's as `-feed`, which `docker volume create -- -feed` refuses.
+    # because docs/operations.md runs `logs` and `restart` without the env file. With none, on Compose v5.5.0 (the one
+    # probed) `docker compose up --dry-run --no-build` stops at this volume with `invalid volume name or ID: value is
+    # empty`, before any container; `config` still renders it (`state: {}`) and the feed's as `-feed`, which
+    # `docker volume create -- -feed` refuses (Docker 29.8.2).
     name: ${RISEX_VOLUME}
   # Memory, not disk: the ring is rewritten at the indexer's pace and nothing in it must outlive a stop. The size
   # is a ceiling, not a reservation (it takes memory for what is written); it bounds --feed-size. Owned by the

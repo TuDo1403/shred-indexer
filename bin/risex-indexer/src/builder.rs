@@ -128,8 +128,9 @@ fn build_pass(
         Some(index) => index,
         None => index.insert(Index::open(&log.join(INDEX_DIR))?),
     };
-    // A rebuild's inexact pass can take an hour: the gauge follows it batch by batch. A coverage error here
-    // is ignored, since the pass's own result reports failures.
+    // A rebuild can take an hour: the event pass calls this after each range it indexes and the inexact pass after
+    // each batch it writes, so the gauge follows both. A coverage error here is ignored, since the pass's own result
+    // reports failures.
     let mut progress = |index: &Index| {
         if let Some(&(_, last)) = index
             .coverage(Table::Txh)

@@ -512,7 +512,8 @@ fn long_log(dir: &Path, owners: &[(u64, u32)]) {
     anchor(dir, 100);
 }
 
-/// A once-through build of `dir` on the open store `index`, calling `progress` after each `inex` batch.
+/// A once-through build of `dir` on the open store `index`, calling `progress` after each range the event pass indexes
+/// and after each `inex` batch.
 fn run_with(
     index: &Index,
     dir: &Path,

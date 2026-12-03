@@ -8,7 +8,7 @@ use eyre::bail;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::{DEFAULT_VERSIONS, Versions};
-use risex_indexer::node::RpcNode;
+use risex_indexer::{node::RpcNode, waiting::LONGEST_INTERVAL};
 use url::Url;
 
 use crate::{emit_report, provider_of, signals};
@@ -48,8 +48,8 @@ pub(crate) struct BackfillArgs {
     /// pass that wrote nothing, until SIGTERM.
     #[arg(long)]
     once: bool,
-    /// Seconds a standing backfill waits after a pass that wrote nothing; at least 1.
-    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+    /// Seconds a standing backfill waits after a pass that wrote nothing; from 1 to 86,400 (a day).
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]
@@ -174,6 +174,22 @@ mod tests {
             );
             assert!(parse("1").is_ok());
         }
+    }
+
+    /// A standing backfill that waits more than a day between its lists is no setting anyone means: `index --idle`
+    /// stops at a day, and so does this. The clock can count more (`tokio`'s sleep takes any period), so this is input
+    /// validation, not a guard against a panic.
+    #[test]
+    fn an_idle_past_a_day_is_refused() {
+        let parse = |idle| Cli::try_parse_from(WORDS.split(' ').chain(["--idle", idle]));
+        for refused in ["86401", "18446744073709551615"] {
+            assert_eq!(
+                parse(refused).unwrap_err().kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{refused}"
+            );
+        }
+        assert!(parse("86400").is_ok());
     }
 
     /// A floor above the ceiling fetches nothing and exits 0: refused at the start, before the lock is taken.

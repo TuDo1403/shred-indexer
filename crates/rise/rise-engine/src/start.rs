@@ -153,7 +153,8 @@ pub fn reach<D: Dapp>(
 ///
 /// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another label is not
 /// replayed. `remedy` says what a person does when there is no state to start from and the log cannot give one, as the
-/// end of the message that says so.
+/// end of the message that says so; it is given the log's last state block (the end of its last range) when the log
+/// opened, and is asked only for that message.
 ///
 /// No state is refused for the config it was imported under: that is [`locate`]'s check, which a live start passes.
 /// This is for a caller that has made the state itself, or means to take whatever is there.
@@ -161,7 +162,7 @@ pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
-    remedy: &str,
+    remedy: impl Fn(Option<u64>) -> String,
 ) -> eyre::Result<Option<Start<D::State>>> {
     locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|(start, _)| start)
 }
@@ -280,7 +281,7 @@ pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
-    remedy: &str,
+    remedy: impl Fn(Option<u64>) -> String,
     fits: impl Fn(&D::State) -> Result<(), String>,
 ) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
@@ -366,11 +367,11 @@ pub fn locate<D: Dapp>(
     } else if let Some(at) = reached {
         if let Err(why) = fits(&at.state) {
             let refused = refused_by_config(false, at.block, why);
-            return without_a_state(other.or(Some(refused)), unreadable, failed, remedy);
+            return without_a_state(other.or(Some(refused)), unreadable, failed, &remedy(reach));
         }
         from_history::<D>(at)
     } else {
-        return without_a_state(other, unreadable, failed, remedy);
+        return without_a_state(other, unreadable, failed, &remedy(reach));
     };
     info!(
         from = %start.from,

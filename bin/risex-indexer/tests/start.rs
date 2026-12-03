@@ -1152,3 +1152,55 @@ fn an_unreadable_snapshot_beside_a_refused_log_state_is_named_and_not_imported_o
     );
     assert_eq!(fs::read(&own).unwrap(), b"junk");
 }
+
+/// Every error the start ends in, with a refusal among its reasons, names the block to import after when a log is
+/// given. The block `run` names, read from the message.
+const AFTER_120: &str = "risex-audit bootstrap` after block 120 and give it";
+
+/// An unreadable snapshot beside a log whose state the config refuses.
+#[test]
+fn an_unreadable_snapshot_beside_a_refused_log_names_the_block_to_import_after() {
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let log = history();
+    let own = log.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let message = said(&locate(Some(&own), Some(log.path()), &listed).unwrap_err());
+    assert!(message.contains(AFTER_120), "{message}");
+}
+
+/// An unreadable snapshot beside an anchor another reducer wrote.
+#[test]
+fn an_unreadable_snapshot_beside_another_reducers_anchor_names_the_block_to_import_after() {
+    let log = history();
+    let b = block(100);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    let anchor = log.path().join("anchors").join("100.snap");
+    rise_store::write(&anchor, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let own = log.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let message = said(&locate(Some(&own), Some(log.path()), &imported_config()).unwrap_err());
+    assert!(message.contains(AFTER_120), "{message}");
+}
+
+/// A refused snapshot beside a log whose anchor is damaged: the log opens, so its last block is known. With no log
+/// there is no block to name.
+#[test]
+fn a_refusal_beside_a_log_that_cannot_give_a_state_names_the_block_to_import_after() {
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let log = history();
+    fs::write(log.path().join("anchors").join("100.snap"), b"damaged").unwrap();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 115, &state());
+    let message = said(&locate(Some(&own), Some(log.path()), &listed).unwrap_err());
+    assert!(
+        message.contains("the log:") && message.contains(AFTER_120),
+        "{message}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let message = said(&locate(Some(&own), None, &listed).unwrap_err());
+    assert!(!message.contains("after block"), "{message}");
+}

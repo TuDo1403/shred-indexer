@@ -317,7 +317,7 @@ async fn decide<E: Engine>(
     let (found, unusable) = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
-            locate::<E::Dapp>(Some(&own), Some(&log), labels, remedy, fits)
+            locate::<E::Dapp>(Some(&own), Some(&log), labels, |_| remedy.to_owned(), fits)
         })
         .await
         .wrap_err("choosing the starting state")??

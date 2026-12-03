@@ -46,7 +46,7 @@ pub(crate) fn refused_to_start_from(refused: Unusable, reach: Option<u64>) -> ey
 /// beside it. Its one caller outside the tests is [`crate::import::save_and_start`], which reads back the snapshot it
 /// has just written from the state the import made under the config, and requires that it is the start.
 pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
-    rise_engine::start::find_start::<Risex>(own, log, LABELS, &remedy(None))
+    rise_engine::start::find_start::<Risex>(own, log, LABELS, remedy)
 }
 
 /// [`rise_engine::start::reach`] for RISEx: the last block the log in `log` gives a state at.
@@ -62,7 +62,5 @@ pub fn locate(
     log: Option<&Path>,
     emitters: &Emitters,
 ) -> eyre::Result<Located> {
-    rise_engine::start::locate::<Risex>(own, log, LABELS, &remedy(None), |state| {
-        emitters.fits(state)
-    })
+    rise_engine::start::locate::<Risex>(own, log, LABELS, remedy, |state| emitters.fits(state))
 }

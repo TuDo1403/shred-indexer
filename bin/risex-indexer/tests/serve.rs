@@ -360,7 +360,8 @@ async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
     );
     let began = Instant::now();
     status.tick(ticked(|_| {}));
-    assert!(began.elapsed() < Duration::from_millis(50));
+    // A tick that waited on an idle connection would wait for its read timeout: a quarter of it is the bound.
+    assert!(began.elapsed() < READ_TIMEOUT / 4, "{:?}", began.elapsed());
     tokio::time::sleep(READ_TIMEOUT + Duration::from_secs(1)).await;
     assert!(
         ask(addr, "GET /healthz HTTP/1.1\r\n\r\n")

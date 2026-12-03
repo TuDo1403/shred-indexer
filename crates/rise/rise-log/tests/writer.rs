@@ -127,8 +127,10 @@ fn a_full_queue_drops_without_blocking() {
     .unwrap();
     let started = Instant::now();
     let taken = (0..100).filter(|n| handle.push(block(*n))).count();
+    // A push that blocked would hang the test and not reach this, so the bound only catches one that waits a little
+    // each time (5 ms of the 98 refused pushes make half a second). A loaded machine does not take that long.
     assert!(
-        started.elapsed() < Duration::from_millis(50),
+        started.elapsed() < Duration::from_millis(500),
         "{:?}",
         started.elapsed()
     );

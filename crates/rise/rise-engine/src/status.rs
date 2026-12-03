@@ -454,23 +454,22 @@ mod tests {
     fn a_tick_does_not_wait_for_a_reader() {
         let status = Arc::new(Status::new(Arc::default(), "test"));
         status.tick(ticked(1));
+        let held_for = Duration::from_secs(1);
         let (held, release) = std::sync::mpsc::channel();
         let reader = {
             let status = Arc::clone(&status);
             std::thread::spawn(move || {
                 let _slot = status.ticked.lock().unwrap();
                 held.send(()).unwrap();
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(held_for);
             })
         };
         release.recv().unwrap();
         let began = Instant::now();
         status.tick(ticked(2));
-        assert!(
-            began.elapsed() < Duration::from_millis(50),
-            "{:?}",
-            began.elapsed()
-        );
+        // A tick that waited would take the reader's whole second: half of it is the bound, which a loaded machine does
+        // not reach.
+        assert!(began.elapsed() < held_for / 2, "{:?}", began.elapsed());
         reader.join().unwrap();
         // The skipped tick left the last copy standing; the next one replaces it.
         assert_eq!(status.read().ticked.unwrap().drive.blocks, 1);

@@ -258,7 +258,7 @@ moved from a dev-dependency to a dependency of `risex-index`, and `risex-api` us
 
 ## 11. The whole-branch review
 
-A fresh-context review (Opus 5.5, read-only, the plan's Review Focus verbatim) found no Critical issue and approved with fixes.
+A fresh-context review (read-only, the plan's Review Focus verbatim) found no Critical issue and approved with fixes.
 **Fixed in one pass:** (1) the open segment's tail was built under a global mutex while waiting for a permit, so one waiting request
 blocked warm ones and a timeout cascaded; it is now looked up under the lock and built outside it; (2) `refresh` read the open segment
 twice while holding the index write lock, stalling every request every 2 s; the files are now read with no lock held, and refreshes

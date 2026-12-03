@@ -179,7 +179,7 @@ positions, 25,100 registry entries).
 
 ## 10. The whole-branch review
 
-A fresh-context reviewer (Opus, not Fable: the owner's usage rule) read the branch against the plan's Review Focus. It
+A fresh-context reviewer read the branch against the plan's Review Focus. It
 derived the lapping bound independently and found the rule, the fences, the emission wiring and the format correct.
 No Critical finding. What it found and what was done:
 

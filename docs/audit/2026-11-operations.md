@@ -134,7 +134,7 @@ different fields**. A run with and without a status over the same blocks (a test
 
 ## 9a. The whole-branch review
 
-A fresh-context reviewer (Opus) read the branch against the plan's Review Focus. Findings and what was done:
+A fresh-context reviewer read the branch against the plan's Review Focus. Findings and what was done:
 
 | | Finding | Done |
 |---|---|---|

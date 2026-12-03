@@ -100,7 +100,7 @@ per transaction, one comparison of the block against the last recorded (`Feed::b
 
 ## 5a. The whole-branch review
 
-A fresh-context reviewer (Opus) read the branch against the plan's Review Focus. **Important 1** (fixed, test first):
+A fresh-context reviewer read the branch against the plan's Review Focus. **Important 1** (fixed, test first):
 a block pending saw no transaction of is sealed before a newer block starts, and its seal publishes a time move that is
 newer than the sealed state of the block before it, but before any entry: a joiner from that block would keep a stale
 mark. `Monitor::time_moved` now records an entry for a seal above every entry (`feed_index.rs`, an empty block in both

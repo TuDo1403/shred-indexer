@@ -10,7 +10,7 @@ delete an anchor, or start a thread (the cache is behind a `Mutex`). `risex-dapp
 | File | Responsibility |
 |---|---|
 | `src/apply.rs` | `apply_block_with`, `apply_block`: the one order a block is applied in, shared by `shadow`, the engine and start-up |
-| `src/coverage.rs`, `src/files.rs` | `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange`; `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock`; `anchor_path`, `anchor_blocks`, `snapshot_path`, `snapshot_blocks` and the parse of an anchor's name: the one place an anchor's or a snapshot's file name is built or read, for this crate and its callers |
+| `src/coverage.rs`, `src/files.rs` | `coverage.rs`: `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange`; `files.rs`: `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock`; `anchor_path`, `anchor_blocks`, `snapshot_path`, `snapshot_blocks` and the parse of an anchor's name: the one place an anchor's or a snapshot's file name is built or read, for this crate and its callers |
 | `src/engine.rs`, `src/fill.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `held_and_set_aside`, `state_at`, `last_state_block`, `latest`; `fill.rs`: `fill_snapshots`, `fill_snapshots_with`, `CheckVerdict`, `FillReport` |
 
 Beside the log: `anchors/<block>.snap` (imported from the chain, or a run's own start snapshot that no state range held,

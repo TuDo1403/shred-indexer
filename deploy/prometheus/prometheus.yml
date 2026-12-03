@@ -7,9 +7,9 @@ rule_files:
 
 scrape_configs:
   # One job for both processes: `indexer` is `shred-indexer serve`, `index` the account index builder beside it (only its
-  # index_* metrics). IndexerDown covers both, and IndexFailing reads index_failures_total from whichever builds. The
-  # `index:9091` target goes with the `index` service: with INDEX__ENABLED=true that service does not run, so remove the
-  # target, or IndexerDown fires for it and does not resolve.
+  # index_* metrics). IndexerDown covers both, and IndexFailing and IndexStalled read the index_* of the one that builds
+  # (the other publishes none). The `index:9091` target goes with the `index` service: with INDEX__ENABLED=true that
+  # service does not run, so remove the target, or IndexerDown fires for it and does not resolve.
   - job_name: shred-indexer
     static_configs:
       - targets: ["indexer:9090", "index:9091"]

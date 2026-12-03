@@ -6,8 +6,8 @@
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
 # ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for HistoryRefreshFailing;
 # 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for HistorySnapshotFailures.
-# AccountsNegativeEquity reads a gauge as old as the last periodic snapshot, and HistoryNotServing a gauge, which has no
-# window to empty. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and MonitorOverflows in their rows of
+# AccountsNegativeEquity reads a gauge as old as the last periodic snapshot. HistoryNotServing (a gauge) and IndexStalled
+# (a count of nothing) have no window to empty: they resolve at the first evaluation that sees the cause gone. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and MonitorOverflows in their rows of
 # docs/operations.md section 10; the two feed rules, the two history rules and AccountsNegativeEquity in their comments and
 # rows; the others in their comments, their summaries and their rows.
 groups:
@@ -107,13 +107,30 @@ groups:
       # pass longer than about an hour, or two transient failures within 2 h, are the limits.
       # Where the counter moves: in the builder's own process. Compose and helm run it as the `index` process
       # (INDEX__ENABLED false), whose endpoint (`index --metrics`, port 9091) Prometheus scrapes beside the indexer's; the
-      # indexer's own copy stays 0 there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so it
-      # reads whichever one builds (there is never both).
+      # indexer publishes no index_* there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so
+      # it reads the one series there is: the process that builds (there is never both).
       - alert: IndexFailing
         expr: increase(shred_indexer_index_failures_total[2h]) >= 2
         for: 15m
         annotations:
           summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
+      # A builder whose process is up and that has stopped (a pass that hangs, or its thread gone) moves no counter: the
+      # process answers, so IndexerDown is quiet, and no pass fails, so IndexFailing is. A healthy builder finishes a pass
+      # every minute (`index --idle`, 60 s), but a rebuild's inexact pass takes about an hour for each million sealed blocks
+      # (docs/operations.md section 17) and finishes none meanwhile; it indexes the segments sealed in the meantime between
+      # its batches, so the covered block moves (a segment is 1,000 blocks, about 17 minutes of a live chain). The rule
+      # therefore needs both still for the window: no pass finished (`increase[1h] == 0`) and the covered block not moved
+      # (`changes[1h] == 0`), so a long rebuild of a log that is still written never fires it, and a pass that hangs, inside a
+      # rebuild too, does. `for: 15m` after the window: a builder pages about 1 h 15 m after it stops. It resolves at the
+      # first evaluation after a pass finishes or the covered block moves, with no window to empty. Limits: a rebuild
+      # while the log is not written (the indexer down or parked, which page on their own) fires it after 1 h 15 m with
+      # nothing wrong; a builder that stops for less than the window is not seen. The series is the process that
+      # builds, the only one there is.
+      - alert: IndexStalled
+        expr: increase(shred_indexer_index_passes_total[1h]) == 0 and changes(shred_indexer_index_covered_block[1h]) == 0
+        for: 15m
+        annotations:
+          summary: "The index builder has finished no pass and covered no new block for an hour, with its process up: it is hung or its thread is gone (a rebuild's long pass covers new blocks as the log is written, so it is not that). Take a stack of the `index` container (or of the indexer with INDEX__ENABLED=true), then restart it: the index is derived, and the next start builds what is missing. docs/operations.md section 10."
       # The history port answers `503 starting` until the service has opened the log: once the writer has opened it (after
       # the start's import, under four minutes on the public endpoint) and the `index` process has made the store, the
       # open itself takes about a second, and a failed one is tried again at most 60 s apart. `for: 15m` is that import

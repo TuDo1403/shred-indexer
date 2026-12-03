@@ -119,8 +119,12 @@ A stop is a block the sealed state could not be carried through (a reducer error
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
 order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
 state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
-nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log (also beside a state of another reducer or config, which is not imported over it), an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
-the start, and park with the error as the reason: an exit would only be restarted into the same thing.
+nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log with no own snapshot that reads and fits to start from instead (also beside a state of another reducer or
+config, which is not imported over it), an own snapshot that is there and cannot be read when nothing else gives a state (the reason leads with its
+path), an unreadable `coverage.json` or `recovery.json`, an error of the event log's writer at its open (a damaged `open.rxl`, or one written for
+another tracked list: `the run cannot begin: starting the event log: ...`) and a failed import are errors of the start, and park with the error as the
+reason: an exit would only be restarted into the same thing. Beside an own snapshot that reads and fits, a damaged sealed segment of the log is run past
+with a warning, the snapshot being the start (the blocks of the log it re-applies are skipped as known); `run` exits with the writer's error as it is.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
 `shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while

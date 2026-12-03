@@ -26,9 +26,11 @@ use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cur
 use serde::Serialize;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use rise_engine::serve::{Reply, Target, serve_with};
+
+use crate::builder::wait;
 
 /// The routes, as `openapi.json` writes them: every one is a `GET`.
 pub const ROUTES: &[&str] = &[
@@ -438,16 +440,18 @@ pub(crate) fn refresher(
     std::thread::Builder::new()
         .name("api-refresh".into())
         .spawn(move || {
-            let mut waited = Duration::ZERO;
-            while !done.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(100));
-                waited += Duration::from_millis(100);
-                if waited >= every {
-                    waited = Duration::ZERO;
-                    if let Err(error) = source.refresh() {
-                        failed();
-                        warn!(%error, "the handles could not be reopened; the last set stays in use");
-                    }
+            loop {
+                // An `every` that ends past the clock's range ends the thread with that error: no wait could be made.
+                if let Err(error) = wait(every, &done) {
+                    error!(%error, "the handles are no longer reopened");
+                    return;
+                }
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Err(error) = source.refresh() {
+                    failed();
+                    warn!(%error, "the handles could not be reopened; the last set stays in use");
                 }
             }
         })

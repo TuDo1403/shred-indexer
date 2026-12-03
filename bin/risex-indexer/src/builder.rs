@@ -1,6 +1,7 @@
 //! The index builder: a pass over the sealed segments the index lacks, made every so often, on a thread of its own
-//! beside the run (`serve`) or by the `index` process. A pass that fails (or panics) is logged and counted and tried
-//! again at the next pass: it cannot end the process. Both run the one loop, [`passes`].
+//! beside the run (`serve`) or by the `index` process. A standing builder logs and counts a pass that fails (or
+//! panics) and tries again at the next: a pass cannot end the process, and `index --once`, which makes the one pass,
+//! ends with its error. Both run the one loop, [`passes`].
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -40,8 +41,11 @@ pub fn spawn_builder(
     let thread = std::thread::Builder::new()
         .name("index-builder".into())
         .spawn(move || {
-            // A standing builder ends only when stopped, and says each failure itself: there is no error to return.
-            let _ = passes(&log, false, idle, &flag, &service);
+            // A standing builder ends only when stopped, or when its idle is one the clock cannot count (`wait`), and
+            // says each failed pass itself: what it returns is that one error.
+            if let Err(error) = passes(&log, false, idle, &flag, &service) {
+                error!(%error, "the index builder ended");
+            }
         })?;
     Ok(Builder {
         stop,
@@ -112,7 +116,7 @@ where
             break;
         }
         // Returns at once when `stop` is set, in the pass or in the wait.
-        wait(idle, stop);
+        wait(idle, stop)?;
     }
     total.seconds = started.elapsed().as_secs();
     Ok(total)
@@ -218,16 +222,21 @@ where
     result
 }
 
-/// Sleeps `idle`, in slices short enough to see `stop`.
-fn wait(idle: Duration, stop: &AtomicBool) {
-    let until = Instant::now() + idle;
+/// Sleeps `idle`, in slices short enough to see `stop`, which it returns at once when it is set. An `idle` that ends
+/// past what the clock can count is an error, where `Instant + Duration` would panic: this owns its limit, and a bound
+/// on the setting that gives `idle` is input validation.
+pub(crate) fn wait(idle: Duration, stop: &AtomicBool) -> eyre::Result<()> {
+    let until = Instant::now()
+        .checked_add(idle)
+        .ok_or_else(|| eyre::eyre!("an idle of {idle:?} ends past what the clock can count"))?;
     while !stop.load(Ordering::Relaxed) {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return;
+            break;
         }
         std::thread::sleep(left.min(Duration::from_millis(100)));
     }
+    Ok(())
 }
 
 impl Builder {
@@ -288,6 +297,23 @@ mod tests {
         });
         assert!(!failed.unwrap_err().is::<Panicked>());
         assert_eq!(service.figures().index_failures, 2);
+    }
+
+    /// An idle the clock cannot count is the wait's own error, not a panic: the standing loop ends with it after its
+    /// first pass, and a wait that is told to stop returns at once whatever its idle.
+    #[test]
+    fn an_idle_past_the_clock_is_an_error_and_a_stop_ends_any_wait() {
+        let (stop, service) = (AtomicBool::new(false), Service::default());
+        let said = wait(Duration::MAX, &stop).unwrap_err().to_string();
+        assert!(said.contains("past what the clock can count"), "{said}");
+        let log = a_log();
+        let work = |_: &mut Option<Index>, _: &mut Option<Reader>| Ok(BuildReport::default());
+        let ended = run_passes(log.path(), false, Duration::MAX, &stop, &service, work);
+        assert_eq!(ended.unwrap_err().to_string(), said);
+        stop.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        wait(Duration::from_secs(3600), &stop).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     /// A directory the writer has opened, as `openable` sees one.

@@ -1,0 +1,390 @@
+# Unit tests of alerts.yml, run by `scripts/check-alerts.sh` with the promtool of the image compose pins. Each group is
+# named for the behaviour its rule's comment in alerts.yml states, and its timings are that comment's: a rule whose
+# comment and test disagree is a defect in one of them.
+#
+# `promtool` compares an alert's annotations exactly, and the script runs these tests on a copy of the rules with the
+# annotations removed: what is pinned here is each rule's expression, window and `for:`, which the timing claims are
+# about, not the words of a summary (those are read, as they are written for a person). Alerts are listed by their
+# series' labels alone for that reason.
+#
+# Series are scraped every minute (the evaluation interval below), and a counter that moves by n a minute stands for a
+# cause that repeats within that minute. `0x10` is eleven samples (minutes 0 to 10), `0+1x60` sixty-one, rising by one.
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  # IndexFailing: a pass failing for good fails every time; one failed pass is one increase and never fires.
+  - name: IndexFailing one failed pass never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x10 1x200'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: IndexFailing
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: IndexFailing
+        exp_alerts: []
+  - name: IndexFailing two failed passes 31 minutes apart page 15 minutes after the second
+    interval: 1m
+    input_series:
+      # The failures are at minutes 11 and 42.
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="two:9091"}'
+        values: '0x10 1x30 2x300'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: IndexFailing
+        exp_alerts: []
+      - eval_time: 58m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "two:9091"}
+  - name: IndexFailing a standing cause pages 15 minutes after its second failure and resolves about 2 h after the last
+    interval: 1m
+    input_series:
+      # A failure a minute from minute 11 to 40.
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="standing:9091"}'
+        values: '0x10 1+1x29 30x400'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: IndexFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "standing:9091"}
+      - eval_time: 150m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "standing:9091"}
+      - eval_time: 165m
+        alertname: IndexFailing
+        exp_alerts: []
+  - name: IndexFailing two failures an hour apart, slow passes, page
+    interval: 1m
+    input_series:
+      # The failures are at minutes 10 and 71: a pass of an hour is two failures within the window of 2 h.
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="slow:9091"}'
+        values: '0x9 1x60 2x100'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: IndexFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "slow:9091"}
+
+  # IndexStalled: no pass finished, the covered block not moved, and segments sealed, for an hour, held 15 m.
+  - name: IndexStalled a builder that finishes no pass while the indexer seals pages after its first 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '5x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+  - name: IndexStalled a chain halt or a parked indexer, which seal nothing, never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '5x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '3x150'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled a rebuild, which finishes no pass but moves the covered block, never pages
+    interval: 1m
+    input_series:
+      # The event pass moves the covered block every minute for 30 minutes, then the inexact pass every 17 minutes.
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '0+1000x30 31000x16 32000x16 33000x16 34000x16 35000x16 36000x16 37000x16'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled a healthy idle builder, a pass a minute, never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0+1x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x16 2000x16 3000x16 4000x16 5000x16 6000x16 7000x16 8000x16 9000x14'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled the indexer being down, which has no sealed series, is IndexerDown's case
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '5x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x150'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled a hang during a chain halt pages 15 m after the chain resumes
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '5x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x150'
+      # Nothing sealed until minute 90, then a segment a minute.
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x90 1+1x59'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+  - name: IndexStalled under helm's labels, one Service and two containers of one pod, pages the builder
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="index",endpoint="index-metric",instance="10.0.0.5:9091"}'
+        values: '5x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="index",endpoint="index-metric",instance="10.0.0.5:9091"}'
+        values: '1000x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="serve",endpoint="metric",instance="10.0.0.5:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, namespace: rise, service: shred-indexer, pod: shred-indexer-0, container: index, endpoint: index-metric, instance: "10.0.0.5:9091"}
+  - name: IndexStalled a builder waiting for a log that is never opened pages, and IndexFailing does not
+    interval: 1m
+    input_series:
+      # No pass and no failure: the standing builder makes none while it waits.
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+      - eval_time: 20m
+        alertname: IndexFailing
+        exp_alerts: []
+  - name: IndexStalled a builder that finishes a pass only every 77 minutes pages briefly before each, the limit its comment states
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x9 1x76 2x40'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x9 2000x76 3000x40'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x126'
+    alert_rule_test:
+      - eval_time: 84m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 86m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+      - eval_time: 90m
+        alertname: IndexStalled
+        exp_alerts: []
+
+  # HistoryNotServing: the gauge is 0 from the first scrape of a start until the service opens, held 15 m.
+  - name: HistoryNotServing a service that does not open pages 15 minutes after the first scrape, and one that opens at 14 does not
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_history_serving{job="shred-indexer",instance="opens"}'
+        values: '0x13 1x30'
+      - series: 'shred_indexer_history_serving{job="shred-indexer",instance="never"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: HistoryNotServing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: HistoryNotServing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "never"}
+      - eval_time: 30m
+        alertname: HistoryNotServing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "never"}
+  - name: HistoryNotServing an indexer with no history service publishes no series and never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_parked{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HistoryNotServing
+        exp_alerts: []
+
+  # HistoryRefreshFailing: a cause that stands fails every refresh, 30 a minute; it needs failures that span 5 minutes.
+  - name: HistoryRefreshFailing one failed reopen never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x10 1x200'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+  - name: HistoryRefreshFailing a burst of 4 minutes never pages
+    interval: 1m
+    input_series:
+      # Failures at minutes 10 to 13.
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x9 30+30x3 120x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+  - name: HistoryRefreshFailing a standing cause pages 10 minutes after its first failure and resolves 5 minutes after its last
+    interval: 1m
+    input_series:
+      # Failures at minutes 11 to 41.
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x10 30+30x30 930x30'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 44m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 46m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+  - name: HistoryRefreshFailing a fault of 7 minutes pages after it is over, the limit its comment states
+    interval: 1m
+    input_series:
+      # Failures at minutes 10 to 17.
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x9 30+30x7 240x100'
+    alert_rule_test:
+      - eval_time: 21m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 30m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+
+  # FeedFullSetFailures: two failures within 10 minutes, held 5; one is made up for by the next write.
+  - name: FeedFullSetFailures one failed write never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_feed_full_failures_total{job="shred-indexer",instance="one"}'
+        values: '0x10 1x60'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+  - name: FeedFullSetFailures two transient failures within 10 minutes page, the limit its comment states
+    interval: 1m
+    input_series:
+      # Failures at minutes 10 and 12.
+      - series: 'shred_indexer_feed_full_failures_total{job="shred-indexer",instance="two"}'
+        values: '0x9 1x1 2x60'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: FeedFullSetFailures
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "two"}
+      - eval_time: 22m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+  - name: FeedFullSetFailures a standing cause pages after two failures held 5 minutes and resolves 10 minutes after the last
+    interval: 1m
+    input_series:
+      # A failure every 10 seconds from minute 10 to 30: six a minute.
+      - series: 'shred_indexer_feed_full_failures_total{job="shred-indexer",instance="standing"}'
+        values: '0x10 6+6x20 126x40'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: FeedFullSetFailures
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "standing"}
+      - eval_time: 39m
+        alertname: FeedFullSetFailures
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "standing"}
+      - eval_time: 42m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+
+  # FeedFrameLost: a lost frame is not a retry, so the first pages after 1 m and it resolves 10 m after the last.
+  - name: FeedFrameLost the first lost frame pages after 1 minute and resolves about 10 minutes after
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_feed_lost_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x10 1x40'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: FeedFrameLost
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 22m
+        alertname: FeedFrameLost
+        exp_alerts: []

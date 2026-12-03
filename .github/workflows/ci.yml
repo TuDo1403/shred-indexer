@@ -49,6 +49,11 @@ jobs:
         run: |
           scripts/check-metrics.sh --self-test
           scripts/check-metrics.sh
+      # Pulls the prom/prometheus image that deploy/compose.yaml pins, for its promtool; the runner has docker.
+      - name: Alert rules
+        run: |
+          scripts/check-alerts.sh --self-test
+          scripts/check-alerts.sh
       - name: Source lines
         if: github.event_name == 'pull_request'
         env:

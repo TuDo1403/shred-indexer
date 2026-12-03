@@ -345,10 +345,11 @@ impl<D: Dapp> History<D> {
         // The state is copied here, with the lock let go.
         let cached = found.map(Arc::unwrap_or_clone);
         // A state handed in or kept by an earlier query is this build's and still serves; nothing else in the range
-        // does.
-        if let Some(refused) = self.other_reducers_refusal(range.anchor) {
-            return cached.ok_or(refused);
-        }
+        // does. The header is read once for the whole start: what it says of damage is `anchor_end`'s to return.
+        let header_says = match self.refused_by_header(range.anchor) {
+            Some(refused) if refused.other_reducer().is_some() => return cached.ok_or(refused),
+            says => says,
+        };
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
         let snapshots = snapshot_blocks(&self.dir);
         let mut stale = 0;
@@ -373,15 +374,20 @@ impl<D: Dapp> History<D> {
         if let Some(end) = cached {
             return Ok(end);
         }
-        self.anchor_end(range)
+        self.anchor_end(range, header_says)
     }
 
-    /// The state of `range`'s anchor.
-    fn anchor_end(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
+    /// The state of `range`'s anchor, given what its header says is wrong with it ([`refused_by_header`], which the
+    /// caller has read and may have used already: a replay from an anchor reads the header once).
+    fn anchor_end(
+        &self,
+        range: StateRange,
+        header_says: Option<HistoryError>,
+    ) -> Result<End<D::State>, HistoryError> {
         let path = anchor_path(&self.dir, range.anchor);
         // Anchors come from the file names, so a copied file would start the range with another block's state: the
         // header says so before the state is read, whoever wrote the file.
-        if let Some(refused) = self.refused_by_header(range.anchor) {
+        if let Some(refused) = header_says {
             return Err(refused);
         }
         let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
@@ -410,7 +416,10 @@ impl<D: Dapp> History<D> {
             .copied()
             .filter(|&block| range.anchor < block && block <= range.last)
             .and_then(|block| self.read_snapshot(block).ok().flatten());
-        marked.map_or_else(|| self.anchor_end(range), Ok)
+        marked.map_or_else(
+            || self.anchor_end(range, self.refused_by_header(range.anchor)),
+            Ok,
+        )
     }
 
     /// The state at the end of `target`, replayed from the best start inside `range`, and the block it

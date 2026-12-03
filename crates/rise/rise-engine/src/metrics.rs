@@ -400,8 +400,8 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
     if let Some(serving) = s.history_serving {
         m.gauge(
             "shred_indexer_history_serving",
-            "1 once the account history service answers requests; 0 while it waits to open what it reads, when every \
-             request is `503 starting`.",
+            "1 once the account history service answers requests; 0 while it waits to open what it reads, when its \
+             port refuses them.",
             serving,
         );
         m.counter(

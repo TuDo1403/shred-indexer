@@ -201,8 +201,9 @@ impl Service {
         self.index_covered.store(covered, Ordering::Relaxed);
     }
 
-    /// The index builder is part-way through a pass (a long replay): the index covers up to `covered`. Counts no
-    /// pass, and never lowers the figure, which the pass's end sets.
+    /// The index builder is part-way through a pass (the event pass after each range it indexes, the inexact pass after
+    /// each batch it writes): the index covers up to `covered`. Counts no pass, and never lowers the figure, which the
+    /// pass's end sets.
     pub fn index_progressed(&self, covered: u64) {
         self.index_covered.fetch_max(covered, Ordering::Relaxed);
     }

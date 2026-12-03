@@ -68,8 +68,8 @@ goes on past it with the state condemned, for verifying a build against a chain 
 
 | State on disk | `/data` | Recorded stops above that state | What happens |
 |---|---|---|---|
-| none | empty (nothing but the lock) | | **import**, then run |
-| none | anything in `log/` | | **parked**: not imported over what is there; a person looks |
+| none | empty (nothing but the lock and `log/index`, which an earlier run's builder leaves: it holds no state) | | **import**, then run |
+| none | anything else in `log/` | | **parked**: not imported over what is there; a person looks |
 | a state | | none | **resume**: catch up from it, then follow |
 | a state | | one or more, `RECOVERY__REIMPORT=false` | **parked** on the first of them |
 | a state | | one or more, `RECOVERY__REIMPORT=true`, fewer than `RECOVERY__REIMPORTS_PER_DAY` in the last 24 h | **re-import**, then run |

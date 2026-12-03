@@ -576,9 +576,9 @@ fn run_refuses_a_state_leading_with_the_state_and_names_import() {
         message.starts_with("the state the event log reaches cannot be used"),
         "{message}"
     );
-    // A state to import must not be older than the log's: the block to import at or after is the log's.
+    // A state to import must come after the log's last block, which the refusal names.
     assert!(
-        message.contains("risex-audit bootstrap` at block 120 or later"),
+        message.contains("risex-audit bootstrap` after block 120 and give it"),
         "{message}"
     );
     let b = block(100);

@@ -15,11 +15,12 @@ pub type Start = rise_engine::start::Start<State>;
 /// What [`locate`] found.
 pub type Located = rise_engine::start::Located<State>;
 
-/// What `run` says to do when it has no state to use: import the chain's state with `risex-audit bootstrap`, at `block`
-/// or later when the log's state is the one refused (a state older than the log's end would be replayed over blocks the
-/// log recorded under another config), and give it as `--snapshot`. `serve` has no such flag, and says its own way.
+/// What `run` says to do when it has no state to use: import the chain's state with `risex-audit bootstrap`, after
+/// `block` when the log's state is the one refused, and give it as `--snapshot`. After it, and not at it: a snapshot at
+/// the log's last block ties the log, and is the start but no anchor, so the old config's range would run on through
+/// the run's blocks; one past it is registered as an anchor. `serve` has no such flag, and says its own way.
 fn remedy(block: Option<u64>) -> String {
-    let at = block.map_or_else(String::new, |block| format!(" at block {block} or later"));
+    let at = block.map_or_else(String::new, |block| format!(" after block {block}"));
     format!("import the chain's state with `risex-audit bootstrap`{at} and give it as --snapshot")
 }
 

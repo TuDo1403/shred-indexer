@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
@@ -10,6 +11,7 @@ use std::{
 use alloy::primitives::B256;
 use rise_log::Misnamed;
 use rise_plugin::Dapp;
+use rise_store::StoreError;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -295,6 +297,69 @@ pub(crate) fn write_checked(
         why: error.to_string(),
     })?;
     write_whole(&checked_path(dir), &bytes)
+}
+
+/// The header at the front of `source`, from its first [`rise_store::HEADER_PREFIX`] bytes alone; `None` if it has
+/// none, or the read failed, which loses nothing: a caller that reads the rest of the file says why it cannot be read,
+/// and the fill rewrites a snapshot whose header it cannot read ([`crate::History::snapshot_is_current`]).
+pub(crate) fn header_of(source: impl Read) -> Option<rise_store::Header> {
+    let mut prefix = Vec::new();
+    source
+        .take(rise_store::HEADER_PREFIX as u64)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    rise_store::peek_header(&prefix).ok()
+}
+
+/// What the header of the anchor of block `anchor` in the log directory `dir` says is wrong with it, if it says: that
+/// it is of another block (damage, whoever wrote the file), or that another reducer wrote it. A file that is missing or
+/// has no header says nothing: the read of the whole file says why not. At most [`rise_store::HEADER_PREFIX`] bytes are
+/// read.
+pub(crate) fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+    let path = anchor_path(dir, anchor);
+    let header = fs::File::open(&path).ok().and_then(header_of)?;
+    if header.block != anchor {
+        return Some(HistoryError::Anchor {
+            path,
+            why: format!("its header is of block {}", header.block),
+            store: None,
+        });
+    }
+    let expected = D::reducer_version();
+    if rise_store::is_compatible(&header.reducer, &expected) {
+        return None;
+    }
+    let refusal = StoreError::Reducer {
+        found: header.reducer,
+        expected,
+    };
+    Some(HistoryError::Anchor {
+        path,
+        why: String::new(),
+        store: Some(refusal),
+    })
+}
+
+/// The refusal of the anchor of block `anchor` in `dir` when its header says another reducer wrote it, which no read
+/// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
+/// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
+/// decision, asked by every reader that must treat such a range alike: the start of a state and the fills (through
+/// [`crate::History`]), the API's listing and the audit's (through [`crate::History::held_and_set_aside`]), the index
+/// builder's seed and an audit of the index's address table.
+pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+    refusal_or_damage(refused_by_header::<D>(dir, anchor)).ok()
+}
+
+/// What a header says of an anchor, told by who is refused: `Ok` with the refusal when another reducer wrote it, else
+/// `Err` with what it says of damage, if anything, for a caller that goes on to read the anchor. The one place that
+/// tells the two apart for headers.
+pub(crate) fn refusal_or_damage(
+    refusal: Option<HistoryError>,
+) -> Result<HistoryError, Option<HistoryError>> {
+    match refusal {
+        Some(error) if error.other_reducer().is_some() => Ok(error),
+        says => Err(says),
+    }
 }
 
 #[cfg(test)]

@@ -352,7 +352,7 @@ fn indexed_log(dir: &std::path::Path) {
     rise_history::add_anchor::<risex_dapp::Risex>(dir, &snap).unwrap();
     let index = Index::open(&dir.join(INDEX_DIR)).unwrap();
     let stop = std::sync::atomic::AtomicBool::new(false);
-    risex_index::build::build_index_with(&index, dir, &stop, &mut None, &mut |_| {}).unwrap();
+    risex_index::build::index_pass(&index, dir, &stop, &mut None, &mut |_| {}).unwrap();
 }
 
 /// The history service on `dir`, refreshing every 50 ms.
@@ -429,9 +429,9 @@ async fn a_failed_refresh_is_counted_and_the_last_set_goes_on_answering() {
     history.stop(Duration::from_secs(10)).await;
 }
 
-/// While the index is a directory and not yet a store (what a look finds while the builder is creating one, here made by
-/// hand), the history service looks every half second and opens nothing: the log is open within half a second of the
-/// store appearing. A service that had tried to open the log in the meantime would be in a wait that doubled (the
+/// While the index is a directory and not yet a store (what a look finds while the builder is creating one, here made
+/// by hand), the history service looks every half second and opens nothing: the log is open within half a second of
+/// the store appearing. A service that had tried to open the log in the meantime would be in a wait that doubled (the
 /// opens at 0, 0.5, 1.5 and 3.5 s, and the next at 7.5 s), and would answer `503 starting` for seconds more.
 #[tokio::test(flavor = "current_thread")]
 async fn the_history_service_waits_for_the_index_to_be_a_store() {

@@ -19,7 +19,7 @@ use risex_abi::RisexEvents::PlaceOrder;
 use risex_dapp::Risex;
 use risex_index::{
     Index, IndexError, InexactMark, Pos, Table,
-    build::{BuildReport, build_index_with},
+    build::{BuildReport, index_pass},
 };
 use risex_state::{
     book::Book,
@@ -520,7 +520,7 @@ fn run_with(
     stop: &AtomicBool,
     progress: &mut dyn FnMut(&Index),
 ) -> BuildReport {
-    build_index_with(index, dir, stop, &mut None, progress).expect("build")
+    index_pass(index, dir, stop, &mut None, progress).expect("build")
 }
 
 fn open_index(dir: &Path) -> Index {
@@ -711,7 +711,7 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
             .expect("rename");
         }
     });
-    let result = build_index_with(
+    let result = index_pass(
         &index,
         dir.path(),
         &AtomicBool::new(false),
@@ -740,7 +740,7 @@ fn try_pass(
     kept: &mut Option<Reader>,
 ) -> Result<BuildReport, IndexError> {
     let stop = AtomicBool::new(false);
-    build_index_with(index, dir, &stop, kept, &mut |_| {})
+    index_pass(index, dir, &stop, kept, &mut |_| {})
 }
 
 /// Two sealed segments (101-105 with a placement, 106-110), the anchor at 100, and an open segment of 111-113.

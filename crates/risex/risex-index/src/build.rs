@@ -142,7 +142,7 @@ pub const IDLE: Duration = Duration::from_secs(60);
 /// a pass refreshes it, which reads the head of a segment only when it is new or replaced, and a pass that finds
 /// none opens the log whole, which reads every segment's head. It is left holding the listing of the last pass,
 /// and must be of `log`.
-pub fn build_index_with(
+pub fn index_pass(
     index: &Index,
     log: &Path,
     stop: &AtomicBool,

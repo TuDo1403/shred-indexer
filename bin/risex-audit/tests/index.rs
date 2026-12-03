@@ -12,13 +12,13 @@ use risex_abi::RisexEvents as E;
 use risex_audit::index::{AccountArgs, CheckArgs, StatArgs, TxArgs, account, check, stat, tx};
 use risex_index::{
     INDEX_DIR, Index, IndexError, Pos,
-    build::{BuildReport, build_index_with},
+    build::{BuildReport, index_pass},
 };
 
 /// One pass of the builder over the log in `dir`, in the store `dir/index`, which it opens and closes again.
 fn build(dir: &Path, stop: &AtomicBool) -> Result<BuildReport, IndexError> {
     let index = Index::open(&dir.join(INDEX_DIR))?;
-    build_index_with(&index, dir, stop, &mut None, &mut |_| {})
+    index_pass(&index, dir, stop, &mut None, &mut |_| {})
 }
 
 const fn tracked() -> Address {

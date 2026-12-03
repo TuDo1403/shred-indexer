@@ -11,7 +11,7 @@ use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
 use risex_index::{
     INDEX_DIR, Index, IndexError, TABLES,
-    build::{BuildReport, build_index_with},
+    build::{BuildReport, index_pass},
 };
 
 pub const fn tracked() -> Address {
@@ -84,7 +84,7 @@ pub fn build_index(
     log: &Path,
     stop: &AtomicBool,
 ) -> Result<BuildReport, IndexError> {
-    build_index_with(index, log, stop, &mut None, &mut |_| {})
+    index_pass(index, log, stop, &mut None, &mut |_| {})
 }
 
 pub fn open(dir: &Path) -> Index {

@@ -19,7 +19,7 @@ use rise_engine::service::Service;
 use rise_log::{LoggedBlock, Meta, write_segment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
-use risex_index::{INDEX_DIR, Index, build::build_index_with};
+use risex_index::{INDEX_DIR, Index, build::index_pass};
 use risex_indexer::builder::spawn_builder;
 
 /// Seals blocks `first..=last`, which log nothing, as a segment of `dir`.
@@ -152,7 +152,7 @@ fn a_range_set_aside_is_said_once_by_the_handle_that_keeps_passing() {
     let (said, _guard) = capture();
     let stop = AtomicBool::new(false);
     for _ in 0..3 {
-        let pass = build_index_with(&index, log.path(), &stop, &mut None, &mut |_| {});
+        let pass = index_pass(&index, log.path(), &stop, &mut None, &mut |_| {});
         pass.unwrap();
     }
     let said = said.log();
@@ -191,7 +191,7 @@ fn a_set_aside_range_with_snapshots_of_the_old_build_is_said_once_and_not_scanne
     let (said, _guard) = capture();
     let stop = AtomicBool::new(false);
     for _ in 0..3 {
-        let pass = build_index_with(&index, log.path(), &stop, &mut None, &mut |_| {});
+        let pass = index_pass(&index, log.path(), &stop, &mut None, &mut |_| {});
         pass.unwrap();
     }
     let said = said.log();
@@ -293,7 +293,7 @@ fn a_second_damaged_range_is_said_where_the_inexact_pass_returns_the_first() {
     let index = Index::open(&log.path().join(INDEX_DIR)).unwrap();
     let (said, _guard) = capture();
     let stop = AtomicBool::new(false);
-    let report = build_index_with(&index, log.path(), &stop, &mut None, &mut |_| {}).unwrap();
+    let report = index_pass(&index, log.path(), &stop, &mut None, &mut |_| {}).unwrap();
     let first = report.inexact_failed.expect("the inexact pass failed");
     assert!(
         first.contains("100.snap") && !first.contains("150.snap"),
@@ -331,7 +331,7 @@ fn another_reducers_newest_anchor_is_said_once_by_the_seed_and_not_at_every_pass
     let (said, _guard) = capture();
     let stop = AtomicBool::new(false);
     for _ in 0..3 {
-        let pass = build_index_with(&index, log.path(), &stop, &mut None, &mut |_| {});
+        let pass = index_pass(&index, log.path(), &stop, &mut None, &mut |_| {});
         assert!(!pass.unwrap().failed(), "a range set aside is no failure");
     }
     let said = said.log();

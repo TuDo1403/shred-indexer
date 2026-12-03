@@ -15,7 +15,7 @@ number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index
 | `src/names.rs`, `src/ranges.rs` | `named`: which accounts an event names (an exhaustive `match`); `registers`: the event that gives an address its user id; `ranges.rs`: inclusive block ranges, the arithmetic on coverage: `intersect`, `merge`, `subtract`, `first_outside` |
 | `src/store.rs`, `src/store/reader.rs` | `Index` (open, write, coverage, queries, drops), `Batch`, `Table`, `IndexError`, `InexactMark`, the writer's log cap; `store/reader.rs`: the reader half: `open_read_only`, `exists`, `refresh` = `reopened` (`&self`) or `catch_up` (`&mut self`), `Follower`; the module comment has an open's cost |
 | `src/history.rs` | The history tables `hacc`, `hleg`, `hmkt`, `hblk`, `AccountHead`, `Recorder`, and their reads |
-| `src/build.rs`, `src/build/inexact.rs`, `src/build/seed.rs` | `build_index_with` (the one pass: the listing a service keeps between passes, and a progress callback), `BuildReport`, the event pass; `inexact.rs`: the inexact pass (`index_inexact`): `inex` and the history tables, inside the state ranges; `seed.rs`: the newest anchor's registry (`newest_anchor`, `anchor_registry`, `seed_from_anchor`) |
+| `src/build.rs`, `src/build/inexact.rs`, `src/build/seed.rs` | `index_pass` (the one pass: the listing a service keeps between passes, and a progress callback), `BuildReport`, the event pass; `inexact.rs`: the inexact pass (`index_inexact`): `inex` and the history tables, inside the state ranges; `seed.rs`: the newest anchor's registry (`newest_anchor`, `anchor_registry`, `seed_from_anchor`) |
 
 ## Tables and the build
 

@@ -17,7 +17,7 @@ use rise_engine::service::Service;
 use rise_log::Reader;
 use risex_index::{
     INDEX_DIR, Index, IndexError, Table,
-    build::{BuildReport, build_index_with},
+    build::{BuildReport, index_pass},
 };
 use tracing::{error, info, warn};
 
@@ -154,7 +154,7 @@ fn build_pass(
             service.index_progressed(last);
         }
     };
-    let report = build_index_with(index, log, stop, listing, &mut progress)?;
+    let report = index_pass(index, log, stop, listing, &mut progress)?;
     let covered = index
         .coverage(Table::Txh)?
         .last()

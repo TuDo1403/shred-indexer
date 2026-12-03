@@ -13,7 +13,7 @@ use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, PlaceOrder};
 use risex_api::{Limits, Source};
-use risex_index::{INDEX_DIR, Index, build::build_index_with};
+use risex_index::{INDEX_DIR, Index, build::index_pass};
 use risex_state::state::{Contracts, State};
 
 pub const CM: Address = Address::repeat_byte(3);
@@ -203,7 +203,7 @@ pub fn anchor(dir: &Path) {
 
 pub fn build_index(dir: &Path) {
     let index = Index::open(&dir.join(INDEX_DIR)).unwrap();
-    build_index_with(&index, dir, &AtomicBool::new(false), &mut None, &mut |_| {}).unwrap();
+    index_pass(&index, dir, &AtomicBool::new(false), &mut None, &mut |_| {}).unwrap();
 }
 
 impl Fixture {

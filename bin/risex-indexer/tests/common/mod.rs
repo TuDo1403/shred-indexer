@@ -29,7 +29,7 @@ use rise_source::{
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::{Emitters, Versions};
 use risex_dapp::Risex;
-use risex_index::{INDEX_DIR, Index, build::build_index_with};
+use risex_index::{INDEX_DIR, Index, build::index_pass};
 use risex_indexer::{
     glue::{NodeReads, RisexGlue},
     import::{Next, start_or_import},
@@ -59,7 +59,7 @@ pub const SNAPSHOT_HASH: B256 = B256::repeat_byte(0xee);
 /// One pass of the index builder over the log in `dir`, in the store `dir/index`, which it opens and closes again.
 pub fn build_index(dir: &Path) {
     let index = Index::open(&dir.join(INDEX_DIR)).unwrap();
-    build_index_with(&index, dir, &AtomicBool::new(false), &mut None, &mut |_| {}).unwrap();
+    index_pass(&index, dir, &AtomicBool::new(false), &mut None, &mut |_| {}).unwrap();
 }
 
 /// One registered account and a token with 6 decimals.

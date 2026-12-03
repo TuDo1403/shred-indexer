@@ -433,3 +433,69 @@ async fn a_snapshot_of_another_config_is_an_error_naming_the_difference() {
     );
     assert!(said.contains("perps_manager is "), "{said}");
 }
+
+/// A `--out` that cannot be made is refused before the chain is asked for any view, or the run is lost after
+/// them: the state holds an account, so the node, which nothing listens for here, would be asked first.
+#[tokio::test]
+async fn an_out_that_cannot_be_made_is_refused_before_the_chain_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let contract = Address::repeat_byte;
+    let names = [
+        "perps_manager",
+        "orders_manager",
+        "collateral_manager",
+        "collateral_limit_keeper",
+        "fee_manager",
+        "funding",
+        "account_registry",
+        "oracle",
+        "stork",
+    ];
+    let emitters: String = names
+        .iter()
+        .zip(1u8..)
+        .map(|(name, byte)| format!("{name} = \"{:#x}\"\n", contract(byte)))
+        .collect();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, format!("chain_id = 4153\n[emitters]\n{emitters}")).unwrap();
+    let mut state = State::new(Contracts {
+        perps_manager: contract(1),
+        orders_manager: contract(2),
+        collateral_manager: contract(3),
+        collateral_limit_keeper: contract(4),
+        fee_manager: contract(5),
+        funding: contract(6),
+        account_registry: contract(7),
+        oracle: contract(8),
+        stork: contract(9),
+    });
+    state.register(Address::repeat_byte(0xaa), 9);
+    let snapshot = dir.path().join("in.snap");
+    rise_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        B256::repeat_byte(100),
+        1_000,
+        &state,
+    )
+    .unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let out = file.join("out");
+    let error = run(ViewsArgs {
+        config,
+        snapshot,
+        rpc: "http://127.0.0.1:9".parse().unwrap(),
+        out: out.clone(),
+        block: None,
+    })
+    .await
+    .unwrap_err();
+    let said = format!("{error:#}");
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
+}

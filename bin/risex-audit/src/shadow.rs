@@ -144,6 +144,9 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         header.block,
         header.block + 1
     );
+    // Made before the log and the blocks are read, which takes minutes: a path that cannot be made costs nothing then.
+    std::fs::create_dir_all(&args.out)
+        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     // The reader outlives the iterator that borrows it.
     let reader;
     let mut blocks = match (&args.dir, &args.log) {
@@ -221,8 +224,6 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
     write_jsonl(&args.out.join("undecodable.jsonl"), &undecodable)?;

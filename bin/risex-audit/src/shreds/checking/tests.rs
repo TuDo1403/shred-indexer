@@ -446,3 +446,46 @@ fn a_check_that_stops_before_its_last_block_writes_no_snapshot() {
     let written = std::fs::read_to_string(dir.path().join("out/report.json")).unwrap();
     assert!(written.contains("does not follow"), "{written}");
 }
+
+/// A `--out` that cannot be made is refused before the frames are applied, or the run is lost after them: the frames
+/// here start at block 102, so applying them from the snapshot's block 100 would fail on that instead.
+#[test]
+fn an_out_that_cannot_be_made_is_refused_before_the_frames_are_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit");
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "chain_id = 1\n[emitters]\ncollateral_manager = \"{:#x}\"\n",
+            contracts().collateral_manager
+        ),
+    )
+    .unwrap();
+    let snapshot = dir.path().join("in.snap");
+    let reducer = risex_state::reducer_version();
+    rise_store::write(&snapshot, &reducer, 1, 100, B256::ZERO, 1_000, &start()).unwrap();
+    let frames = dir.path().join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    std::fs::write(frames.join("frames.jsonl"), frame(&[], 102, 0) + "\n").unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let out = file.join("out");
+    let error = check(&CheckArgs {
+        config,
+        roots: format!("{audit}/roots.toml").into(),
+        layout: format!("{audit}/layout/layout.json").into(),
+        snapshot,
+        frames,
+        out: out.clone(),
+        patch: false,
+        out_snapshot: None,
+        out_hash: None,
+    })
+    .unwrap_err();
+    let said = format!("{error:#}");
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
+}

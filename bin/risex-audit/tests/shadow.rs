@@ -308,3 +308,24 @@ async fn shadow_keeps_the_sixteen_slowest_transactions() {
     assert!(slowest.iter().all(|t| (101..=120).contains(&t.block)));
     assert!(report.apply_micros_total >= slowest[0].micros);
 }
+
+/// A `--out` that cannot be made is refused before the blocks are applied, or the run is lost after them: block
+/// 103 is not recorded, so a read first would fail on that instead.
+#[tokio::test]
+async fn shadow_refuses_an_out_that_cannot_be_made_before_it_applies_a_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let args = ShadowArgs {
+        to: 103,
+        out: file.join("shadow"),
+        ..fixture(dir.path())
+    };
+    let out = args.out.clone();
+    let said = format!("{:#}", run(args).await.unwrap_err());
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
+    assert!(!dir.path().join("out.snap").exists());
+}

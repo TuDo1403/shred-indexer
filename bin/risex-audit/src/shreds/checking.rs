@@ -642,6 +642,10 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         })?;
         checker = checker.with_cut(last);
     }
+    // Made before the frames are applied, which takes minutes, and after the refusals above, which write nothing: a
+    // path that cannot be made costs nothing then.
+    std::fs::create_dir_all(&args.out)
+        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     ensure!(
         apply_frames(&mut checker, &text, (header.block + 1, 0))?,
         "no shred 0 of block {} in the frames",
@@ -649,8 +653,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     );
     let cut = checker.take_cut();
     let (report, diffs) = checker.finish();
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     risex_dapp::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
     std::fs::write(
         args.out.join("report.json"),

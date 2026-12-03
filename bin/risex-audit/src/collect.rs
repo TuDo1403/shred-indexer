@@ -300,6 +300,11 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
     }
     let (emitters, roots, layout) = args.chain.load()?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
+    // Made before the reads of the recordings and the node, which take minutes: a path that cannot be made costs
+    // nothing then.
+    let file = std::fs::File::create(&args.out)
+        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    let mut out = std::io::BufWriter::new(file);
 
     let mut samples = sample_recorded(&args, &emitters).await?;
     let classes = samples
@@ -363,9 +368,6 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
         layout: &layout,
         emitters: &emitters,
     };
-    let file = std::fs::File::create(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let mut out = std::io::BufWriter::new(file);
     let (mut rows, mut resolved, mut named) = (0u64, 0u64, 0u64);
     for (sample, diff) in samples.iter().zip(&diffs) {
         for row in attributor.attribute(sample.tx, sample.block, &sample.class, diff, &preimages) {

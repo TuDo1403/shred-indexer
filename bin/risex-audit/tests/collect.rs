@@ -179,3 +179,35 @@ async fn a_range_that_ends_before_it_starts_is_refused() {
     assert_eq!(error.to_string(), "--from 5 is after --to 4");
     assert!(!dir.path().join("rows.jsonl").exists());
 }
+
+/// A `--out` that cannot be made is refused before the recordings are read, or the run is lost after them: the
+/// directory holds no block, so a read first would fail on that instead.
+#[tokio::test]
+async fn an_out_that_cannot_be_made_is_refused_before_the_recordings_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let out = file.join("rows.jsonl");
+    let error = run(CollectArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            // Nothing listens here: the node is never reached.
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.path().to_path_buf(),
+        from: 1,
+        to: 1,
+        per_class: 3,
+        out: out.clone(),
+        txs: Vec::new(),
+    })
+    .await
+    .unwrap_err();
+    let said = format!("{error:#}");
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
+}

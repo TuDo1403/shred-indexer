@@ -55,6 +55,6 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   (`docs/audit/2026-11-state-engine.md`, section 2). The open segment is not compressed: 132 to 177 KB a block.
 - A changed contracts label or tracked list needs its own directory or the stale `open.rxl` removed by hand
   (`LogError::Meta`); the open file's header has no checksum of its own (`docs/audit/2026-11-types-and-proofs.md`, section 4).
-- **Not proven**: a disk stall (`finish` would hold the exit), a reader while another process writes, a cold first listing of 19,000 segments (warm `refresh`: 9 ms).
+- **Proven**: a reader in another process while a stand-in writer, `proof replay`, makes the same `OpenSegment::append` and `seal` calls (`docs/audit/2026-11-account-history.md`, section 7). **Not proven**: the live writer, `serve`'s `event-log` thread, beside such a reader; a disk stall (`finish` would hold the exit); a cold first listing of 19,000 segments (warm `refresh`: 9 ms).
 - Tests: `tests/*.rs` (damaged: no panic, a bounded reservation, the open file cut at every length, a seal crashed
   after every step); `docs/audit/2026-11-event-log.md`, `2026-11-backfill.md`, sections 4 and 5 (replay; backfill).

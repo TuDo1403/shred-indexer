@@ -7,6 +7,7 @@
 
 use std::{path::Path, sync::atomic::Ordering, time::Instant};
 
+use rise_history::HistoryError;
 use risex_dapp::{
     Risex,
     history::{History, InexactAt, apply_block_observed},
@@ -63,7 +64,9 @@ pub(in crate::build) fn index_inexact(
         tracing::warn!("the anchors changed under the inexact index; it is built again");
         index.drop_inex()?;
     }
-    for range in history.state_ranges() {
+    // The first error of a range whose state could not be had, for after the ranges that can.
+    let mut failed = None;
+    'ranges: for range in history.state_ranges() {
         // The anchor's block holds the imported state: its marks, if any, are not in the log.
         let lo = range.anchor + 1;
         for &(a, b) in &sealed {
@@ -73,13 +76,41 @@ pub(in crate::build) fn index_inexact(
             }
             for (from, to) in subtract(&[piece], &index.coverage(Table::Inex)?) {
                 if stop.load(Ordering::Relaxed) {
-                    return Ok(());
+                    break 'ranges;
                 }
-                replay_inexact(index, &history, (from, to), pass, report)?;
+                match replay_inexact(index, &history, (from, to), pass, report) {
+                    // What the range's anchor says decides it for every piece of it, so the rest are not tried.
+                    Err(InexactError::History(error)) => {
+                        set_aside_or_keep(index, range.anchor, error, &mut failed);
+                        continue 'ranges;
+                    }
+                    other => other?,
+                }
             }
         }
     }
-    Ok(())
+    failed.map_or(Ok(()), |error| Err(error.into()))
+}
+
+/// A range whose state could not be had: another reducer's anchor is no damage and nothing here can change it, so
+/// the range is set aside, and said so once through this handle (a service passes every minute); any other error is
+/// kept, the first, to be returned after the ranges that can be built.
+fn set_aside_or_keep(
+    index: &Index,
+    anchor: u64,
+    error: HistoryError,
+    failed: &mut Option<HistoryError>,
+) {
+    if error.other_reducer().is_none() {
+        failed.get_or_insert(error);
+    } else if index.first_aside(anchor) {
+        tracing::warn!(
+            anchor,
+            %error,
+            "the range of this anchor is set aside: nothing is indexed in it until its state is imported again at \
+             the same block"
+        );
+    }
 }
 
 /// The mark that the reducer's report `at` makes in block `number`.

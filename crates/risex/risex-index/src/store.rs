@@ -5,8 +5,12 @@
 //! for its bookkeeping; it is made inside the store's directory and removed when the reader is dropped.
 
 use std::{
+    collections::BTreeSet,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use alloy::primitives::{Address, B256};
@@ -150,6 +154,9 @@ pub struct Index {
     /// The block of the anchor whose registry the builder has read into `addr` through this handle, or
     /// `u64::MAX` for none: a pass that finds the same newest anchor does not read the snapshot again.
     seeded: AtomicU64,
+    /// The anchors whose ranges the inexact pass has said it sets aside through this handle: a service passes
+    /// every minute on one handle, and says each once.
+    aside: Mutex<BTreeSet<u64>>,
 }
 
 /// A column family with its keys' fixed prefix: a prefix bloom makes a scan for a user, a hash or an address skip
@@ -254,6 +261,7 @@ impl Index {
             version,
             secondary: None,
             seeded: AtomicU64::new(u64::MAX),
+            aside: Mutex::default(),
         })
     }
 
@@ -264,6 +272,14 @@ impl Index {
 
     pub(crate) fn set_seeded(&self, block: u64) {
         self.seeded.store(block, Ordering::Relaxed);
+    }
+
+    /// Whether this handle has not yet said that the range of `anchor` is set aside; counts it said.
+    pub(crate) fn first_aside(&self, anchor: u64) -> bool {
+        self.aside
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(anchor)
     }
 
     /// An empty batch of writes.

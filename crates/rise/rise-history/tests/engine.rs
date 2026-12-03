@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{RELEASE, anchor, anchor_of_another_reducer, history, log_dir};
-use rise_history::{CheckVerdict, History, HistoryError};
+use rise_history::{CheckVerdict, History, HistoryError, snapshot_blocks};
 
 /// Anchor to the block of its marker, whichever build wrote it.
 fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
@@ -121,6 +121,54 @@ fn a_history_made_from_a_reader_is_the_one_open_makes() {
     .unwrap();
     assert_eq!(made.state_ranges(), history(dir.path()).state_ranges());
     assert_eq!(made.state_at(240, None).unwrap().state, 140);
+}
+
+/// The ranges of anchors 100 and 200 over blocks 101..=250: the first's anchor is of another reducer, the second's is
+/// this build's.
+fn old_range_then_new() -> tempfile::TempDir {
+    let dir = log_dir(100, 250);
+    anchor_of_another_reducer(dir.path(), 100);
+    anchor(dir.path(), 200);
+    dir
+}
+
+/// A range whose anchor another reducer wrote has no state for this build, and no fill can change that: it is set
+/// aside, and the ranges after it are filled.
+#[test]
+fn a_fill_sets_aside_a_range_whose_anchor_another_reducer_wrote_and_fills_the_next() {
+    let dir = old_range_then_new();
+    assert_eq!(history(dir.path()).fill_snapshots(50).unwrap(), 1);
+    assert_eq!(snapshot_blocks(dir.path()), [250]);
+}
+
+#[test]
+fn a_checked_fill_sets_aside_a_range_whose_anchor_another_reducer_wrote_and_checks_the_next() {
+    let dir = old_range_then_new();
+    let report = history(dir.path())
+        .fill_snapshots_with(50, &mut |_, _| CheckVerdict::Ok)
+        .unwrap();
+    assert_eq!((report.written, report.blocks_replayed), (1, 50));
+    assert_eq!(snapshot_blocks(dir.path()), [250]);
+}
+
+/// A damaged anchor is an error, but it is the fill's last word: the ranges after it are filled first.
+#[test]
+fn a_fill_returns_a_damaged_anchors_error_after_it_has_filled_the_ranges_after_it() {
+    for checked in [false, true] {
+        let dir = log_dir(100, 250);
+        std::fs::write(dir.path().join("anchors/100.snap"), b"junk").unwrap();
+        anchor(dir.path(), 200);
+        let history = history(dir.path());
+        let error = if checked {
+            history
+                .fill_snapshots_with(50, &mut |_, _| CheckVerdict::Ok)
+                .unwrap_err()
+        } else {
+            history.fill_snapshots(50).unwrap_err()
+        };
+        assert!(matches!(error, HistoryError::Anchor { .. }), "{error}");
+        assert_eq!(snapshot_blocks(dir.path()), [250], "checked: {checked}");
+    }
 }
 
 /// What `state_at` says of block 150 over the anchor at 100, which `spoil` has made as it likes.

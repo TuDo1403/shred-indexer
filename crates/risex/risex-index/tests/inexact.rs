@@ -355,6 +355,69 @@ fn an_unreadable_anchor_does_not_stop_the_other_tables() {
     assert!(index.coverage(Table::Inex).expect("coverage").is_empty());
 }
 
+/// An anchor of the log's blocks `at` that another state revision wrote, kept under its block by hand: `add_anchor`
+/// refuses it, as a log that outlived a release holds one.
+fn anchor_of_another_revision(dir: &Path, at: u64) {
+    let b = block(at, None);
+    rise_store::write(
+        &rise_history::anchor_path(dir, at),
+        "0.0.1+contracts-v0.1.30+state-3",
+        4153,
+        at,
+        b.hash,
+        b.timestamp,
+        &state(),
+    )
+    .expect("anchor");
+}
+
+/// The range of an anchor this build cannot read has no state to replay from, and the builder cannot change that:
+/// it goes on to the ranges after it, whose marks are the same whether or not an older range is there.
+#[test]
+fn a_range_whose_anchor_another_reducer_wrote_is_set_aside_and_the_next_one_is_built() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 110, &[(103, 7)]);
+    segment(dir.path(), 121, 130, &[(125, 9)]);
+    anchor_of_another_revision(dir.path(), 100);
+    anchor(dir.path(), 120);
+    let report = run(dir.path());
+    assert_eq!((report.inexact_blocks, report.inexact), (10, 1));
+
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(121, 130)]
+    );
+    assert_eq!(
+        index.inexact(9, 121, 130).expect("user 9"),
+        vec![mark(9, 125)]
+    );
+    // The event index does not wait for state: both segments are in it.
+    assert_eq!(
+        index.coverage(Table::Acct).expect("coverage"),
+        vec![(101, 110), (121, 130)]
+    );
+    // The range stays set aside at every pass: nothing more is built, and nothing fails.
+    assert_eq!(run(dir.path()).inexact_blocks, 0);
+}
+
+/// A damaged anchor is damage, and still fails the pass; the ranges after it are built first.
+#[test]
+fn a_damaged_anchor_does_not_keep_the_ranges_after_it_from_being_built() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 110, &[(103, 7)]);
+    segment(dir.path(), 121, 130, &[(125, 9)]);
+    std::fs::create_dir_all(dir.path().join("anchors")).expect("anchors");
+    std::fs::write(dir.path().join("anchors").join("100.snap"), b"junk").expect("write");
+    anchor(dir.path(), 120);
+    run(dir.path());
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(121, 130)]
+    );
+}
+
 /// A placement of `owner` in market `market`, which the state may not have.
 fn place_in(market: u16, owner: u32) -> Log {
     let mut e = PlaceOrder::decode_log_data(&place(owner).data).expect("a placement");

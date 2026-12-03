@@ -13,7 +13,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
 };
 
 use rocksdb::{DB, LogLevel, Options};
@@ -110,6 +113,7 @@ impl Index {
                 identity,
             }),
             seeded: AtomicU64::new(u64::MAX),
+            aside: Mutex::default(),
         })
     }
 

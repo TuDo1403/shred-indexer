@@ -3,10 +3,11 @@
 
 use rise_plugin::Dapp;
 use rise_source::Block;
+use tracing::warn;
 
 use crate::{
-    HistoryError, Stop, apply_block,
-    engine::History,
+    HistoryError, StateRange, Stop, apply_block,
+    engine::{End, History},
     files::{record_stop, snapshot_blocks, write_checked, write_snapshot},
 };
 
@@ -26,6 +27,16 @@ pub enum CheckVerdict {
 /// only its state, so that it can read what the reducer recorded of the block instead of decoding it again.
 type Check<'a, D> = dyn FnMut(&D, &Block) -> CheckVerdict + 'a;
 
+/// Where the fill of one range starts and what it writes.
+struct FillStart<S> {
+    /// The state it starts from.
+    end: End<S>,
+    /// The last block it replays to.
+    last: u64,
+    /// The multiples of `every` it writes at.
+    missing: Vec<u64>,
+}
+
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FillReport {
@@ -44,7 +55,10 @@ impl<D: Dapp> History<D> {
     ///
     /// A reducer error inside a range ends the replay of that range there and records a stop at its block,
     /// since the range claimed state it does not have; the other ranges are still filled, and the first
-    /// error is returned. The snapshots before it stay. 0 writes none.
+    /// error is returned. The snapshots before it stay. A range whose anchor another reducer wrote has no
+    /// state for this build: it is set aside with a warning, and is no error. An anchor that cannot be read
+    /// for any other reason is an error, returned after the ranges after it are filled, like a reducer's.
+    /// 0 writes none.
     pub fn fill_snapshots(&self, every: u64) -> Result<u64, HistoryError> {
         let (report, errors) = self.fill(every, None)?;
         errors.into_iter().next().map_or(Ok(report.written), Err)
@@ -56,7 +70,9 @@ impl<D: Dapp> History<D> {
     /// again. A reducer error, or `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes
     /// nothing at or past it in that range and goes on to the next range; the stops are in the report.
     /// `CheckVerdict::Abort` ends the fill with [`HistoryError::Aborted`], which carries the stops recorded so far,
-    /// and records nothing for that block; what the fill wrote before stays.
+    /// and records nothing for that block; what the fill wrote before stays. A range whose anchor another reducer
+    /// wrote is set aside with a warning, as in [`Self::fill_snapshots`]; an anchor that cannot be read for any other
+    /// reason is an error returned after the ranges after it are checked, and the stops they recorded are on disk.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
@@ -69,11 +85,58 @@ impl<D: Dapp> History<D> {
         every: u64,
         check: &mut Check<'_, D>,
     ) -> Result<FillReport, HistoryError> {
-        self.fill(every, Some(check)).map(|(report, _)| report)
+        let (report, errors) = self.fill(every, Some(check))?;
+        // A reducer error is a stop in the report; any other error is the fill's to return.
+        errors
+            .into_iter()
+            .find(|error| !matches!(error, HistoryError::Reducer { .. }))
+            .map_or(Ok(report), Err)
     }
 
-    /// The one replay loop of both fills. The second value holds the reducer errors, for the one that
-    /// returns the first of them.
+    /// Where the fill of `range` starts, what it replays to and where it writes; `None` when there is nothing to
+    /// write.
+    fn fill_start(
+        &self,
+        range: StateRange,
+        every: u64,
+        checked: bool,
+        have: &[u64],
+    ) -> Result<Option<FillStart<D::State>>, HistoryError> {
+        let first = (range.anchor / every + 1) * every;
+        let Ok(step) = usize::try_from(every) else {
+            return Ok(None);
+        };
+        let multiples = (first..=range.last).step_by(step);
+        if checked {
+            // A checked fill writes its own snapshot at every multiple it passes: one of unknown origin
+            // there says nothing about the blocks before it, and the marker follows what it wrote.
+            let end = self.checked_start(range)?;
+            let missing = multiples.filter(|&block| block > end.block).collect();
+            return Ok(Some(FillStart {
+                end,
+                last: range.last,
+                missing,
+            }));
+        }
+        // A snapshot that is there and names this build and block is kept, on its header alone.
+        let missing: Vec<u64> = multiples
+            .filter(|block| {
+                !(have.binary_search(block).is_ok() && self.snapshot_is_current(*block))
+            })
+            .collect();
+        let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
+            return Ok(None);
+        };
+        Ok(Some(FillStart {
+            end: self.start_for(range, first - 1)?,
+            last,
+            missing,
+        }))
+    }
+
+    /// The one replay loop of both fills. The second value holds the errors of the ranges, in the order they were
+    /// met: a reducer's (a checked fill has them as stops, and the plain one returns the first) and the start of a
+    /// range that could not be read, which is an error whoever returns it.
     fn fill(
         &self,
         every: u64,
@@ -86,29 +149,24 @@ impl<D: Dapp> History<D> {
         }
         let have = snapshot_blocks(&self.dir);
         for range in self.state_ranges() {
-            let first = (range.anchor / every + 1) * every;
-            let Ok(step) = usize::try_from(every) else {
-                continue;
-            };
-            let multiples = (first..=range.last).step_by(step);
-            let (end, last, missing) = if check.is_some() {
-                // A checked fill writes its own snapshot at every multiple it passes: one of unknown origin
-                // there says nothing about the blocks before it, and the marker follows what it wrote.
-                let end = self.checked_start(range)?;
-                let missing: Vec<u64> = multiples.filter(|&block| block > end.block).collect();
-                (end, range.last, missing)
-            } else {
-                // A snapshot that is there and names this build and block is kept, on its header alone.
-                let missing: Vec<u64> = multiples
-                    .filter(|block| {
-                        !(have.binary_search(block).is_ok() && self.snapshot_is_current(*block))
-                    })
-                    .collect();
-                let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
-                    continue;
+            let FillStart { end, last, missing } =
+                match self.fill_start(range, every, check.is_some(), &have) {
+                    Ok(Some(start)) => start,
+                    Ok(None) => continue,
+                    // Nothing a fill does gives such a range state; the ranges after it are filled.
+                    Err(error) if error.other_reducer().is_some() => {
+                        warn!(
+                            anchor = range.anchor,
+                            %error,
+                            "the range of an anchor another reducer wrote is set aside"
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
+                    }
                 };
-                (self.start_for(range, first - 1)?, last, missing)
-            };
             let mut next = missing.partition_point(|&block| block <= end.block);
             if end.block >= last {
                 continue;

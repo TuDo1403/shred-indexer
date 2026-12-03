@@ -28,14 +28,14 @@ what, and when a run must end. It does not repair or re-seed a state it stopped 
 
 ## Start, import and stop
 
-- **The start state** (`locate`, before the stream): the own snapshot (an unreadable one is set aside with a warning) or the log's
-  history; the snapshot wins a tie. Another reducer's state is set aside when read (an older snapshot that fits is then taken); one
-  not imported under this config (`Emitters::fits`), when the snapshot is read and when the log's is chosen (no older snapshot takes
-  its place). With none left, `run` fails saying which state and why, or with `--import` imports.
+- **The start state** (`locate`): the own snapshot (unreadable: set aside, named first if nothing else gives a state) or the log's
+  history; the snapshot wins a tie. Another reducer's state is set aside when read (an older snapshot that fits is then taken); one not
+  imported under this config (`Emitters::fits`), when the snapshot is read and when the log's is chosen (no older snapshot takes its
+  place); inside a log range an own snapshot needs the range's anchor to fit. With none left `run` fails or, with `--import`, imports.
 - **An import is off unless asked**: it is minutes of reads, and a mistyped `--log` must not become one. It happens only when no
   state was left, never over a log that cannot be read; it needs `--layout` and `--roots`. It takes the file locks first, refuses a
-  market imported without its book, an unlisted proxy implementation of ours (a token is not one) and a log that reaches past its
-  block (the node is behind it), then writes `--out-snapshot` and starts from it, so a crash during catch-up does not import again.
+  market imported without its book, an unlisted proxy implementation of ours (a token is not one) and a log whose last state is
+  past its block (the node is behind it), then writes `--out-snapshot`, registers it as an anchor and starts from it (no second import).
 - **A state of another reducer or config counts as nothing on disk** (another `SCHEMA_VERSION` parks): with none left to start from,
   `serve` keeps it aside and imports again, so a deployment starts itself across upgrades and config releases (a changed tracked
   list: after `log/open.rxl` is sealed or removed), at the price of a re-import; beside a log whose state fits, a config snapshot is

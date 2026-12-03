@@ -353,6 +353,9 @@ tests:
       - eval_time: 12m
         alertname: HistoryRefreshFailing
         exp_alerts: []
+      - eval_time: 14m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
       - eval_time: 40m
         alertname: HistoryRefreshFailing
         exp_alerts: []
@@ -364,6 +367,12 @@ tests:
         values: '0x9 30+30x3 120x100'
     alert_rule_test:
       - eval_time: 14m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 18m
         alertname: HistoryRefreshFailing
         exp_alerts: []
       - eval_time: 20m
@@ -413,6 +422,9 @@ tests:
         values: '0x10 1x60'
     alert_rule_test:
       - eval_time: 14m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+      - eval_time: 17m
         alertname: FeedFullSetFailures
         exp_alerts: []
       - eval_time: 30m

@@ -31,7 +31,7 @@ use risex_index::{INDEX_DIR, Index, Table};
 use risex_indexer::{
     api::ApiConfig,
     builder::spawn_builder,
-    companions::{HistoryService, spawn_history},
+    history::{HistoryService, spawn_history},
 };
 use risex_state::CONTRACTS_TAG;
 use tokio::{

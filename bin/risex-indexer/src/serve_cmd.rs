@@ -26,8 +26,8 @@ use risex_index::INDEX_DIR;
 use risex_indexer::{
     api::ApiConfig,
     builder::spawn_builder,
-    companions::spawn_history,
     glue::Report,
+    history::spawn_history,
     monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
     start::Start,
 };

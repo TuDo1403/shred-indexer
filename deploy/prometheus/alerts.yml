@@ -11,13 +11,13 @@
 # a minute or more is seen and a finer one may not be: it moves a page by under a minute, and a threshold moved by less
 # than its last place passes (SealedFetchErrors' `> 0.1` made `> 0.11`). Four kinds of change leave the result as it
 # is, and pass: a comparison made another that no value of its series tells from it, since the series cannot take the
-# other side (the 0/1 gauges; the `alert` gauge, which emits only 1; `up`, `history_serving`, `changes()` and
-# `increase()`, which are never negative), as `== 0` made `<= 0` or `== 1` made `>= 1`; any one of MonitorOverflows'
-# three `{plugin="risk"}` matchers dropped (`+` matches whole label sets, so the others still filter the sum); a label
-# dropped from a `max by` that the selector already fixes and the rule's `labels:` sets again (`severity` in
-# PluginAlertPage and PluginAlertWarn, whose alerts come out the same); and IndexStalled's `unless on(job, instance)`
-# made `on(instance)` (an `instance` is a `host:port` that no two jobs share; the scenario with two builders under one
-# job tells `on(job)` from `on(job, instance)`, and the tests kill `on(job)`).
+# other side (the 0/1 gauges; the `shred_indexer_alert` gauge, which emits only 1; `up`,
+# `shred_indexer_history_serving`, `changes()` and `increase()`, which are never negative), as `== 0` made `<= 0` or `==
+# 1` made `>= 1`; any one of MonitorOverflows' three `{plugin="risk"}` matchers dropped (`+` matches whole label sets,
+# so the others still filter the sum); a label dropped from a `max by` that the selector already fixes and the rule's
+# `labels:` sets again (`severity` in PluginAlertPage and PluginAlertWarn, whose alerts come out the same); and
+# IndexStalled's `unless on(job, instance)` made `on(instance)` (an `instance` is a `host:port` that no two jobs share;
+# the scenario with two builders under one job tells `on(job)` from `on(job, instance)`, and the tests kill `on(job)`).
 # What is pinned is the expression: the words of a `summary` are read, not tested. IndexerDown, PendingThreadStuck,
 # NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors,
 # EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing
@@ -161,9 +161,10 @@ groups:
       # 1,000 blocks, a fraction of a second), the inexact pass, which takes about an hour for each million sealed blocks,
       # by indexing the segments sealed meanwhile between its batches (about one every 17 minutes of a live chain). So the
       # rule needs all three: no pass finished (`increase[1h] == 0`), the covered block not moved (`changes[1h] == 0`),
-      # and segments being sealed (`log_segments_sealed_total` rising in the hour, from the indexer, matched by `job`, which
-      # both deployments share), so that a chain halt or a parked indexer, where a rebuild's replay has nothing to catch
-      # up, does not page. A rebuild never fires it while the log is written, and a pass that hangs does, in a rebuild
+      # and segments being sealed (`shred_indexer_log_segments_sealed_total` rising in the hour, from the indexer,
+      # matched by `job`, which both deployments share), so that a chain halt or a parked indexer, where a rebuild's
+      # replay has nothing to catch up, does not page. A rebuild never fires it while the log is written, and a pass
+      # that hangs does, in a rebuild
       # too. `for: 15m` after the window: about 1 h 15 m after a builder stops. It resolves at the first evaluation after
       # a pass finishes, the covered block moves or a pass fails, with no window to empty. A new series (a first start,
       # or a new pod IP) is judged on the samples it has: a hang or a wait from the start pages about 16 minutes after its
@@ -227,7 +228,7 @@ groups:
         expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
         for: 5m
         annotations:
-          summary: "The feed's full sets keep failing to be written (two within 10 minutes, for 5): the log says `feed full set write failed` with the cause, usually the feed's volume full (compose: the `feed` tmpfs, 2 GiB; a ring over 1 GiB needs it larger). A reader that starts late or is lapped has nothing to join from and exits 1; `accounts_negative_equity` stays as the backstop. After a fix it goes on firing for up to 10 minutes. docs/operations.md sections 10 and 15."
+          summary: "The feed's full sets keep failing to be written (two within 10 minutes, for 5): the log says `feed full set write failed` with the cause, usually the feed's volume full (compose: the `feed` tmpfs, 2 GiB; a ring over 1 GiB needs it larger). A reader that starts late or is lapped has nothing to join from and exits 1; `shred_indexer_accounts_negative_equity` stays as the backstop. After a fix it goes on firing for up to 10 minutes. docs/operations.md sections 10 and 15."
       # A frame the ring could not carry (an account in more than 256 markets) is not a retry: it is lost, and every reader
       # stops at the marker that took its place (the run goes on), so the first one pages, as EventLogDropping does for the
       # event log. It keeps firing for up to 10 minutes after the last one, when the window empties.
@@ -252,7 +253,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "A worker of plugin {{ $labels.plugin }} died and the run goes on without it: its keys are no longer followed. Restart the process (every worker is rebuilt from the state); docs/operations.md section 8, `plugin_dead_total`."
+          summary: "A worker of plugin {{ $labels.plugin }} died and the run goes on without it: its keys are no longer followed. Restart the process (every worker is rebuilt from the state); docs/operations.md section 8, `shred_indexer_plugin_dead_total`."
       # One series for each replica (`PARTITION`): a plugin with only `Route::All` records runs in full on every replica
       # and raises the same alert in each (docs/operations.md section 17), so the rules merge them by `max`.
       - alert: PluginAlertPage

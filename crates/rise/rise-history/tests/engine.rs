@@ -329,7 +329,7 @@ fn a_checked_fill_that_fails_on_an_anchor_names_the_stops_it_recorded_after_it()
     let text = error.to_string();
     assert!(text.contains("anchors/100.snap"), "{text}");
     assert!(
-        text.contains("stops this fill recorded before it: block 230: the check said so"),
+        text.contains("stops this fill recorded: block 230: the check said so"),
         "{text}"
     );
 }

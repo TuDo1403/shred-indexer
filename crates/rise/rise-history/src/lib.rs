@@ -50,7 +50,7 @@ fn recorded(stops: &[Stop]) -> String {
         .iter()
         .map(|stop| format!("block {}: {}", stop.block, stop.cause))
         .collect();
-    format!("; stops this fill recorded before it: {}", list.join("; "))
+    format!("; stops this fill recorded: {}", list.join("; "))
 }
 
 /// What an anchor's error says: the store's refusal when it made one, else the reason the log gave.
@@ -96,16 +96,16 @@ pub enum HistoryError {
         block: u64,
         /// Why the check could not be made.
         why: String,
-        /// The stops this fill recorded before it, in the order they were met.
+        /// The stops this fill recorded, in the order they were met.
         stops: Vec<Stop>,
     },
-    /// A checked fill went on past a range whose anchor cannot be read, and recorded stops in the ranges after it: the
-    /// anchor's error, with those stops, which are on disk and which no report then carries.
+    /// A checked fill went on past a range whose anchor cannot be read, and recorded stops: the anchor's error, with
+    /// every stop the fill recorded, which are on disk and which no report then carries.
     #[error("{first}{}", recorded(stops))]
     Incomplete {
         /// The first error of a range's start.
         first: Box<Self>,
-        /// The stops the fill recorded, in the order they were met.
+        /// The stops this fill recorded, in the order they were met.
         stops: Vec<Stop>,
     },
     /// An anchor that cannot be used or kept.

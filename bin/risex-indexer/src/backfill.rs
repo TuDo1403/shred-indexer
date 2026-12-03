@@ -351,7 +351,7 @@ fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u3
 /// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
 /// the node could not be asked for is an error, and records nothing: the next run checks it again. So is an anchor that
 /// cannot be read (a range whose anchor another reducer wrote is set aside, and no error). The error names the stops
-/// this run recorded before it, which no report then carries.
+/// this run recorded, which no report then carries.
 pub async fn replay<B>(
     log: &Path,
     every: u64,

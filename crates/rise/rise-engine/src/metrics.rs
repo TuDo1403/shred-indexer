@@ -407,7 +407,8 @@ fn index(m: &mut Out, s: ServiceFigures) {
     );
     m.counter(
         "shred_indexer_index_failures_total",
-        "Passes the index builder could not finish, or finished with a part failed (the inexact pass, or the newest anchor's registry); it tries again at the next one.",
+        "Passes the index builder could not finish, or finished with a part failed (the inexact pass, or the newest \
+         anchor's registry); it tries again at the next one.",
         s.index_failures,
     );
     m.gauge(

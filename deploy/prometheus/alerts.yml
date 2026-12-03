@@ -11,6 +11,10 @@
 # SealedFetchErrors, EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and
 # MarketWithoutMark state no timing beyond their `for:`: their scenarios pin that, their thresholds and their clauses.
 #
+# The edges the scenarios pin are those of the Prometheus that deploy/compose.yaml pins, whose image check-alerts.sh
+# reads from there. Another version can differ by one sample at an edge (from 3.0 a range selector leaves out the sample
+# at its start): the cluster's Prometheus that loads these rules under helm is not pinned by this repository.
+#
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
 # ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for
 # HistoryRefreshFailing; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for

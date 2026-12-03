@@ -7,7 +7,9 @@
 # Runs `promtool check rules` on the rules and `promtool test rules` on deploy/prometheus/alerts.test.yml, with the
 # promtool of the Prometheus image compose runs (read from deploy/compose.yaml, so the rules are checked by the version
 # that loads them), offline: `docker run --network none`. The image is pulled when the machine has not got it (CI does).
-# check-metrics.sh reads the metric names in the rules; this reads their PromQL and their timings.
+# check-metrics.sh reads the metric names in the rules; this reads their PromQL and their timings. The scenarios pin the
+# window edges of that version: another can differ by one sample at an edge (from 3.0 a range selector leaves out the
+# sample at its start), and the cluster's Prometheus that loads the rules under helm is not pinned by this repository.
 #
 # `promtool test rules` compares an alert's annotations exactly, so the tests run on a copy of the rules with the
 # annotations removed: the tests pin each rule's expression, window and `for:`, not the words of its summary.

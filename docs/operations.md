@@ -163,7 +163,7 @@ bootstrap` (15 to 25 minutes):
    It exits 1, and writes no snapshot, when a book failed to import. It takes `/data/state.snap.lock` first, so it is
    refused while a run holds that snapshot: stop the service before bootstrapping into its volume.
 
-A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the snapshot`,
+A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the start state` (saying where it came from: the snapshot, the log or the import),
 `shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the
 snapshot, then `200 ok` from the first block sealed from shreds. Catch-up applies sealed blocks from their
 receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about one, so
@@ -309,7 +309,7 @@ snapshot, and `/healthz` says `starting`.
 
 | Alert | First thing to check | On a normal start |
 |---|---|---|
-| `IndexerDown` (1 m) | `docker compose ps`; the exit code | the compose start period is 600 s (an import takes up to four minutes on the public endpoint). `serve` binds the metrics port before the lock, the node and any import, so a slow `serve` start never fires it. `run` binds it after them and Prometheus scrapes every 5 s, so a `run` start slower than a minute fires it: check the snapshot is of this chain |
+| `IndexerDown` (1 m) | `docker compose ps`; the exit code | the compose start period is 600 s (an import takes up to four minutes on the public endpoint). `serve` binds the metrics port before the lock, the node and any import, so a slow `serve` start never fires it. `run` binds it after the lock and the node and before any import, and Prometheus scrapes every 5 s, so a `run` start whose lock or node takes longer than a minute fires it: check the snapshot is of this chain |
 | `PendingThreadStuck` (1 m) | a stack of the process; CPU | not judged before the first block from shreds |
 | `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | none: shreds arrive during catch-up; fires at once for a `--ws` that never delivers |
 | `SealedSideStalled` (1 m) | the JSON-RPC endpoint: behind or hung | none |

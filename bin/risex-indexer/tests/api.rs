@@ -6,7 +6,7 @@ mod common;
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -120,7 +120,7 @@ fn log_dir() -> tempfile::TempDir {
     )
     .unwrap();
     rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &path).unwrap();
-    risex_index::build::build(dir.path(), &AtomicBool::new(false)).unwrap();
+    common::build_index(dir.path());
     dir
 }
 

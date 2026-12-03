@@ -350,7 +350,9 @@ fn indexed_log(dir: &std::path::Path) {
     )
     .unwrap();
     rise_history::add_anchor::<risex_dapp::Risex>(dir, &snap).unwrap();
-    risex_index::build::build(dir, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    let index = Index::open(&dir.join(INDEX_DIR)).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    risex_index::build::build_index_with(&index, dir, &stop, &mut None, &mut |_| {}).unwrap();
 }
 
 /// The history service on `dir`, refreshing every 50 ms.

@@ -5,13 +5,12 @@ mod common;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::primitives::{Address, B256, Bytes, U256, aliases::U56};
-use common::{addr, block, dump, log_of, meta, open, registered, seal, tracked, tx};
+use common::{
+    addr, block, build, build_index, dump, log_of, meta, open, registered, seal, tracked, tx,
+};
 use rise_log::{LoggedBlock, LoggedLog, OpenSegment, write_segment};
 use risex_abi::RisexEvents as E;
-use risex_index::{
-    BUILDER_VERSION, INDEX_DIR, Index, Pos, Table,
-    build::{BuildReport, build, build_index},
-};
+use risex_index::{BUILDER_VERSION, INDEX_DIR, Index, Pos, Table, build::BuildReport};
 
 #[test]
 fn the_index_directory_name_is_fixed() {

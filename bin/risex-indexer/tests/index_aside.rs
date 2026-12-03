@@ -103,7 +103,7 @@ fn a_failed_inexact_pass_is_counted_and_the_event_index_still_passed() {
 #[test]
 fn a_damaged_newest_anchor_is_a_failed_pass_though_the_inexact_pass_did_not_need_it() {
     let log = log_with_anchor(of_this_build);
-    risex_index::build::build(log.path(), &AtomicBool::new(false)).unwrap();
+    common::build_index(log.path());
     let reducer = risex_state::reducer_version();
     let block = (110, B256::repeat_byte(110), 1_110);
     rise_history::write_snapshot(log.path(), &reducer, 4153, block, &common::state()).unwrap();
@@ -175,7 +175,7 @@ fn a_range_set_aside_is_said_once_by_the_handle_that_keeps_passing() {
 #[test]
 fn a_set_aside_range_with_snapshots_of_the_old_build_is_said_once_and_not_scanned() {
     let log = log_with_anchor(of_this_build);
-    risex_index::build::build(log.path(), &AtomicBool::new(false)).unwrap();
+    common::build_index(log.path());
     let old = "0.0.1+contracts-v0.1.30+state-3";
     rise_history::write_snapshot(
         log.path(),

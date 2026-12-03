@@ -2,6 +2,8 @@
 //! point.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use alloy::primitives::{B256, I256, U256};
 use risex_index::{AccountHead, BUILDER_VERSION, Index, IndexError, Pos, Table, point_keys};
 use risex_state::position::Position;
@@ -289,8 +291,10 @@ mod stored {
     use alloy::primitives::Address;
     use rise_log::{Meta, OpenSegment, Reader};
     use risex_dapp::history::History;
-    use risex_index::{Index, Pos, build::build};
+    use risex_index::{Index, Pos};
     use risex_state::state::State;
+
+    use crate::common::build;
     use risex_views::{account_record, account_view, market_row, view_of};
 
     pub(crate) const ANCHOR: u64 = 26_946_852;
@@ -573,12 +577,14 @@ mod synthetic {
     use rise_source::{Block, TxLogs};
     use risex_abi::RisexEvents::DepositedCollateral;
     use risex_dapp::Risex;
-    use risex_index::{Index, Pos, build::build};
+    use risex_index::{Index, Pos};
     use risex_state::{
         book::Book,
         state::{Contracts, Funding, Market, State},
     };
     use risex_views::{account_view, market_row, view_of};
+
+    use crate::common::build;
 
     const PM: Address = address!("00000000000000000000000000000000000000a1");
     const OM: Address = address!("00000000000000000000000000000000000000a2");

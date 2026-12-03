@@ -6,15 +6,12 @@ mod common;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::primitives::{Address, B256};
-use common::{addr, block, dump, log_of, open, registered, seal, tx};
+use common::{addr, block, build, build_index, dump, log_of, open, registered, seal, tx};
 use rise_history::add_anchor;
 use rise_log::{LoggedBlock, LoggedLog};
 use risex_abi::RisexEvents as E;
 use risex_dapp::Risex;
-use risex_index::{
-    Index, IndexError, Pos, Table,
-    build::{BuildReport, build, build_index},
-};
+use risex_index::{Index, IndexError, Pos, Table, build::BuildReport};
 use risex_state::state::{Contracts, State};
 
 const fn p(block: u32, tx: u16) -> Pos {

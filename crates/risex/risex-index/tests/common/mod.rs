@@ -1,7 +1,7 @@
 //! Logs made by hand, sealed and indexed, and the store read back: what the builder's tests share.
 #![allow(dead_code, missing_docs, unreachable_pub, clippy::expect_used)]
 
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::{
     primitives::{Address, B256},
@@ -9,7 +9,10 @@ use alloy::{
 };
 use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
-use risex_index::{Index, TABLES};
+use risex_index::{
+    INDEX_DIR, Index, IndexError, TABLES,
+    build::{BuildReport, build_index_with},
+};
 
 pub const fn tracked() -> Address {
     Address::repeat_byte(0xee)
@@ -67,6 +70,21 @@ pub const fn block(number: u64, txs: Vec<LoggedTx>) -> LoggedBlock {
 
 pub fn seal(dir: &Path, blocks: &[LoggedBlock]) {
     write_segment(dir, &meta(), blocks, 3).expect("segment");
+}
+
+/// One pass of the builder over the log in `dir`, in the store `dir/index`, which it opens and closes again.
+pub fn build(dir: &Path, stop: &AtomicBool) -> Result<BuildReport, IndexError> {
+    let index = Index::open(&dir.join(INDEX_DIR))?;
+    build_index(&index, dir, stop)
+}
+
+/// One pass of the builder over `log`, in a store that is already open: no listing is kept, and no progress is told.
+pub fn build_index(
+    index: &Index,
+    log: &Path,
+    stop: &AtomicBool,
+) -> Result<BuildReport, IndexError> {
+    build_index_with(index, log, stop, &mut None, &mut |_| {})
 }
 
 pub fn open(dir: &Path) -> Index {

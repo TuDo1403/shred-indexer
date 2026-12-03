@@ -132,26 +132,11 @@ impl BuildReport {
 /// both wait.
 pub const IDLE: Duration = Duration::from_secs(60);
 
-/// Indexes what the store in `<log>/index` lacks of the log's sealed segments, in one pass: a builder that stands
-/// makes one pass at a time, as `serve`'s and `index` do.
-pub fn build(log: &Path, stop: &AtomicBool) -> Result<BuildReport, IndexError> {
-    let index = Index::open(&log.join(crate::INDEX_DIR))?;
-    build_index(&index, log, stop)
-}
-
-/// [`build`] on a store already open.
-pub fn build_index(
-    index: &Index,
-    log: &Path,
-    stop: &AtomicBool,
-) -> Result<BuildReport, IndexError> {
-    build_index_with(index, log, stop, &mut None, &mut |_| {})
-}
-
-/// [`build_index`] that calls `progress` after each range the event pass indexes and after each batch the inexact pass
-/// writes, once that pass has taken the segments sealed meanwhile and before `stop` is looked at. A long rebuild, in
-/// either pass, then shows how far the index has come (`progress` may read the store's coverage), and ends within a
-/// range or a batch of a stop.
+/// Indexes what the store lacks of the log's sealed segments, in one pass: a builder that stands makes one pass at a
+/// time, as `serve`'s and `index` do. It calls `progress` after each range the event pass indexes and after each batch
+/// the inexact pass writes, once that pass has taken the segments sealed meanwhile and before `stop` is looked at. A
+/// long rebuild, in either pass, then shows how far the index has come (`progress` may read the store's coverage), and
+/// ends within a range or a batch of a stop.
 ///
 /// `kept` is the listing of `log` that a service keeps between its calls (`serve` makes one at each of its passes):
 /// a pass refreshes it, which reads the head of a segment only when it is new or replaced, and a pass that finds

@@ -1,5 +1,7 @@
 //! The positions the reducer could not make exact, indexed from the replay of the log.
 
+mod common;
+
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -9,6 +11,7 @@ use alloy::{
     primitives::{Address, B256, Log, U256, Uint, address},
     sol_types::SolEvent,
 };
+use common::build;
 use rise_history::{add_anchor, record_stop};
 use rise_log::{LoggedBlock, Meta, OpenSegment, Reader, write_segment};
 use rise_source::{Block, TxLogs};
@@ -16,7 +19,7 @@ use risex_abi::RisexEvents::PlaceOrder;
 use risex_dapp::Risex;
 use risex_index::{
     Index, IndexError, InexactMark, Pos, Table,
-    build::{BuildReport, build, build_index_with},
+    build::{BuildReport, build_index_with},
 };
 use risex_state::{
     book::Book,

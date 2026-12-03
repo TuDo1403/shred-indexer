@@ -15,6 +15,7 @@ use alloy::{
 use eyre::{WrapErr, bail, ensure, eyre};
 use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, Versions};
+use risex_dapp::Risex;
 use risex_import::state::{ImportReport, Patient, check_and_import_state, read_relayers};
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
@@ -75,28 +76,35 @@ pub fn refuse_failed_books(report: &ImportReport) -> eyre::Result<()> {
     bail!("the import has no order book for {}", books.join("; "))
 }
 
-/// Fails when the log in `log` reaches a block past `block`, the import's: the node the import reads is behind the log,
-/// and a start from the import would run blocks the log holds. The log reaches as far as its last state block
-/// ([`reach`]: the block `locate` would start from, with no replay and whatever its anchors say).
-fn refuse_behind_the_log(log: Option<&Path>, block: u64) -> eyre::Result<()> {
-    let Some(log) = log else { return Ok(()) };
+/// Fails when the log in `log` has a state past `block`, the import's: the node the import reads is behind the log, and
+/// a start from the import would run blocks the log holds. The log's last state block ([`reach`]: the block `locate`
+/// would start from, with no replay and whatever its anchors say) is what it has, and is returned: the import is
+/// inside a state range of the log exactly when it is that block.
+fn refuse_behind_the_log(log: Option<&Path>, block: u64) -> eyre::Result<Option<u64>> {
+    let Some(log) = log else { return Ok(None) };
     let reached =
         reach(log).wrap_err_with(|| format!("how far the log {} reaches", log.display()))?;
     if let Some(logged) = reached {
         ensure!(
             logged <= block,
-            "the import is at block {block}, and the log reaches block {logged}: the node is behind the log; \
+            "the import is at block {block}, and the log's last state is block {logged}: the node is behind the log; \
              import again against a node that has caught up"
         );
     }
-    Ok(())
+    Ok(reached)
 }
 
 /// Refuses an imported state that lacks a book, or one the log reaches past (`refuse_behind_the_log`), writes the
-/// rest to `out_snapshot`, and starts from that file through [`find_start`], which with `log` also registers it there
-/// as an anchor. Nothing is written for a refused state. `import_at_tip` asks the log before its reads, and this asks
-/// again as the guard. `find_start` needs no config check: the state it reads back is the one just made under the
-/// config, and the check that it is the start is the guard below.
+/// rest to `out_snapshot`, registers it as an anchor of `log` and starts from that file through [`find_start`].
+/// Nothing is written for a refused state. `import_at_tip` asks the log before its reads, and this asks again as the
+/// guard. `find_start` needs no config check: the state it reads back is the one just made under the config, and the
+/// check that it is the start is the guard below.
+///
+/// An import is the chain's state, which an anchor is. `find_start` registers one that no state range holds, which is
+/// every import past the log's end; one at exactly that end is inside the last range, whose anchor is the old config's,
+/// so it is registered here: the old range would run on through the blocks of this run. A block that already has an
+/// anchor of the log is not written over (an anchor is never rewritten): the import fails saying so, with its snapshot
+/// kept in `out_snapshot`.
 pub fn save_and_start(
     state: State,
     report: ImportReport,
@@ -105,7 +113,7 @@ pub fn save_and_start(
     log: Option<&Path>,
 ) -> eyre::Result<(Start, ImportReport)> {
     refuse_failed_books(&report)?;
-    refuse_behind_the_log(log, at.block)?;
+    let reached = refuse_behind_the_log(log, at.block)?;
     rise_store::write(
         out_snapshot,
         &risex_state::reducer_version(),
@@ -115,6 +123,17 @@ pub fn save_and_start(
         at.timestamp,
         &state,
     )?;
+    if let Some(log) = log
+        && reached == Some(at.block)
+    {
+        rise_history::add_anchor::<Risex>(log, out_snapshot).map_err(|error| {
+            eyre!(
+                "the import at block {} cannot be registered as an anchor of the log: {error}; an anchor is never \
+                 rewritten: move it aside, with the indexer stopped, and import again",
+                at.block
+            )
+        })?;
+    }
     let mut start = find_start(Some(out_snapshot), log)?.ok_or_else(|| {
         eyre!(
             "the imported snapshot {} cannot be read back",

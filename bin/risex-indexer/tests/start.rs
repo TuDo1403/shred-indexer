@@ -555,29 +555,34 @@ fn run_refuses_a_state_leading_with_the_state_and_names_import() {
     assert!(message.find(other).expect(&message) < remedy, "{message}");
 }
 
+/// What `import_at_tip` reads of the chain's block `block`.
+const fn import_at(block: u64) -> ImportAt {
+    ImportAt {
+        chain_id: 4153,
+        block,
+        hash: B256::repeat_byte(block as u8),
+        timestamp: 1_000 + block,
+    }
+}
+
 /// An import the log reaches past is refused before anything is written: the node the import read is behind the log,
-/// and a start from it would replay blocks the log holds. An import at the log's end or past it starts from itself.
+/// and a start from it would replay blocks the log holds. An import at the log's end or past it starts from itself,
+/// and is an anchor of the log: the state the chain gave, which the old anchor's range does not run on through.
 #[test]
 fn an_import_the_log_reaches_past_is_refused_naming_both_blocks_and_writes_nothing() {
     let log = history();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.snap");
-    let at = |block: u64| ImportAt {
-        chain_id: 4153,
-        block,
-        hash: B256::repeat_byte(block as u8),
-        timestamp: 1_000 + block,
-    };
-    let save = |block: u64| {
+    let save = |log: &Path, block: u64| {
         save_and_start(
             state(),
             ImportReport::default(),
-            at(block),
+            import_at(block),
             &out,
-            Some(log.path()),
+            Some(log),
         )
     };
-    let error = save(110).unwrap_err().to_string();
+    let error = save(log.path(), 110).unwrap_err().to_string();
     assert!(
         error.contains("110") && error.contains("120") && error.contains("behind the log"),
         "{error}"
@@ -586,15 +591,18 @@ fn an_import_the_log_reaches_past_is_refused_naming_both_blocks_and_writes_nothi
     // A snapshot already there is left as it was.
     snapshot(&out, 99, &state());
     let before = fs::read(&out).unwrap();
-    assert!(save(119).is_err());
+    assert!(save(log.path(), 119).is_err());
     assert_eq!(fs::read(&out).unwrap(), before);
+    assert_eq!(anchors(log.path()), [100]);
 
     for block in [120, 121] {
-        let (start, _) = save(block).unwrap();
+        let log = history();
+        let (start, _) = save(log.path(), block).unwrap();
         assert_eq!(
             (start.header.block, start.from, start.replayed),
             (block, StartFrom::Import, 0)
         );
+        assert_eq!(anchors(log.path()), [100, block]);
     }
 }
 
@@ -801,4 +809,39 @@ fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
         .to_string();
     assert!(error.contains("nothing to start from"), "{error}");
     assert!(error.contains("the log:"), "{error}");
+}
+
+/// An import at a block where the log already has an anchor is not registered over it: an anchor is never rewritten.
+/// The import is refused naming the block and what to do; its snapshot is written, so that the minutes of reads are not
+/// lost, and the anchor is as it was.
+#[test]
+fn an_import_at_a_block_that_has_another_anchor_is_refused_and_says_what_to_do() {
+    let log = history();
+    let anchor = log.path().join("anchors").join("120.snap");
+    let b = block(120);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    rise_store::write(&anchor, other, 4153, 120, b.hash, b.timestamp, &state()).unwrap();
+    let kept = fs::read(&anchor).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.snap");
+    let error = save_and_start(
+        state(),
+        ImportReport::default(),
+        import_at(120),
+        &out,
+        Some(log.path()),
+    )
+    .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("block 120 already has a different anchor")
+            && message.contains("move it aside"),
+        "{message}"
+    );
+    assert_eq!(fs::read(&anchor).unwrap(), kept);
+    assert_eq!(anchors(log.path()), [100, 120]);
+    assert!(
+        out.exists(),
+        "the import is kept for the start that follows"
+    );
 }

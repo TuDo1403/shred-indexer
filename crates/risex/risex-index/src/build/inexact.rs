@@ -52,9 +52,9 @@ pub(in crate::build) fn index_inexact(
     // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
     let sealed = merge(pass.seen.clone());
     let stop = pass.stop;
-    // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
-    // registers its own snapshot as one at every start) means the state engine now answers from an imported
-    // state there, so the marks are replayed from the anchors that stand now.
+    // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (a start registers the
+    // snapshot it begins from as one when no state range holds its block, and an import always) means the state
+    // engine now answers from an imported state there, so the marks are replayed from the anchors that stand now.
     let allowed: Vec<(u64, u64)> = history
         .state_ranges()
         .iter()

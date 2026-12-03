@@ -10,7 +10,7 @@ use rise_log::Reader;
 use risex_abi::decode_raw;
 use risex_index::{
     Named, Pos, Table,
-    build::{anchor_registry, newest_anchor},
+    build::{AnchorRegistry, anchor_registry, newest_anchor},
     keys, named, registers,
 };
 use serde::Serialize;
@@ -161,9 +161,9 @@ fn registry(log: &Path, reader: &Reader, ranges: &[(u64, u64)]) -> eyre::Result<
     // read the anchor seeded holds that registry too, and differs by it: nothing here can tell those addresses from a
     // real difference (the anchor is not decoded), so the report says it. A damaged anchor is a failure here too.
     if let Some(block) = newest_anchor(log)? {
-        match rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, block) {
-            None => users.extend(anchor_registry(log, block)?),
-            Some(refusal) => {
+        match anchor_registry(log, block)? {
+            AnchorRegistry::Read(registry) => users.extend(registry),
+            AnchorRegistry::SetAside(refusal) => {
                 let reducer = refusal
                     .other_reducer()
                     .map(ToString::to_string)

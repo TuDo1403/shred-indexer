@@ -18,8 +18,8 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
+use rise_history::HistoryError;
 use rise_log::Reader;
-use rise_store::StoreError;
 use serde::Serialize;
 
 use crate::{
@@ -456,24 +456,36 @@ pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
     Ok(anchors.last().copied())
 }
 
-/// Every `(address, user id)` of the registry inside the anchor at `block`. A user id is given once and
-/// never reused (`AccountRegistry.getOrRegister`, contracts v0.1.30), so these hold for every later block.
-///
-/// # Errors
-/// The anchor cannot be read or does not match this build's state encoding.
-pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, IndexError> {
-    let path = rise_history::anchor_path(log, block);
-    read_registry(&path).map_err(|e| IndexError::Anchor(format!("{}: {e}", path.display())))
+/// What the anchor at `block` gives of its registry.
+#[derive(Debug)]
+pub enum AnchorRegistry {
+    /// Every `(address, user id)` of the registry inside it. A user id is given once and never reused
+    /// (`AccountRegistry.getOrRegister`, contracts v0.1.30), so these hold for every later block.
+    Read(Vec<(Address, u32)>),
+    /// Nothing: its header says another reducer wrote it, which no read changes. It is set aside, as the walkers of the
+    /// state ranges set its range aside, and is no failure. The refusal is the engine's, with the other reducer's name.
+    SetAside(HistoryError),
 }
 
-/// [`anchor_registry`] of the anchor file at `path`, with the store's own refusal, which tells another reducer's anchor
-/// from a damaged one.
-fn read_registry(path: &Path) -> Result<Vec<(Address, u32)>, StoreError> {
+/// The registry of the anchor at `block`, or its set-aside refusal. The one decision of the seed and of the audit of
+/// the address table, which must agree: the header says whether another reducer wrote the anchor before anything of it
+/// is read.
+///
+/// # Errors
+/// The anchor cannot be read: it is damaged, or missing.
+pub fn anchor_registry(log: &Path, block: u64) -> Result<AnchorRegistry, IndexError> {
+    if let Some(refusal) = rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, block) {
+        return Ok(AnchorRegistry::SetAside(refusal));
+    }
+    let path = rise_history::anchor_path(log, block);
     let (_, state) = rise_store::read_compatible::<risex_state::state::State>(
-        path,
+        &path,
         &risex_state::reducer_version(),
-    )?;
-    Ok(state.accounts().map(|(user, a)| (a, user)).collect())
+    )
+    .map_err(|e| IndexError::Anchor(format!("{}: {e}", path.display())))?;
+    Ok(AnchorRegistry::Read(
+        state.accounts().map(|(user, a)| (a, user)).collect(),
+    ))
 }
 
 /// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after the
@@ -496,29 +508,27 @@ fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Resu
     if index.seeded() == Some(newest) {
         return Ok(());
     }
-    // Another reducer's anchor is decided from its header, as the walkers of the state ranges decide it: nothing of it
-    // is read, it is no failure, and it is said once through this handle, whichever of the passes meets it first. A
-    // pass seeds before its inexact pass looks at the ranges, so this is the one that says it, with what it costs here;
-    // for an anchor written between the two it is the inexact pass, without the clause.
-    if let Some(error) = rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, newest) {
-        if index.first_aside(newest) {
-            tracing::warn!(
-                anchor = newest,
-                %error,
-                "{}; the addresses of its registry come from events only",
-                rise_history::SET_ASIDE
-            );
+    // A pass seeds before its inexact pass looks at the ranges, so this is the one that says an anchor another
+    // reducer wrote is set aside, with what it costs here: said once through this handle, whichever of the passes
+    // meets it first. For an anchor written between the two it is the inexact pass, without the clause.
+    let registry = match anchor_registry(log, newest) {
+        Ok(AnchorRegistry::Read(registry)) => registry,
+        Ok(AnchorRegistry::SetAside(error)) => {
+            if index.first_aside(newest) {
+                tracing::warn!(
+                    anchor = newest,
+                    %error,
+                    "{}; the addresses of its registry come from events only",
+                    rise_history::SET_ASIDE
+                );
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
-    let path = rise_history::anchor_path(log, newest);
-    let registry = match read_registry(&path) {
-        Ok(registry) => registry,
         Err(e) => {
             // Tried again at every pass, because the failure may be a moment's; the cost is one snapshot read per
             // pass while the anchor stays unreadable, and one line. A conflict or a failed write below is not
             // remembered either. A damaged anchor is counted, as the inexact pass's failure is.
-            report.anchor_failed = Some(format!("{}: {e}", path.display()));
+            report.anchor_failed = Some(e.to_string());
             tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
             return Ok(());
         }

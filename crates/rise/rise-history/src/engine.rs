@@ -182,7 +182,7 @@ impl<D: Dapp> History<D> {
     }
 
     /// The ranges the log gives, given what it holds, whatever their anchors: one whose anchor another reducer wrote is
-    /// among them, and a start or a query in it is refused. A lister of the ranges that have state asks
+    /// among them, and a start or a query in it is refused. A lister of the ranges a build holds asks
     /// [`Self::held_and_set_aside`].
     ///
     /// Only segments labelled with a contracts version the reducer reduces carry state: a range ends at
@@ -225,10 +225,11 @@ impl<D: Dapp> History<D> {
         self.other_reducers_refusal(anchor).is_none()
     }
 
-    /// The state ranges split by what this build does with their anchors: the ranges it has state in, and then the
-    /// ranges it sets aside because another reducer wrote their anchors ([`other_reducers_refusal`], one header read
-    /// each). A range whose anchor is damaged is held. Every lister of the ranges asks this one split, so
-    /// that none gives a set-aside range as one that holds state. [`Self::state_ranges`] is the log's own ranges: a
+    /// The state ranges split by what this build does with their anchors: the ranges it holds, and then the ranges it
+    /// sets aside because another reducer wrote their anchors ([`other_reducers_refusal`], one header read each). Held
+    /// means this build reads the anchor's reducer, not that the anchor can be read: a range whose anchor is damaged or
+    /// missing is held too, so that a query in it says what is wrong. Every lister of the ranges asks this one split,
+    /// so that none gives a set-aside range as one that is held. [`Self::state_ranges`] is the log's own ranges: a
     /// start or a query that must be refused in a set-aside range reads those.
     pub fn held_and_set_aside(&self) -> (Vec<StateRange>, Vec<StateRange>) {
         self.state_ranges()

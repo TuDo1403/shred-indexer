@@ -256,7 +256,8 @@ pub struct Status {
     pub log: Vec<(u64, u64)>,
     /// The open segment's blocks, if it holds any.
     pub open: Option<(u64, u64)>,
-    /// The ranges that have state, as `(anchor, last)`.
+    /// The state ranges this build holds, as `(anchor, last)`: it reads their anchors' reducer (a damaged anchor is
+    /// held too, for a query in its range to say what is wrong).
     pub state: Vec<(u64, u64)>,
     /// The blocks where state stopped, and why.
     pub stops: Vec<(u64, String)>,

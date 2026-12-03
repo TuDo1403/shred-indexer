@@ -22,8 +22,9 @@ pub struct Stop {
     pub cause: String,
 }
 
-/// An inclusive run of blocks that have state: `anchor` is the block the imported state is of, `last` the
-/// last block a replay can reach.
+/// An inclusive run of blocks a replay can reach from an anchor: `anchor` is the block the imported state is of, `last`
+/// the last block a replay can reach. Whether this build holds the range is [`crate::History::held_and_set_aside`]'s to
+/// say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateRange {
     /// The anchor's block.
@@ -116,7 +117,7 @@ impl Coverage {
         stops
     }
 
-    /// The inclusive ranges that have state, ascending by anchor, given the ranges the log holds (ascending,
+    /// The inclusive ranges a replay can reach, ascending by anchor, given the ranges the log holds (ascending,
     /// merged where they touch, as `rise_log::Reader::coverage` gives them).
     ///
     /// A range starts at an anchor and runs through the log's run of consecutive blocks that begins at or

@@ -55,6 +55,6 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
   a permit; the answer is `risex_views::account_view` of the state with the account's `inex` marks from the anchor to the point
   when that table covers the range, else `inexact: null`. The tables cannot say at an anchor block, in the open segment, where a
   market has no book (a view lists every such market as a leg) or where the account has no record (only a replay tells an empty
-  account from an unknown one). A block with no state is `NotCovered` listing the ranges that have state (`held_and_set_aside`).
+  account from an unknown one). A block no held range holds is `NotCovered` listing the held ranges (`held_and_set_aside`: ranges whose anchor this build reads).
 - A transaction's logs are those the log keeps (the tracked contracts'). Tests: `tests/source.rs`, `tests/tail.rs` (when
   the open segment is read), `tests/requests.rs` (a malformed request is refused before any work) and `tests/cache.rs`.

@@ -231,10 +231,10 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
     assert!(report.snapshot_bytes > 0);
 }
 
-/// A log that outlived a state-revision release has a range whose anchor another reducer wrote: this build has no state
-/// there. `status` lists it apart, and not among the ranges that have state.
+/// A log that outlived a state-revision release has a range whose anchor another reducer wrote: this build does not
+/// read it. `status` lists it apart, and not among the ranges it holds.
 #[test]
-fn status_lists_a_range_set_aside_apart_from_the_ranges_that_have_state() {
+fn status_lists_a_range_set_aside_apart_from_the_ranges_it_holds() {
     let dir = tempfile::tempdir().unwrap();
     let meta = rise_log::Meta {
         chain_id: 4153,

@@ -227,7 +227,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let index = open(&args.log)?;
     let engine = risex_dapp::history::open(&args.log)?;
     // The engine answers a point in a set-aside range with its anchor's reducer error, and `inex` keeps what the old
-    // build indexed there: the draws are made in the ranges this build has state in.
+    // build indexed there: the draws are made in the held ranges.
     let (ranges, set_aside) = engine.held_and_set_aside();
     let size = |covered: &[(u64, u64)]| covered.iter().map(|&(a, b)| b - a + 1).sum::<u64>();
     let covered = index.coverage(Table::Inex)?;
@@ -247,7 +247,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let total = size(&covered);
     eyre::ensure!(
         set_aside.is_empty() || (total > 0 && !ranges.is_empty()),
-        "no covered block lies in a state range this build has state in; anchors at blocks {}: {}",
+        "no covered block lies in a held state range; anchors at blocks {}: {}",
         set_aside
             .iter()
             .map(|r| r.anchor.to_string())

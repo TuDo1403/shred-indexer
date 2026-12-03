@@ -617,7 +617,9 @@ it, ...`, one text for the three, to which the builder's seed adds what it costs
 events only; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
 those as usual (the first start of the release imports the chain's state, which it registers as an anchor of the new revision, so the
 blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once` exits 0 over it. A
-damaged anchor is no such range: it is an error, returned after the ranges after it are built (a checked fill, `backfill --replay`,
+damaged anchor is no such range: its range is held, as every range is whose anchor this build reads (it is listed in `covered`, in
+`/v1/status` and among `state_ranges`, so that a query in it says what is wrong, though nothing can be read from it until the anchor is put
+right), and it is an error, returned after the ranges after it are built (a checked fill, `backfill --replay`,
 names the stops it recorded meanwhile in that error), and a damaged newest anchor, whose registry the builder reads, is a failed pass as the
 inexact pass's failure is. The audit commands and `replay` ask the same decision: `risex-audit history status` lists such a range under
 `set_aside_ranges`, not among `state_ranges`; `index history` draws no point in it and says how many ranges and blocks it set aside

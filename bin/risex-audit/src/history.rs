@@ -153,8 +153,7 @@ pub struct StatusArgs {
     pub log: PathBuf,
 }
 
-/// A range of blocks from an anchor: in `state_ranges` they have state for this build, in `set_aside_ranges` they have
-/// none.
+/// A range of blocks from an anchor: in `state_ranges` this build holds it, in `set_aside_ranges` it sets it aside.
 #[derive(Debug, Serialize)]
 pub struct RangeRow {
     /// The anchor's block.
@@ -170,9 +169,10 @@ pub struct StatusReport {
     pub anchors: Vec<u64>,
     /// Where state stopped.
     pub stops: Vec<Stop>,
-    /// The ranges that have state for this build.
+    /// The ranges this build holds: it reads their anchors' reducer (a damaged anchor is held too, for a query in its
+    /// range to say what is wrong).
     pub state_ranges: Vec<RangeRow>,
-    /// The ranges whose anchors another reducer wrote: this build has no state in them, and sets them aside
+    /// The ranges whose anchors another reducer wrote: this build does not read them, and sets them aside
     /// ([`rise_history::SET_ASIDE`]).
     pub set_aside_ranges: Vec<RangeRow>,
     /// Inclusive ranges the log holds.

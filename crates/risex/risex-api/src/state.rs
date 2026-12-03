@@ -15,7 +15,7 @@ use crate::{
 
 impl View {
     /// An account's state at the end of `at.block`, or after transaction `at.tx` of it, from the state
-    /// engine: exact, or [`ApiError::NotCovered`] naming the block and listing the ranges that have state.
+    /// engine: exact, or [`ApiError::NotCovered`] naming the block and listing the ranges this build holds.
     ///
     /// # Errors
     /// `BadRequest` for user 0; `NotCovered` before an anchor, in a gap, at or after a stop, past the head, in the
@@ -44,8 +44,8 @@ impl View {
                 inexact: self.inexact(stored.user, at)?,
             });
         }
-        // A block no range that has state holds is answered before the permit, which only a replay needs: a burst of
-        // replays that took every permit would otherwise turn this answer into `Busy`, which a client retries.
+        // A block no held range holds is answered before the permit, which only a replay needs: a burst of replays that
+        // took every permit would otherwise turn this answer into `Busy`, which a client retries.
         let range = self
             .set
             .history
@@ -112,12 +112,12 @@ impl View {
         })
     }
 
-    /// The ranges that have state, as the answers list them.
+    /// The held ranges, as the answers list them.
     fn covered(&self) -> Vec<(u64, u64)> {
         self.set.state.iter().map(|r| (r.anchor, r.last)).collect()
     }
 
-    /// The answer for a point with no state, naming `block` and listing the ranges that have some.
+    /// The answer for a point no held range answers, naming `block` and listing the held ranges.
     fn not_covered(&self, block: u64) -> ApiError {
         ApiError::NotCovered {
             block,

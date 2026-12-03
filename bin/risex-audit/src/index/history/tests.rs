@@ -205,7 +205,7 @@ fn anchor_of_another_revision(dir: &Path, block: u64) {
 
 /// A log that outlived a state-revision release: `inex` was built from two anchors, and the first has since been
 /// replaced by one another revision wrote. A draw there would end the run with the anchor's reducer error, so none
-/// is taken: the run samples the range this build has state in, and says what it set aside.
+/// is taken: the run samples the held range, and says what it set aside.
 #[test]
 fn a_range_whose_anchor_another_reducer_wrote_is_set_aside_and_said() {
     let dir = tempfile::tempdir().unwrap();
@@ -240,7 +240,7 @@ fn a_range_whose_anchor_another_reducer_wrote_is_set_aside_and_said() {
 }
 
 /// The draws are over what `inex` covers less the set-aside ranges: one that holds nearly all of it does not spend
-/// the bound, which a draw there took no sample against. The one block the range this build has state in covers is
+/// the bound, which a draw there took no sample against. The one block the held range covers is
 /// found, where drawing over all of `inex` ended the run at its bound.
 #[test]
 fn a_set_aside_range_holding_most_of_the_covered_blocks_does_not_spend_the_draw_bound() {

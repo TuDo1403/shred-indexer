@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{RELEASE, anchor, anchor_of_another_reducer, history, log_dir};
-use rise_history::{CheckVerdict, History, HistoryError, snapshot_blocks};
+use rise_history::{CheckVerdict, History, HistoryError, StateRange, snapshot_blocks};
 
 /// Anchor to the block of its marker, whichever build wrote it.
 fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
@@ -266,6 +266,18 @@ fn an_anchor_is_read_by_this_build_unless_its_header_says_another_reducer_wrote_
     assert!(history.reads_anchor(200), "this build's");
     assert!(history.reads_anchor(300), "damaged: the read says so");
     assert!(history.reads_anchor(400), "missing");
+}
+
+/// The ranges are split by their anchors' headers: another reducer's is set aside, and one that is damaged is held, for
+/// a query in it to say why it cannot be read.
+#[test]
+fn the_ranges_this_build_has_state_in_are_told_from_those_it_sets_aside() {
+    let dir = old_range_then_new();
+    std::fs::write(dir.path().join("anchors/300.snap"), b"junk").unwrap();
+    let (held, set_aside) = history(dir.path()).held_and_set_aside();
+    let range = |anchor, last| StateRange { anchor, last };
+    assert_eq!(set_aside, [range(100, 199)]);
+    assert_eq!(held, [range(200, 250), range(300, 300)]);
 }
 
 /// A copy of another reducer's anchor under another block's name is damage in the listing as in a query: it is

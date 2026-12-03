@@ -91,11 +91,7 @@ impl Set {
         };
         Ok(Self {
             // A header read of each anchor, at each refresh: the list is of ranges a request can be answered in.
-            state: history
-                .state_ranges()
-                .into_iter()
-                .filter(|range| history.reads_anchor(range.anchor))
-                .collect(),
+            state: history.held_and_set_aside().0,
             reader,
             history,
             stops,

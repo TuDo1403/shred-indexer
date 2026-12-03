@@ -282,7 +282,7 @@ fn check_sets_aside_a_newest_anchor_another_reducer_wrote_as_the_builder_does() 
     let report = check(&args).unwrap();
     assert_eq!(report.difference_count, 0, "{:?}", report.differences);
     assert!(
-        report.anchor_set_aside.is_some(),
+        report.set_aside_anchor.is_some(),
         "the report says the anchor is set aside"
     );
 
@@ -316,7 +316,7 @@ fn check_says_a_set_aside_newest_anchor_over_an_index_seeded_from_it() {
     assert!(report.difference_count > 0, "the seeded addresses differ");
     // Read through the JSON, which the command prints: the field is only there when something is said.
     let said = serde_json::to_value(&report).unwrap();
-    let said = said["anchor_set_aside"]
+    let said = said["set_aside_anchor"]
         .as_str()
         .expect("the report says the anchor is set aside");
     assert!(said.contains("block 9") && said.contains(old), "{said}");
@@ -340,9 +340,9 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
     assert_eq!(report.difference_count, 0, "{:?}", report.differences);
     // An anchor this build reads is not set aside, so the report has no line about it.
     assert!(
-        report.anchor_set_aside.is_none(),
+        report.set_aside_anchor.is_none(),
         "{:?}",
-        report.anchor_set_aside
+        report.set_aside_anchor
     );
     // `0x06` is user 6 now: its transaction is on the timeline and nothing waits under its address.
     assert_eq!(report.expected.pend, 0);

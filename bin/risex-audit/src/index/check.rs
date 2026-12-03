@@ -57,7 +57,7 @@ pub struct CheckReport {
     /// events alone, and an index that a build which read the anchor seeded differs by the anchor's registry. Those
     /// differences count: the command still exits 1 over such an index until it is rebuilt.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub anchor_set_aside: Option<String>,
+    pub set_aside_anchor: Option<String>,
 }
 
 struct Diffs {
@@ -478,6 +478,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         absent_checked,
         difference_count: diffs.count,
         differences: diffs.first,
-        anchor_set_aside: s.set_aside,
+        set_aside_anchor: s.set_aside,
     })
 }

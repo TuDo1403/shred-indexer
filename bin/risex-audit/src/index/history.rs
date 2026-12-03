@@ -59,11 +59,11 @@ pub struct HistoryReport {
     pub different: u64,
     /// The first differences.
     pub differences: Vec<Difference>,
-    /// State ranges left out because another reducer wrote their anchors: this build has no state there to compare
+    /// State ranges set aside because another reducer wrote their anchors: this build has no state there to compare
     /// with ([`rise_history::SET_ASIDE`]), so no point is drawn in them.
-    pub left_out_ranges: u64,
+    pub set_aside_ranges: u64,
     /// The blocks `inex` covers after the anchors of those ranges, which no sample could be drawn from.
-    pub left_out_blocks: u64,
+    pub set_aside_blocks: u64,
 }
 
 /// Users that hold something in `state`, and all of them.
@@ -214,12 +214,12 @@ impl Run<'_> {
     }
 }
 
-/// What a run says when it trips a bound and ranges were left out of its draws.
-fn left_out(ranges: u64) -> String {
+/// What a run says when it trips a bound and ranges were set aside, out of its draws.
+fn set_aside_clause(ranges: u64) -> String {
     if ranges == 0 {
         return String::new();
     }
-    format!("; state ranges left out, their anchors written by another reducer: {ranges}")
+    format!("; state ranges set aside, their anchors written by another reducer: {ranges}")
 }
 
 /// `index history`.
@@ -271,15 +271,15 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges \
          has one{}",
         args.samples,
-        left_out(set_aside.len() as u64)
+        set_aside_clause(set_aside.len() as u64)
     );
     let mut draw = Draw(args.seed);
     let mut run = Run {
         index: &index,
         engine: &engine,
         report: HistoryReport {
-            left_out_ranges: set_aside.len() as u64,
-            left_out_blocks: covered_all - total,
+            set_aside_ranges: set_aside.len() as u64,
+            set_aside_blocks: covered_all - total,
             ..HistoryReport::default()
         },
     };
@@ -292,7 +292,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
             "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws{}",
             run.report.samples,
             args.samples,
-            left_out(run.report.left_out_ranges)
+            set_aside_clause(run.report.set_aside_ranges)
         );
         draws += 1;
         let mut offset = draw.below(total);
@@ -336,8 +336,8 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
             "compared": report.compared,
             "fell_back": report.fell_back,
             "different": report.different,
-            "left_out_ranges": report.left_out_ranges,
-            "left_out_blocks": report.left_out_blocks,
+            "set_aside_ranges": report.set_aside_ranges,
+            "set_aside_blocks": report.set_aside_blocks,
         })
     );
     // A run that compared nothing (every sample fell back) proved nothing.
@@ -553,9 +553,9 @@ mod tests {
 
     /// A log that outlived a state-revision release: `inex` was built from two anchors, and the first has since been
     /// replaced by one another revision wrote. A draw there would end the run with the anchor's reducer error, so none
-    /// is taken: the run samples the range this build has state in, and says what it left out.
+    /// is taken: the run samples the range this build has state in, and says what it set aside.
     #[test]
-    fn a_range_whose_anchor_another_reducer_wrote_is_left_out_and_said() {
+    fn a_range_whose_anchor_another_reducer_wrote_is_set_aside_and_said() {
         let dir = tempfile::tempdir().unwrap();
         let meta = empty_anchor(dir.path());
         let mut blocks = empty_blocks(101, 110);
@@ -575,9 +575,9 @@ mod tests {
         let report = history(&args).unwrap();
         assert_eq!((report.samples, report.different), (40, 0), "{report:?}");
         let said = serde_json::to_value(&report).unwrap();
-        assert_eq!(said["left_out_ranges"], 1, "{said}");
+        assert_eq!(said["set_aside_ranges"], 1, "{said}");
         // The ten blocks `inex` covers after the anchor at 100.
-        assert_eq!(said["left_out_blocks"], 10, "{said}");
+        assert_eq!(said["set_aside_blocks"], 10, "{said}");
 
         // With every range set aside there is nothing to compare: the run says so, not that no range has an account.
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 200)).unwrap();
@@ -608,16 +608,16 @@ mod tests {
         };
         let report = history(&args).unwrap();
         assert_eq!(
-            (report.samples, report.left_out_blocks),
+            (report.samples, report.set_aside_blocks),
             (1, 20_000),
             "{report:?}"
         );
     }
 
-    /// When the draws do trip their bound with ranges left out, the message says so: the covered blocks that remain lie
-    /// in no range (here, blocks 101 to 105 of an anchor that is gone) and the held range's blocks are not covered.
+    /// When the draws do trip their bound with ranges set aside, the message says so: the covered blocks that remain
+    /// lie in no range (here, blocks 101 to 105 of an anchor that is gone) and the held range's blocks are not covered.
     #[test]
-    fn a_run_that_trips_its_bound_names_the_ranges_left_out() {
+    fn a_run_that_trips_its_bound_names_the_ranges_set_aside() {
         let dir = tempfile::tempdir().unwrap();
         let meta = empty_anchor(dir.path());
         write_segment(dir.path(), &meta, &empty_blocks(101, 105), 3).unwrap();
@@ -634,7 +634,8 @@ mod tests {
         let error = history(&args(dir.path(), 1)).unwrap_err().to_string();
         assert!(
             error.ends_with(
-                "0 of 1 samples taken in 2000 draws; state ranges left out, their anchors written by another reducer: 1"
+                "0 of 1 samples taken in 2000 draws; state ranges set aside, their anchors written by another \
+                 reducer: 1"
             ),
             "{error}"
         );

@@ -2,7 +2,7 @@
 
 use std::{
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
     sync::{
         Arc,
@@ -17,7 +17,8 @@ use rise_engine::{
     serve::{ListenerGuard, serve_index_on_thread},
     service::{Service, counted},
 };
-use risex_index::build::BuildReport;
+use rise_log::Reader;
+use risex_index::{Index, build::BuildReport};
 use risex_indexer::companions::{counted_pass, wait};
 use tracing::{info, warn};
 
@@ -58,30 +59,29 @@ fn start_metrics(addr: SocketAddr, service: &Arc<Service>) -> eyre::Result<Liste
     serve_index_on_thread(listener, Arc::clone(service)).wrap_err("starting the metrics listener")
 }
 
-/// The builder: one pass with `once`, otherwise a pass every `idle` until `stop`, each counted through `service` as
-/// `serve`'s builder counts its own. A pass that fails ends a `--once` run with its error; a standing builder says it,
-/// counts it and tries again at the next pass, which is the failure an operator's alert reads (an exit would restart
-/// the process into the same error with its counters gone). Returns what the passes did together.
+/// The builder: one pass with `once`, otherwise a pass every `idle` until `stop`, each made by `pass`, which counts it
+/// as `serve`'s builder counts its own (`counted_pass`, panics included). A pass that fails ends a `--once` run with
+/// its error; a standing builder says it and tries again at the next pass, which is the failure an operator's alert
+/// reads (an exit would restart the process into the same error with its counters gone). Returns what the passes did
+/// together.
 fn passes(
-    log: &Path,
     once: bool,
     idle: Duration,
     stop: &AtomicBool,
-    service: &Service,
-) -> Result<BuildReport, risex_index::IndexError> {
+    mut pass: impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> eyre::Result<BuildReport>,
+) -> eyre::Result<BuildReport> {
     let (mut index, mut listing, mut total) = (None, None, BuildReport::default());
     loop {
-        match counted_pass(log, &mut index, &mut listing, idle, stop, service) {
+        match pass(&mut index, &mut listing) {
             Ok(report) => total.absorb(report),
             Err(error) if once => return Err(error),
             Err(error) => warn!(%error, "an index pass failed; trying again at the next one"),
         }
-        if once {
-            return Ok(total);
-        }
         // Returns at once when `stop` is set, in the pass or in the wait.
-        wait(idle, stop);
-        if stop.load(Ordering::Relaxed) {
+        if !once {
+            wait(idle, stop);
+        }
+        if once || stop.load(Ordering::Relaxed) {
             return Ok(total);
         }
     }
@@ -107,8 +107,12 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
         .map(|addr| start_metrics(addr, &service))
         .transpose()?;
     let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
-    let report =
-        tokio::task::spawn_blocking(move || passes(&log, once, idle, &stop, &service)).await??;
+    let report = tokio::task::spawn_blocking(move || {
+        passes(once, idle, &stop, |index, listing| {
+            counted_pass(&log, index, listing, idle, &stop, &service)
+        })
+    })
+    .await??;
     emit_report(&report, args.out.as_deref())?;
     // The one pass of a script: the event index it built is in the report, and a part that failed (the inexact pass,
     // or the newest anchor's registry, which fails when the anchors cannot be listed too) is why it exits 1.
@@ -126,8 +130,11 @@ mod tests {
     use std::process::ExitCode;
 
     use clap::Parser;
-    use rise_engine::service::Service;
+    use std::{sync::atomic::AtomicU32, time::Instant};
 
+    use risex_indexer::companions::counted;
+
+    use super::*;
     use crate::{Cli, Command};
 
     /// A `--once` pass over a `--log` that does not exist made `<typo>/index`, indexed nothing and printed zeros: it
@@ -223,29 +230,82 @@ mod tests {
         assert_eq!(exit_of_once(log.path()).await, ExitCode::SUCCESS);
     }
 
+    /// The pass the process makes over `log`, counted through `service`.
+    fn made<'a>(
+        log: &'a std::path::Path,
+        idle: Duration,
+        still: &'a AtomicBool,
+        service: &'a Service,
+    ) -> impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> eyre::Result<BuildReport> + Send + 'a
+    {
+        move |index, listing| counted_pass(log, index, listing, idle, still, service)
+    }
+
+    /// Runs `passes` standing on a thread, each pass made by `pass`, until `done` is true; then stops it and returns
+    /// what it returned. The wait is bounded: a loop that ended early, or never got there, fails with a message and
+    /// does not hang.
+    fn standing(
+        idle: Duration,
+        pass: impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> eyre::Result<BuildReport> + Send,
+        done: impl Fn() -> bool,
+    ) -> eyre::Result<BuildReport> {
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(|| passes(false, idle, &stop, pass));
+            let until = Instant::now() + Duration::from_secs(20);
+            while !done() && !builder.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let reached = done();
+            stop.store(true, Ordering::Relaxed);
+            let report = builder.join().unwrap();
+            assert!(
+                reached,
+                "the standing builder did not get there, or ended early"
+            );
+            report
+        })
+    }
+
     /// A store that cannot be opened (here `index` is a file) fails every pass. `--once` ends with the error, counted;
     /// the standing builder counts each and tries again, so that a failure that stands is two in a row and an alert
     /// can read it, where an exit would restart the process into it with its counters gone.
     #[test]
     fn a_failing_pass_ends_a_once_run_and_is_counted_and_retried_by_a_standing_builder() {
-        use std::sync::atomic::AtomicBool;
         let log = tempfile::tempdir().unwrap();
         std::fs::write(log.path().join("index"), b"a file").unwrap();
-        let idle = std::time::Duration::from_millis(10);
+        let (idle, still) = (Duration::from_millis(10), AtomicBool::new(false));
         let once = Service::default();
-        assert!(super::passes(log.path(), true, idle, &AtomicBool::new(false), &once).is_err());
+        assert!(passes(true, idle, &still, made(log.path(), idle, &still, &once)).is_err());
         assert_eq!(once.figures().index_failures, 1);
 
-        let (service, stop) = (Service::default(), AtomicBool::new(false));
-        std::thread::scope(|scope| {
-            let builder = scope.spawn(|| super::passes(log.path(), false, idle, &stop, &service));
-            while service.figures().index_failures < 2 {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            assert!(builder.join().unwrap().is_ok());
+        let service = Service::default();
+        let report = standing(idle, made(log.path(), idle, &still, &service), || {
+            service.figures().index_failures >= 2
         });
+        assert!(report.is_ok());
         assert_eq!(service.figures().index_passes, 0);
+    }
+
+    /// A pass that panics is a failed pass: counted, and the loop goes on to the next, as `serve`'s builder does (the
+    /// process that exits on it restarts into the same panic with its counters gone, and nothing moves).
+    #[test]
+    fn a_pass_that_panics_is_counted_and_the_standing_builder_goes_on() {
+        let (service, calls) = (Service::default(), AtomicU32::new(0));
+        let report = standing(
+            Duration::from_millis(10),
+            |index, listing| {
+                counted(index, listing, &service, |_, _| {
+                    if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                        panic!("an overflow in a replay");
+                    }
+                    Ok(BuildReport::default())
+                })
+            },
+            || calls.load(Ordering::Relaxed) >= 2,
+        );
+        assert!(report.is_ok());
+        assert_eq!(service.figures().index_failures, 1);
     }
 
     /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.

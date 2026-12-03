@@ -74,11 +74,10 @@ fn openable(log: &Path) -> bool {
 }
 
 /// One pass over the sealed segments of `log` that the index lacks, counted through `service`: the pass and the block
-/// the index covers, a part of it that failed beside the event index (the inexact pass, or the newest anchor's registry
-/// or its listing, since what it was to build is not built where it failed) and a pass that failed altogether. What
-/// `serve`'s builder thread and the `index` process both run, so that `index_*` means the same in both. The store and
-/// the listing are what the passes keep (`None` opens them).
-pub fn counted_pass(
+/// the index covers, and a part of it that failed beside the event index (the inexact pass, or the newest anchor's
+/// registry or its listing, since what it was to build is not built where it failed). The store and the listing are
+/// what the passes keep (`None` opens them).
+pub fn build_pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
@@ -86,42 +85,79 @@ pub fn counted_pass(
     stop: &AtomicBool,
     service: &Service,
 ) -> Result<BuildReport, IndexError> {
-    let result = (|| -> Result<BuildReport, IndexError> {
-        let index = match index {
-            Some(index) => index,
-            None => index.insert(Index::open(&log.join(INDEX_DIR))?),
-        };
-        // A rebuild's inexact pass can take an hour: the gauge follows it batch by batch. A coverage error here
-        // is ignored, since the pass's own result reports failures.
-        let mut progress = |index: &Index| {
-            if let Some(&(_, last)) = index
-                .coverage(Table::Txh)
-                .ok()
-                .as_ref()
-                .and_then(|c| c.last())
-            {
-                service.index_progressed(last);
-            }
-        };
-        let report = build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
-        let covered = index
-            .coverage(Table::Txh)?
-            .last()
-            .map_or(0, |&(_, last)| last);
-        service.index_passed(covered);
-        if report.failed() {
-            service.index_failed();
+    let index = match index {
+        Some(index) => index,
+        None => index.insert(Index::open(&log.join(INDEX_DIR))?),
+    };
+    // A rebuild's inexact pass can take an hour: the gauge follows it batch by batch. A coverage error here
+    // is ignored, since the pass's own result reports failures.
+    let mut progress = |index: &Index| {
+        if let Some(&(_, last)) = index
+            .coverage(Table::Txh)
+            .ok()
+            .as_ref()
+            .and_then(|c| c.last())
+        {
+            service.index_progressed(last);
         }
-        Ok(report)
-    })();
+    };
+    let report = build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
+    let covered = index
+        .coverage(Table::Txh)?
+        .last()
+        .map_or(0, |&(_, last)| last);
+    service.index_passed(covered);
+    if report.failed() {
+        service.index_failed();
+    }
+    Ok(report)
+}
+
+/// Runs `work` as one pass and counts it as failed in `service` if it returns an error or panics. A panic is an error
+/// of the pass too, and the store and the listing are opened afresh at the next one. What the two builders share, so
+/// that neither keeps a copy of it.
+pub fn counted<W>(
+    index: &mut Option<Index>,
+    listing: &mut Option<Reader>,
+    service: &Service,
+    work: W,
+) -> eyre::Result<BuildReport>
+where
+    W: FnOnce(&mut Option<Index>, &mut Option<Reader>) -> Result<BuildReport, IndexError>,
+{
+    let result = catch_unwind(AssertUnwindSafe(|| work(&mut *index, &mut *listing)));
+    let result = match result {
+        Ok(result) => result.map_err(eyre::Report::new),
+        Err(_) => {
+            *index = None;
+            *listing = None;
+            Err(eyre::eyre!(
+                "the index builder panicked; opening the index afresh at the next pass"
+            ))
+        }
+    };
     if result.is_err() {
         service.index_failed();
     }
     result
 }
 
-/// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store and the
-/// listing are opened afresh at the next one.
+/// [`build_pass`], counted by [`counted`]: what `serve`'s builder thread and the `index` process both run, so that
+/// `index_*` means the same in both.
+pub fn counted_pass(
+    log: &Path,
+    index: &mut Option<Index>,
+    listing: &mut Option<Reader>,
+    idle: Duration,
+    stop: &AtomicBool,
+    service: &Service,
+) -> eyre::Result<BuildReport> {
+    counted(index, listing, service, |index, listing| {
+        build_pass(log, index, listing, idle, stop, service)
+    })
+}
+
+/// One pass, whatever it does: counted, said, never propagated.
 fn pass(
     log: &Path,
     index: &mut Option<Index>,
@@ -130,18 +166,8 @@ fn pass(
     stop: &AtomicBool,
     service: &Service,
 ) {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        counted_pass(log, index, listing, idle, stop, service)
-    }));
-    match result {
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => warn!(%error, "an index pass failed; trying again at the next one"),
-        Err(_) => {
-            error!("the index builder panicked; opening the index afresh at the next pass");
-            *index = None;
-            *listing = None;
-            service.index_failed();
-        }
+    if let Err(error) = counted_pass(log, index, listing, idle, stop, service) {
+        warn!(%error, "an index pass failed; trying again at the next one");
     }
 }
 

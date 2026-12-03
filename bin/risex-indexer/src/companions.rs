@@ -253,8 +253,9 @@ fn starting() -> Reply {
 /// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
 /// does, every request is `503 starting`. It looks every half second for an index that is a store and a log the writer
 /// has opened, and opens only then (a failed open waits longer each time). What it does is counted in `service`
-/// (`history_serving`, which is 0 until the open succeeds, and `history_refresh_failures_total`); the caller has said
-/// [`Service::history_waits`] when it bound the port, so that the 0 is there from the first scrape of the start.
+/// (`history_serving`, which is 0 until the open succeeds, and `history_refresh_failures_total`). `serve` says
+/// [`Service::history_waits`] itself where it binds the port, so that the 0 is there through the node's wait and the
+/// import; saying it again here is harmless, and a caller that did not has the figure from here.
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,
@@ -262,6 +263,7 @@ pub fn spawn_history(
     config: ApiConfig,
     service: Arc<Service>,
 ) -> HistoryService {
+    service.history_waits();
     let (stop, stopped) = watch::channel(false);
     let task = tokio::spawn(async move {
         let source: Arc<OnceLock<Arc<Source>>> = Arc::default();
@@ -295,7 +297,7 @@ pub fn spawn_history(
 }
 
 /// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher, which counts a refresh
-/// that fails in `service`; `None` if told to stop first. The service is told it serves when the slot is filled.
+/// that fails in `service`; `None` if told to stop first. The service is told it serves just before the slot is filled.
 async fn open_when_ready(
     log: &Path,
     limits: Limits,
@@ -330,8 +332,9 @@ async fn open_when_ready(
             return None;
         }
     };
-    let _ = slot.set(source);
+    // The figure first: a request answered from the filled slot must not find it at 0.
     service.history_opened();
+    let _ = slot.set(source);
     info!(log = %log.display(), "the account history service is serving");
     Some((done, thread))
 }

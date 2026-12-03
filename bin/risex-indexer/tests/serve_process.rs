@@ -356,14 +356,13 @@ fn indexed_log(dir: &std::path::Path) {
     risex_index::build::build(dir, &std::sync::atomic::AtomicBool::new(false)).unwrap();
 }
 
-/// The history service on `dir`, told to wait as `serve` tells it where it binds the port, refreshing every 50 ms.
+/// The history service on `dir`, refreshing every 50 ms.
 async fn history_on(
     dir: &std::path::Path,
     service: &Arc<Service>,
 ) -> (SocketAddr, risex_indexer::companions::HistoryService) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    service.history_waits();
     let history = spawn_history(
         listener,
         dir.to_owned(),

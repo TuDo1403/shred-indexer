@@ -287,7 +287,7 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Entry, FUNDING, RISK, TABLE, build_from, enabled, parse, parse_list, plugins};
+    use super::{Entry, FUNDING, RISK, build_from, enabled, parse, parse_list, plugins};
 
     /// A comma ends a plugin only where the next token is not `key=value`: a plugin's options hold commas.
     #[test]
@@ -490,32 +490,19 @@ mod tests {
         assert_eq!(parse(spec), Ok(spec.to_owned()));
     }
 
-    /// The names an unknown plugin's message offers are the ones its parser takes: a replay's include the replay-only
-    /// rows, a live run's (`run`, and `serve` through its list) leave them out.
+    /// A replay's message for an unknown plugin lists the replay-only one; a live run's (`run`, and `serve` through its
+    /// list) does not. That the live list is the table's other rows is `serve_cmd`'s test.
     #[test]
-    fn an_unknown_plugin_is_refused_with_the_names_its_parser_takes() {
-        let names = |live: bool| {
-            let offered = TABLE.iter().filter(|entry| !(live && entry.replay_only));
-            offered
-                .map(|entry| entry.name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let replay = parse("nothing").unwrap_err();
-        assert!(
-            replay.ends_with(&format!("the plugins are {}", names(false))),
-            "{replay}"
-        );
-        assert!(replay.contains("airdrop"), "{replay}");
+    fn only_a_replay_is_offered_the_replay_only_plugin() {
+        assert!(parse("nothing").unwrap_err().contains("airdrop"));
         for live in [
             super::parse_live("nothing").unwrap_err(),
             parse_list("nothing").unwrap_err(),
         ] {
             assert!(
-                live.ends_with(&format!("the plugins are {}", names(true))),
+                live.contains("delist") && !live.contains("airdrop"),
                 "{live}"
             );
-            assert!(!live.contains("airdrop"), "{live}");
         }
     }
 

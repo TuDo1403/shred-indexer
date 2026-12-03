@@ -160,10 +160,12 @@ groups:
           summary: "The account history service has failed to reopen what it reads for 5 minutes or more (the `warn` line `the handles could not be reopened; the last set stays in use` says why, every 2 s): it answers from the last good set, so `head` has stopped and blocks sealed since are `not_covered`. After a fix it goes on firing for up to 5 minutes, the window. docs/operations.md sections 10 and 16."
       # The feed's full set (`<ring>.full`) is written every 10 sealed blocks (about 10 s), so one failed write is made up
       # for by the next and pages nobody, unlike a periodic snapshot (about 10 minutes from its next) or a history snapshot
-      # (an hour), whose first failure pages. The form is IndexFailing's, two failures within 10 minutes held for 5. A cause
-      # that stands (the feed's tmpfs full, the file unwritable) fails every write, and a reader that starts late or is
-      # lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the
-      # cause is fixed, until it empties of failures.
+      # (an hour), whose first failure pages. The form is IndexFailing's, two failures within 10 minutes held for 5, and so
+      # is its limit: two transient failures within 10 minutes (a hiccup of the feed's volume that fails two writes in a
+      # row, the third succeeding) page all the same, since the window holds them for 10 minutes. A cause that stands (the
+      # feed's tmpfs full, the file unwritable) fails every write, and a reader that starts late or is lapped then has no
+      # full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the cause is fixed, until
+      # it empties of failures.
       - alert: FeedFullSetFailures
         expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
         for: 5m

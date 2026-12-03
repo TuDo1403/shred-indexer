@@ -401,7 +401,8 @@ fn the_replay_command_writes_risks_changes_to_verdicts_jsonl() {
         .path()
         .join("anchors")
         .join(format!("{}.snap", FIRST - 1));
-    let (header, _) = rise_store::read::<State>(&anchor, &risex_state::reducer_version()).unwrap();
+    let (header, _) =
+        rise_store::read_compatible::<State>(&anchor, &risex_state::reducer_version()).unwrap();
     rise_store::write(
         &anchor,
         &header.reducer,
@@ -453,7 +454,7 @@ fn the_replay_command_runs_funding_beside_risk_and_writes_its_intent() {
         .join("anchors")
         .join(format!("{}.snap", FIRST - 1));
     let (header, mut state) =
-        rise_store::read::<State>(&anchor, &risex_state::reducer_version()).unwrap();
+        rise_store::read_compatible::<State>(&anchor, &risex_state::reducer_version()).unwrap();
     let market = state.markets().map(|(id, _)| id).min().unwrap();
     // The interval ends at the contract's hourly boundary at or before the anchor's time, so it is due at the first
     // block's time; the cursor is half an hour short of it, off the grid as a relisted market's is.

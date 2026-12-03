@@ -234,7 +234,7 @@ cause (a reducer error, an undecodable log of a contract of ours, an upgrade of 
 parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
 parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`; `index --once` prints its report and exits 1 when the
-inexact pass failed, which a range set aside is not: section 17); `api` exits 0 when told to stop and 1 on an error.
+inexact pass failed or the newest anchor was damaged, which a range set aside is not: section 17); `api` exits 0 when told to stop and 1 on an error.
 
 ## 8. The metrics
 
@@ -264,7 +264,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `snapshot_failures_total` | a periodic snapshot write failed (an error or a panic of the write) |
 | `history_snapshot_failures_total` | a history snapshot write (`--history-every`, under `log/snapshots/`) failed (an error or a panic of the write) |
 | `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
-| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed`, a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
+| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed` or `the newest anchor cannot be read` (a damaged one), a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, 0 before the first tick |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at; the first two are the RISEx glue's gauges; all three are 0 before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
@@ -562,15 +562,20 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`), and for a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`).** A history snapshot
-belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor, which is slow.
+belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor, which is slow: that is a release that leaves the state revision alone, whose anchors the new build still reads (a release that changes the revision is the next paragraph).
 
 **A release that changes the state revision (this one) leaves the anchors in `log/anchors/` of the old revision, which no build of the new
-one reads: the range of such an anchor has no state for this build, and is not an error.** A state query in it answers `404 not_covered`,
-and `covered` and `/v1/status` do not list the range. The index builder, `risex-audit history snapshots` and `backfill --replay` set it aside
-with one `warn` (`the range of this anchor is set aside`; the builder says it once for each anchor while the process runs), go on to the
-ranges after it and build those as usual (the first start of the release imports the chain's state, which it registers as an anchor of
-the new revision, so the blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once`
-exits 0 over it. A damaged anchor is no such range: it is an error, returned after the ranges after it are built. To have state in an
+one reads: the range of such an anchor has no state for this build, and is not an error.** A state query in it answers `404 not_covered`
+at every point, also at one the index's history tables hold (their values are the old revision's, which this build does not stand
+behind), and `covered` and `/v1/status` do not list the range. So after a revision release, history before the release answers `not_covered`
+until its range is anchored again (below). The index builder, `risex-audit history snapshots` and `backfill --replay` decide it from the
+anchor's header, without looking into the range, say it once with one `warn` (`the range of this anchor is set aside: another reducer wrote
+it, ...`, one text for the three; the builder says it once for each anchor while the process runs), go on to the ranges after it and build
+those as usual (the first start of the release imports the chain's state, which it registers as an anchor of the new revision, so the
+blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once` exits 0 over it. A
+damaged anchor is no such range: it is an error, returned after the ranges after it are built (a checked fill, `backfill --replay`,
+names the stops it recorded meanwhile in that error), and a damaged newest anchor, whose registry the builder reads, is a failed pass as the
+inexact pass's failure is. To have state in an
 old range again, import the chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
 `log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
 new snapshot with `risex-audit history anchor`, and run `risex-audit history snapshots`; or leave the range as it is, which costs

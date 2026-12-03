@@ -22,6 +22,9 @@ use risex_index::{
 };
 use tracing::{error, info, warn};
 
+pub use waiting::LONGEST_INTERVAL;
+pub(crate) use waiting::openable;
+
 /// The index builder's thread, stopped by [`Builder::stop_within`].
 #[derive(Debug)]
 pub struct Builder {
@@ -123,14 +126,6 @@ where
     Ok(total)
 }
 
-/// Whether the builder and the history service may open `log` now: the writer has opened it ([`rise_log::is_log`]). A
-/// directory that cannot be looked at is not "no log yet", which would wait for ever without a word: it is let through,
-/// and the open says what the disk said (a pass that fails is logged and counted, an open that fails is reported and
-/// tried again at a growing wait).
-pub(crate) fn openable(log: &Path) -> bool {
-    rise_log::is_log(log).unwrap_or(true)
-}
-
 /// One pass over the sealed segments of `log` that the index lacks, counted through `service`: the pass and the block
 /// the index covers, and a part of it that failed beside the event index (the inexact pass, or the newest anchor's
 /// registry or its listing, since what it was to build is not built where it failed). The store and the listing are
@@ -227,12 +222,30 @@ where
 /// both wait.
 pub const IDLE: Duration = Duration::from_secs(60);
 
-/// The longest period a setting may name between two runs of its work, in seconds: a day. `index --idle` (between
-/// passes) and `api --refresh-secs` (between reopenings) both end at it: a builder or a refresher that leaves a day
-/// between runs is none anyone means, and their defaults are a minute and 2 s. It is input validation: `wait` refuses
-/// by itself a period that ends past the clock's range (`u64::MAX` seconds does; where the range ends is the
-/// platform's) as its own error, so this bound is not what keeps the process from a panic.
-pub const LONGEST_INTERVAL: u64 = 86_400;
+pub mod waiting {
+    //! What the loops that wait share: the longest period a setting may name ([`LONGEST_INTERVAL`]), the sleep that
+    //! sees a stop (`wait`) and whether the log is open to be waited for (`openable`). The builder (between passes)
+    //! and the API's refresher (between reopenings) wait a period; the builder and the history service wait for the
+    //! writer to open the log.
+
+    use std::path::Path;
+
+    /// The longest period a setting may name between two runs of its work, in seconds: a day. `index --idle`
+    /// (between passes) and `api --refresh-secs` (between reopenings) both end at it: a builder or a refresher that
+    /// leaves a day between runs is none anyone means, and their defaults are a minute and 2 s. It is input
+    /// validation: `wait` refuses by itself a period that ends past the clock's range (`u64::MAX` seconds does;
+    /// where the range ends is the platform's) as its own error, so this bound is not what keeps the process from a
+    /// panic.
+    pub const LONGEST_INTERVAL: u64 = 86_400;
+
+    /// Whether the builder and the history service may open `log` now: the writer has opened it
+    /// ([`rise_log::is_log`]). A directory that cannot be looked at is not "no log yet", which would wait for ever
+    /// without a word: it is let through, and the open says what the disk said (a pass that fails is logged and
+    /// counted, an open that fails is reported and tried again at a growing wait).
+    pub(crate) fn openable(log: &Path) -> bool {
+        rise_log::is_log(log).unwrap_or(true)
+    }
+}
 
 /// Sleeps `period`, in slices short enough to see `stop`, which it returns at once when it is set. A `period` that ends
 /// past what the clock can count is an error, where `Instant + Duration` would panic, even when `stop` is set: the

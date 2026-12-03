@@ -49,7 +49,7 @@ impl View {
         let range = self
             .set
             .history
-            .range_of(at.block)
+            .range_for(at.block, at.tx)
             .map_err(|e| self.refused(e, at.block))?;
         if !self
             .set

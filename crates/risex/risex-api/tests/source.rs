@@ -1198,7 +1198,7 @@ fn a_stored_answer_takes_no_heavy_permit() {
 
 /// A burst of replays that holds every permit does not turn the answer for a point no range holds into `Busy`: nothing
 /// is replayed for it, so it takes no permit, whichever way the range's end is told (before the anchor, past the head,
-/// at a stop).
+/// at a stop, a transaction of an anchor block).
 #[test]
 fn a_point_no_range_holds_is_not_covered_while_every_heavy_permit_is_held() {
     let f = Fixture::new(false);
@@ -1207,21 +1207,26 @@ fn a_point_no_range_holds_is_not_covered_while_every_heavy_permit_is_held() {
         ..Limits::default()
     });
     let held = source.try_heavy().unwrap();
-    let not_covered = |source: &Source, asked| match state_at(source, asked, None).unwrap_err() {
+    let not_covered = |source: &Source, asked, tx| match state_at(source, asked, tx).unwrap_err() {
         ApiError::NotCovered { block, covered } => (block, covered),
         other => panic!("block {asked}: {other:?}"),
     };
     let covered = vec![(ANCHOR, OPEN.1)];
     assert_eq!(
-        not_covered(&source, ANCHOR - 1),
+        not_covered(&source, ANCHOR - 1, None),
         (ANCHOR - 1, covered.clone())
     );
-    assert_eq!(not_covered(&source, 130), (OPEN.1 + 1, covered));
+    assert_eq!(
+        not_covered(&source, 130, None),
+        (OPEN.1 + 1, covered.clone())
+    );
+    // A transaction of an anchor block has no state: only the state at its end exists.
+    assert_eq!(not_covered(&source, ANCHOR, Some(0)), (ANCHOR, covered));
     // A block a range holds that only a replay answers is refused while the permit is out.
     assert_eq!(state_at(&source, 125, None).unwrap_err(), ApiError::Busy);
     rise_history::record_stop(f.path(), 115, "a reducer error").unwrap();
     source.refresh().unwrap();
-    assert_eq!(not_covered(&source, 118), (118, vec![(ANCHOR, 114)]));
+    assert_eq!(not_covered(&source, 118, None), (118, vec![(ANCHOR, 114)]));
     drop(held);
     assert!(state_at(&source, 114, None).is_ok());
 }

@@ -237,10 +237,8 @@ impl<D: Dapp> History<D> {
             .partition(|range| self.reads_anchor(range.anchor))
     }
 
-    /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks. It reads
-    /// nothing of the anchors, so a caller that answers "no state there" before it spends anything on a state asks it
-    /// first; a range whose anchor another reducer wrote is a range here ([`Self::held_and_set_aside`] tells).
-    pub fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
+    /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
+    fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
         let ranges = self.state_ranges();
         let Some(&range) = ranges.iter().rev().find(|r| r.anchor <= block) else {
             let why = ranges.first().map_or_else(
@@ -285,6 +283,21 @@ impl<D: Dapp> History<D> {
             }
             .into()),
         }
+    }
+
+    /// The range that holds a query at `block` and `tx_index`, or why none does: no anchor before it, a stop, a block
+    /// the log lacks, or a transaction of an anchor's block, which answers only whole. It reads nothing of the anchors,
+    /// so a caller that answers "no state there" before it spends anything on a state asks it first; a range whose
+    /// anchor another reducer wrote is a range here ([`Self::held_and_set_aside`] tells).
+    pub fn range_for(&self, block: u64, tx_index: Option<u32>) -> Result<StateRange, HistoryError> {
+        let range = self.range_of(block)?;
+        if tx_index.is_some() && block == range.anchor {
+            return Err(HistoryError::NoState {
+                block,
+                why: "it is an anchor: only the state at its end exists".to_owned(),
+            });
+        }
+        Ok(range)
     }
 
     /// The header of the history snapshot of `block`, from the first bytes of its compressed file: the file
@@ -516,13 +529,7 @@ impl<D: Dapp> History<D> {
         block: u64,
         tx_index: Option<u32>,
     ) -> Result<StateAt<D::State>, HistoryError> {
-        let range = self.range_of(block)?;
-        if tx_index.is_some() && block == range.anchor {
-            return Err(HistoryError::NoState {
-                block,
-                why: "it is an anchor: only the state at its end exists".to_owned(),
-            });
-        }
+        let range = self.range_for(block, tx_index)?;
         let (end, from) = self.reach(range, block, tx_index)?;
         Ok(StateAt {
             state: end.state,

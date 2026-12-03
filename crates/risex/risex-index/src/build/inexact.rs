@@ -24,7 +24,8 @@ use crate::{
 /// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
 /// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
 /// run already made state for. A range whose anchor another reducer wrote has no state to start from: it is set
-/// aside, and the ranges after it are built. Any other error of a range's state is returned after them.
+/// aside, and the ranges after it are built. Any other error of a range's state is returned after them, the first
+/// of them: each later one is said (`warn`) at every pass, with the range's anchor, as the first is by the caller.
 pub(in crate::build) fn index_inexact(
     index: &Index,
     log: &Path,

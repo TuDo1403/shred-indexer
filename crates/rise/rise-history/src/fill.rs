@@ -65,8 +65,8 @@ impl<D: Dapp> History<D> {
     /// since the range claimed state it does not have; the other ranges are still filled, and the first
     /// error is returned. The snapshots before it stay. A range whose anchor another reducer wrote has no
     /// state for this build: it is set aside with a warning, and is no error. An anchor that cannot be read
-    /// for any other reason is an error, returned after the ranges after it are filled, like a reducer's.
-    /// 0 writes none.
+    /// for any other reason is an error, returned after the ranges after it are filled, like a reducer's. Only the
+    /// first error is returned; each later one is said (`warn`, with its text) once for each fill. 0 writes none.
     pub fn fill_snapshots(&self, every: u64) -> Result<u64, HistoryError> {
         let (report, errors) = self.fill(every, None)?;
         let mut errors = errors.into_iter();
@@ -84,7 +84,8 @@ impl<D: Dapp> History<D> {
     /// and records nothing for that block; what the fill wrote before stays. A range whose anchor another reducer
     /// wrote is set aside with a warning, as in [`Self::fill_snapshots`]; an anchor that cannot be read for any other
     /// reason is an error returned after the ranges after it are checked, carrying the stops they recorded
-    /// ([`HistoryError::Incomplete`]).
+    /// ([`HistoryError::Incomplete`]); only the first is returned, and each later one is said (`warn`) once for each
+    /// fill.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been

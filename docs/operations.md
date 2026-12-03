@@ -114,10 +114,12 @@ has caught up, with that setting raised for the start if the budget is spent, or
 an anchor of the log: the start that follows registers it when it is past the log's last block, and the import registers it itself
 when it is at that block (inside the last range, whose anchor is the old config's, which would run on through the run's blocks). A
 block that already has an anchor, another reducer's say, is not written over: the import fails saying so, and `state.snap` holds the
-import. Past the log's last block no anchor is at the import's block (a range of one block would hold it), and a registration by the
-start that fails there, for a disk error, is an `error!` (`the own snapshot could not be registered as an anchor`) that the run goes on
-past: its blocks have no state range until a later start registers a snapshot. Move that anchor aside with `serve` stopped (section 17) and start again: the start takes the snapshot, or, inside the range
-of an anchor of the old config, refuses it, and `serve` imports again (`run` needs `--import`), which registers the import. An
+import. Move that anchor aside with `serve` stopped (section 17) and start again: the start takes the snapshot, or, inside the range
+of an anchor of the old config, refuses it, and `serve` imports again (`run` needs `--import`), which registers the import. Past the
+log's last block no anchor is at the import's block (a range of one block would hold it), and a registration by the start that fails
+there, for a disk error, is an `error!` (`the own snapshot could not be registered as an anchor`) that the run goes on past, with no
+state range for its blocks: a later start registers its own snapshot at its own block (`state.snap` is rewritten every
+`--snapshot-every` blocks), so the gap stays. Fill it with `risex-audit bootstrap --block <S>` and `risex-audit history anchor`. An
 import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
 `inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`the anchors changed under the inexact
 index; it is built again`): the inexact pass again, section 17 gives its cost.
@@ -136,8 +138,9 @@ snapshot that reads and fits, a damaged sealed segment of the log is run past wi
 blocks of the log it re-applies are skipped as known), unless the snapshot is at or past the log's end: then the log is not asked
 for a state and no warning is given for damage past a sealed segment's head. A head that cannot be read fails the listing at any
 snapshot block: the start warns `the event log cannot be read for a start`, runs from the snapshot, and does not register it as an
-anchor (it cannot know that no range holds its block), so the blocks the run writes have no state range until a start that lists
-the log registers one. `run` exits with the writer's error as it is.
+anchor (it cannot know that no range holds its block), so the blocks the run writes have no state range from it. A later start
+that lists the log registers its own snapshot at its own block, so the gap stays; `risex-audit bootstrap --block <S>` and
+`risex-audit history anchor` fill it. `run` exits with the writer's error as it is.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
 `shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while

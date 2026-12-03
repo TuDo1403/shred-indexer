@@ -71,7 +71,7 @@ fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
 /// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
 /// decision, asked by every reader that must treat such a range alike: the start of a state and the fills (through
 /// [`History`]), the API's listing and the audit's (through [`History::held_and_set_aside`]), the index builder's seed
-/// and `risex-audit index check`.
+/// and an audit of the index's address table.
 pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     other_reducers(refused_by_header::<D>(dir, anchor)).ok()
 }

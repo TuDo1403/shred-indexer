@@ -153,12 +153,13 @@ pub struct StatusArgs {
     pub log: PathBuf,
 }
 
-/// A range of blocks that have state.
+/// A range of blocks from an anchor: in `state_ranges` they have state for this build, in `set_aside_ranges` they have
+/// none.
 #[derive(Debug, Serialize)]
 pub struct RangeRow {
     /// The anchor's block.
     pub anchor: u64,
-    /// The last block with state.
+    /// The last block the range reaches.
     pub last: u64,
 }
 

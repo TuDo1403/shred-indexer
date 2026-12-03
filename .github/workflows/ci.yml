@@ -9,9 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     # The slowest of the last five runs took 46.5 minutes (jobs of runs 45583166360, 45579765493, 45544915368, 45542723214
     # and 45423622385: 44, 46, 46.5, 34 and 35), with 1,362 to 1,396 tests; its `Tests` step took about 26 minutes
-    # (nextest 1,559 to 1,585 s). This branch runs 1,884 tests (no CI run of it yet): that step scaled by 1,884 / 1,396
-    # is 35 minutes, 9 more; and the slowest test (.config/nextest.toml) may take up to 30 minutes where it took 18, 12
-    # more. 46.5 + 9 + 12 is 68 minutes, so 90.
+    # (nextest 1,559 to 1,585 s), which is about 1.1 s a test: every 100 more tests add about 2 minutes. The slowest test
+    # (.config/nextest.toml) may take up to 30 minutes where it took 18, 12 more. 46.5 + 12 is 58.5 minutes, which leaves
+    # 31 for growth, about 1,700 tests more than those runs had: 3,000 in all (`cargo nextest list --workspace` counts
+    # them). So 90, until the suite nears that.
     # The default is 360: a hang would hold the runner for six hours.
     timeout-minutes: 90
     env:

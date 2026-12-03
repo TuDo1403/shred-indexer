@@ -62,6 +62,11 @@ impl View {
                     block,
                     covered: covered(),
                 },
+                // An anchor this build cannot read leaves its range with no state to answer from, as no range does.
+                other if other.other_reducer().is_some() => ApiError::NotCovered {
+                    block: at.block,
+                    covered: covered(),
+                },
                 other => internal(other),
             })?;
         let state = &reached.state;

@@ -28,6 +28,7 @@ pub(crate) struct Set {
     /// `sealed` with the ranges that touch merged, which a request plans with.
     pub(crate) sealed_ranges: Vec<(u64, u64)>,
     pub(crate) open: Option<(u64, u64)>,
+    /// The state ranges whose anchor this build reads: one written by another reducer has no state to answer from.
     pub(crate) state: Vec<StateRange>,
     /// The `acct` coverage `pending_entries` was counted under.
     pub(crate) pending_under: Vec<(u64, u64)>,
@@ -89,7 +90,12 @@ impl Set {
             }
         };
         Ok(Self {
-            state: history.state_ranges(),
+            // A header read of each anchor, at each refresh: the list is of ranges a request can be answered in.
+            state: history
+                .state_ranges()
+                .into_iter()
+                .filter(|range| history.reads_anchor(range.anchor))
+                .collect(),
             reader,
             history,
             stops,

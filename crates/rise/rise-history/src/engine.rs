@@ -154,6 +154,17 @@ impl<D: Dapp> History<D> {
             .collect()
     }
 
+    /// Whether this build can read the anchor of block `anchor`, from its header alone: `false` when another reducer
+    /// wrote it, which no read changes. A file that is missing or has no header is `true`: the read says why not, and
+    /// damage is an error. For a listing of the ranges that have state, which is read at every refresh and cannot
+    /// decode each anchor; a walker sets a range aside on the error its read returns.
+    pub fn reads_anchor(&self, anchor: u64) -> bool {
+        fs::File::open(anchor_path(&self.dir, anchor))
+            .ok()
+            .and_then(header_of)
+            .is_none_or(|header| rise_store::is_compatible(&header.reducer, &D::reducer_version()))
+    }
+
     /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
     fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
         let ranges = self.state_ranges();

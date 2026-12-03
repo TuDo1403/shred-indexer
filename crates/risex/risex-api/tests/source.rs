@@ -466,6 +466,51 @@ fn state_before_an_anchor_in_a_gap_after_a_stop_and_past_the_head_is_not_covered
     assert!(state_at(&gappy, 105, None).is_ok());
 }
 
+/// A log that outlived a release: the range of the anchor at `ANCHOR` was written by another state revision, which
+/// this build cannot read, and the range of the anchor at `S1.1` is its own. A block in the first has no state for
+/// this build, which is what the API says of any block with none; and the ranges it lists are those that have some.
+#[test]
+fn state_in_a_range_whose_anchor_another_reducer_wrote_is_not_covered() {
+    let dir = tempfile::tempdir().unwrap();
+    seal_blocks(dir.path(), S1.0, S1.1, false);
+    seal_blocks(dir.path(), S2.0, S2.1, false);
+    let old = common::block(ANCHOR, false);
+    rise_store::write(
+        &rise_history::anchor_path(dir.path(), ANCHOR),
+        "0.0.1+contracts-v0.1.30+state-3",
+        4153,
+        ANCHOR,
+        old.hash,
+        old.timestamp,
+        &common::start(),
+    )
+    .unwrap();
+    let new = common::block(S1.1, false);
+    let snapshot = dir.path().join("new.snap");
+    rise_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        S1.1,
+        new.hash,
+        new.timestamp,
+        &common::start(),
+    )
+    .unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &snapshot).unwrap();
+    build_index(dir.path());
+    let source = Source::open(dir.path(), Limits::default()).unwrap();
+    let covered = vec![(S1.1, S2.1)];
+    match state_at(&source, 105, None).unwrap_err() {
+        ApiError::NotCovered { block, covered: c } => {
+            assert_eq!((block, c), (105, covered.clone()))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(state_at(&source, 115, None).is_ok());
+    assert_eq!(source.status().unwrap().state, covered);
+}
+
 #[test]
 fn an_account_that_is_not_registered_at_the_point_is_not_found() {
     let f = Fixture::new(false);

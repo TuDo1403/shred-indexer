@@ -260,6 +260,13 @@ fn encoding(reducer: &str) -> Option<&str> {
     reducer.split_once('+').map(|(_, rest)| rest)
 }
 
+/// Whether [`read_compatible`] reads a snapshot written by `found` when it is asked for `reducer`, which a header
+/// alone can tell: both strings have the same part after the first `+`, and have one.
+#[must_use]
+pub fn is_compatible(found: &str, reducer: &str) -> bool {
+    encoding(found).is_some() && encoding(found) == encoding(reducer)
+}
+
 /// How many bytes from the start of a snapshot hold its header: what [`peek_header`] needs.
 pub const HEADER_PREFIX: usize = 4 + MAX_HEADER_LEN;
 
@@ -303,7 +310,7 @@ fn decode_checked<S: DeserializeOwned>(
     let config = bincode::config::standard();
     let (mut header, body) = split(bytes)?;
     let same = if compatible {
-        encoding(&header.reducer).is_some() && encoding(&header.reducer) == encoding(reducer)
+        is_compatible(&header.reducer, reducer)
     } else {
         header.reducer == reducer
     };
@@ -347,6 +354,18 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// The rule `read_compatible` applies is one function, which a header read can ask without the file's body.
+    #[test]
+    fn is_compatible_is_the_rule_read_compatible_applies() {
+        assert!(super::is_compatible("0.1.0+x+y", "0.2.0+x+y"));
+        assert!(!super::is_compatible("0.1.0+x", "0.1.0+y"));
+        assert!(
+            !super::is_compatible("a", "a"),
+            "no `+`, no part to compare"
+        );
+        assert!(!super::is_compatible("a+x", "a"));
     }
 
     /// The header is read from the front of the bytes alone: a file cut after it, or the first

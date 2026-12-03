@@ -249,13 +249,20 @@ fn index_sealed(
     progress: &mut dyn FnMut(&Index),
 ) -> Result<Vec<(u64, u64)>, IndexError> {
     let sealed = reader.sealed();
+    // Read again only after a segment wrote: sealed segments may overlap (`Reader::sealed`), and what one wrote must
+    // not be indexed again by the next. A pass that finds nothing to index reads it once, not once per segment.
+    let mut covered = index.coverage(Table::Acct)?;
     for &(first, last) in &sealed {
-        for (from, to) in subtract(&[(first, last)], &index.coverage(Table::Acct)?) {
+        let lacking = subtract(&[(first, last)], &covered);
+        for &(from, to) in &lacking {
             if stop.load(Ordering::Relaxed) {
                 return Ok(sealed);
             }
             index_range(index, reader, from, to, report)?;
             progress(index);
+        }
+        if !lacking.is_empty() {
+            covered = index.coverage(Table::Acct)?;
         }
     }
     Ok(sealed)

@@ -61,6 +61,22 @@ tests:
       - eval_time: 165m
         alertname: IndexFailing
         exp_alerts: []
+  - name: IndexFailing two transient failures 100 minutes apart page and 110 minutes apart never do, the limit its comment states
+    interval: 1m
+    input_series:
+      # Failures at minutes 10 and 110 (the window holds both for 20 minutes, `for:` needs 15), and 10 and 120 (for 10).
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="a:9091"}'
+        values: '0x9 1x99 2x250'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="b:9091"}'
+        values: '0x9 1x109 2x250'
+    alert_rule_test:
+      - eval_time: 127m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "a:9091"}
+      - eval_time: 135m
+        alertname: IndexFailing
+        exp_alerts: []
   - name: IndexFailing two failures an hour apart, slow passes, page
     interval: 1m
     input_series:
@@ -430,20 +446,36 @@ tests:
       - eval_time: 30m
         alertname: FeedFullSetFailures
         exp_alerts: []
-  - name: FeedFullSetFailures two transient failures within 10 minutes page, the limit its comment states
+  - name: FeedFullSetFailures two transient failures 4 minutes apart page briefly, the limit its comment states
     interval: 1m
     input_series:
-      # Failures at minutes 10 and 12.
+      # Failures at minutes 10 and 14: the window holds both from 14 to 19, and `for:` is met at 19.
       - series: 'shred_indexer_feed_full_failures_total{job="shred-indexer",instance="two"}'
-        values: '0x9 1x1 2x60'
+        values: '0x9 1x3 2x60'
     alert_rule_test:
-      - eval_time: 14m
+      - eval_time: 18m
         alertname: FeedFullSetFailures
         exp_alerts: []
-      - eval_time: 18m
+      - eval_time: 19m
         alertname: FeedFullSetFailures
         exp_alerts:
           - exp_labels: {job: shred-indexer, instance: "two"}
+      - eval_time: 20m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+  - name: FeedFullSetFailures two transient failures 5 minutes apart never page, the limit its comment states
+    interval: 1m
+    input_series:
+      # Failures at minutes 10 and 15: the window holds both from 15 to 19, one minute short of the 5 `for:` needs.
+      - series: 'shred_indexer_feed_full_failures_total{job="shred-indexer",instance="apart"}'
+        values: '0x9 1x4 2x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FeedFullSetFailures
+        exp_alerts: []
       - eval_time: 22m
         alertname: FeedFullSetFailures
         exp_alerts: []

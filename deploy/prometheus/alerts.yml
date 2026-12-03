@@ -105,8 +105,10 @@ groups:
       # hour, however long each took (1 minute: the second comes 2 minutes after the first; 30 minutes: 31 minutes after).
       # One failed pass (a disk hiccup it retries past) is one increase and never fires. `for: 15m` is held after the second
       # failure, so a lasting failure pages about 15 minutes after its second pass. The window also keeps it firing after the
-      # cause is fixed: it resolves about 2 h after the last failures, when the window empties of them, with a clean log. A
-      # pass longer than about an hour, or two transient failures within 2 h, are the limits.
+      # cause is fixed: it resolves about 2 h after the second-to-last failure, when the window holds one, which for a cause
+      # that stands is about 2 h after the last, with a clean log. A pass longer than about an hour, or two transient
+      # failures less than about 105 minutes apart (the window holds both for 2 h less their gap, and `for:` needs 15
+      # minutes of that), are the limits.
       # Where the counter moves: in the builder's own process. Compose and helm run it as the `index` process
       # (INDEX__ENABLED false), whose endpoint (`index --metrics`, port 9091) Prometheus scrapes beside the indexer's; the
       # indexer publishes no index_* there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so
@@ -184,10 +186,11 @@ groups:
       # The feed's full set (`<ring>.full`) is written every 10 sealed blocks (about 10 s), so one failed write is made up
       # for by the next and pages nobody, unlike a periodic snapshot (about 10 minutes from its next) or a history snapshot
       # (an hour), whose first failure pages. The form is IndexFailing's, two failures within 10 minutes held for 5, and so
-      # is its limit: two transient failures within 10 minutes (a hiccup of the feed's volume that fails two writes in a
-      # row, the third succeeding) page all the same, since the window holds them for 10 minutes. A cause that stands (the
-      # feed's tmpfs full, the file unwritable) fails every write, and a reader that starts late or is lapped then has no
-      # full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the cause is fixed, until
+      # is its limit: two transient failures less than 5 minutes apart (a hiccup of the feed's volume that fails two writes
+      # in a row, the third succeeding) page all the same, briefly, from 5 minutes after the second until the first leaves
+      # the window; the window holds two failures 5 minutes or more apart for under the 5 minutes `for:` needs, so they
+      # never page. A cause that stands (the feed's tmpfs full, the file unwritable) fails every write, and a reader that
+      # starts late or is lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the cause is fixed, until
       # it empties of failures.
       - alert: FeedFullSetFailures
         expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2

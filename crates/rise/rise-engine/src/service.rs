@@ -188,9 +188,9 @@ impl Service {
         self.status.lock().ok().and_then(|slot| slot.clone())
     }
 
-    /// An index builder runs in this process: `/metrics` publishes the `index_*` figures, from the first scrape. A
-    /// process with no builder publishes none, so that the process that builds is their only source (a permanent 0
-    /// beside it would read as a builder that does nothing).
+    /// An index builder runs in this process: `/metrics` publishes the `shred_indexer_index_*` figures, from the first
+    /// scrape. A process with no builder publishes none, so that the process that builds is their only source (a
+    /// permanent 0 beside it would read as a builder that does nothing).
     pub fn index_runs(&self) {
         self.index_runs.store(true, Ordering::Relaxed);
     }

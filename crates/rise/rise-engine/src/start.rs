@@ -213,13 +213,16 @@ pub fn locate<D: Dapp>(
     let mut other = None;
     let held = own.and_then(|path| read_own::<D>(path, &fits, &mut other));
     let mut failed = None;
+    // A history that cannot give a state: another reducer's anchor is a refusal (the first is kept), anything else is
+    // damage.
+    let mut cannot_give = |error: &HistoryError| match other_reducer(error) {
+        Some(found) => other = other.take().or(Some(found)),
+        None => failed = Some(error.to_string()),
+    };
     let history = log.and_then(|dir| {
         open_history::<D>(dir, labels).unwrap_or_else(|error| {
             warn!(dir = %dir.display(), %error, "the event log cannot be read for a start");
-            match other_reducer(&error) {
-                Some(found) => other = other.take().or(Some(found)),
-                None => failed = Some(error.to_string()),
-            }
+            cannot_give(&error);
             None
         })
     });
@@ -238,10 +241,7 @@ pub fn locate<D: Dapp>(
         Err(HistoryError::NoState { .. }) => None,
         Err(error) => {
             warn!(%error, "the event log cannot give a state to start from");
-            match other_reducer(&error) {
-                Some(found) => other = other.take().or(Some(found)),
-                None => failed = Some(error.to_string()),
-            }
+            cannot_give(&error);
             None
         }
     });

@@ -429,22 +429,29 @@ mod tests {
                 move || said.clone()
             })
             .finish();
-        let (early, passed) = std::thread::scope(|scope| {
+        let (early, waited, passed) = std::thread::scope(|scope| {
             let (log, service, stop) = (&log, &service, &stop);
             let builder = scope.spawn(move || {
                 tracing::subscriber::with_default(subscriber, || {
                     passes(log, false, Duration::from_millis(10), stop, service)
                 })
             });
-            // Some thirty idles, with the directory not even there.
+            // The builder says it waits whenever its thread has got there, which a loaded host may delay: wait for the
+            // line, and then for some thirty idles more, with the directory not even there. Only what the loop does
+            // is asserted, not when its thread started.
+            let waited = until(|| {
+                said.text()
+                    .contains("waiting for the writer to open the log")
+            });
             std::thread::sleep(Duration::from_millis(300));
             let early = (service.figures().index_passes, log.exists(), said.text());
             std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
             let passed = until(|| service.figures().index_passes >= 1);
             stop.store(true, Ordering::Relaxed);
             builder.join().unwrap().unwrap();
-            (early, passed)
+            (early, waited, passed)
         });
+        assert!(waited, "the builder never said it was waiting");
         assert_eq!(
             (early.0, early.1),
             (0, false),

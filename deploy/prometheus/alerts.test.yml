@@ -365,6 +365,26 @@ tests:
         alertname: IndexStalled
         exp_alerts:
           - exp_labels: {job: shred-indexer, instance: "index:9091"}
+  - name: IndexStalled a halt still ends a stall an hour after the last seal, and not before, the sealed window is an hour
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '5x300'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x300'
+      # The indexer seals to minute 100 and halts for good. The hour the rule looks back holds that last seal until
+      # minute 159, so the stall still pages 55 minutes after it (a window of 30 or 50 minutes has ended by then) and is
+      # quiet 62 minutes after it (a window of 65 minutes still holds it).
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x100 100x200'
+    alert_rule_test:
+      - eval_time: 155m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+      - eval_time: 162m
+        alertname: IndexStalled
+        exp_alerts: []
   - name: IndexStalled a builder that finishes a pass only every 77 minutes pages briefly before each, the limit its comment states
     interval: 1m
     input_series:

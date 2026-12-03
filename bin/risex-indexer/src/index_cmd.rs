@@ -22,6 +22,12 @@ use risex_indexer::companions::{counted_pass, say_failed, wait};
 
 use crate::{emit_report, signals};
 
+/// The longest `--idle`, in seconds: a day. `wait` adds the idle to `Instant::now()`, which panics when the sum is out
+/// of the clock's range (`u64::MAX` seconds is; where the range ends is the platform's), after the first pass and
+/// outside what catches a pass's panic. A builder that leaves a day between passes is no builder anyone runs, and the
+/// default is a minute.
+const LONGEST_IDLE: u64 = 86_400;
+
 #[derive(Debug, Args)]
 pub(crate) struct IndexArgs {
     /// The log directory.
@@ -32,9 +38,9 @@ pub(crate) struct IndexArgs {
     /// pass, until SIGTERM.
     #[arg(long)]
     once: bool,
-    /// Seconds a standing builder waits between passes; at least 1.
+    /// Seconds a standing builder waits between passes; from 1 to 86,400 (a day).
     #[arg(long, default_value_t = risex_index::build::IDLE.as_secs())]
-    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_IDLE))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]
@@ -318,15 +324,20 @@ mod tests {
         assert!(report.unwrap().seconds >= 1);
     }
 
-    /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.
+    /// An idle of 0 lists the log again in a loop with no pause, on one core, and one the clock cannot add to now
+    /// (`u64::MAX` seconds) makes `wait` panic: the parser refuses both, and anything over a day, and takes the bounds.
     #[test]
-    fn an_idle_of_zero_is_refused() {
+    fn an_idle_of_zero_or_past_a_day_is_refused() {
         let parse =
             |idle| Cli::try_parse_from(["shred-indexer", "index", "--log", "l", "--idle", idle]);
-        assert_eq!(
-            parse("0").unwrap_err().kind(),
-            clap::error::ErrorKind::ValueValidation
-        );
+        for refused in ["0", "86401", "18446744073709551615"] {
+            assert_eq!(
+                parse(refused).unwrap_err().kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{refused}"
+            );
+        }
         assert!(parse("1").is_ok());
+        assert!(parse("86400").is_ok());
     }
 }

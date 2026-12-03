@@ -54,7 +54,8 @@ pub struct CheckReport {
     /// The first of them.
     pub differences: Vec<String>,
     /// Said when the newest anchor is another reducer's: the check cannot read it, so it expects the addresses of
-    /// events alone, and an index that a build which read the anchor seeded differs by the anchor's registry.
+    /// events alone, and an index that a build which read the anchor seeded differs by the anchor's registry. Those
+    /// differences count: the command still exits 1 over such an index until it is rebuilt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_set_aside: Option<String>,
 }

@@ -29,7 +29,8 @@ pub struct Builder {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts the builder on a thread of its own: [`passes`], standing, until [`Builder::stop_within`] or a drop stops it.
+/// Starts the builder on a thread of its own: [`passes`], standing, until [`Builder::stop_within`] or a drop stops it,
+/// or until its idle is refused as past the clock's range (the thread then logs that and ends).
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,
@@ -223,8 +224,8 @@ where
 }
 
 /// Sleeps `idle`, in slices short enough to see `stop`, which it returns at once when it is set. An `idle` that ends
-/// past what the clock can count is an error, where `Instant + Duration` would panic: this owns its limit, and a bound
-/// on the setting that gives `idle` is input validation.
+/// past what the clock can count is an error, where `Instant + Duration` would panic, even when `stop` is set: the
+/// deadline is computed first. This owns its limit, and a bound on the setting that gives `idle` is input validation.
 pub(crate) fn wait(idle: Duration, stop: &AtomicBool) -> eyre::Result<()> {
     let until = Instant::now()
         .checked_add(idle)
@@ -300,7 +301,8 @@ mod tests {
     }
 
     /// An idle the clock cannot count is the wait's own error, not a panic: the standing loop ends with it after its
-    /// first pass, and a wait that is told to stop returns at once whatever its idle.
+    /// first pass, and a wait that is told to stop returns at once whatever idle the clock can count (past it, even a
+    /// stop leaves the error).
     #[test]
     fn an_idle_past_the_clock_is_an_error_and_a_stop_ends_any_wait() {
         let (stop, service) = (AtomicBool::new(false), Service::default());

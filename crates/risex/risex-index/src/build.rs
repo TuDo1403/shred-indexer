@@ -240,7 +240,7 @@ fn listed<'a>(log: &Path, kept: &'a mut Option<Reader>) -> Result<&'a Reader, In
 
 /// The event pass: indexes every sealed range of the listing `reader` that the store lacks, oldest first, calling
 /// `progress` after each and looking at `stop` before the next. Returns the sealed segments the listing holds. An idle
-/// pass reads nothing.
+/// pass reads no block, and `acct`'s coverage once.
 fn index_sealed(
     index: &Index,
     reader: &Reader,

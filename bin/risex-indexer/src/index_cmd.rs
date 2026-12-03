@@ -216,7 +216,8 @@ mod tests {
     }
 
     /// An idle of 0 lists the log again in a loop with no pause, on one core, and one the clock cannot add to now
-    /// (`u64::MAX` seconds) makes `wait` panic: the parser refuses both, and anything over a day, and takes the bounds.
+    /// (`u64::MAX` seconds) is an error of `wait`: the parser refuses both, and anything over a day, and takes the
+    /// bounds.
     #[test]
     fn an_idle_of_zero_or_past_a_day_is_refused() {
         let parse =

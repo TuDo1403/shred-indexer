@@ -438,7 +438,7 @@ fn index(m: &mut Out, s: ServiceFigures) {
 }
 
 /// What a process that only builds the index says at `/metrics`: the builder's figures and nothing else.
-pub fn render_index(figures: ServiceFigures) -> String {
+pub(crate) fn render_index(figures: ServiceFigures) -> String {
     let mut m = Out(String::new());
     index(&mut m, figures);
     m.0

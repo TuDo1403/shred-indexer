@@ -80,7 +80,7 @@ spec:
           name: {{ include "metrics_port_name" . }}
           protocol: TCP
         - containerPort: {{ include "api_port" . }}
-          name: api
+          name: {{ include "api_port_name" . }}
           protocol: TCP
         # Liveness is /livez: 200 whenever the process answers, also while importing or parked, so that a pod
         # waiting for a person is not killed into the same state. Readiness is /healthz: 503 while importing,

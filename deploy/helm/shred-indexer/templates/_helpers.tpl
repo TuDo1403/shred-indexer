@@ -48,6 +48,8 @@ argocd), with no default here. The process's LISTEN__METRICS and API__LISTEN are
 {{- define "api_port" -}}
 {{- required "ports.api is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" (default (dict) .Values.ports).api -}}
 {{- end -}}
+{{/* The API port's name, written once for the Service's port and target and the container's port (no values key). */}}
+{{- define "api_port_name" -}}api{{- end -}}
 
 {{/*
 Where the indexer keeps its data (`DATA__DIR`), for the three places that must agree with it: the indexer's volume mount,

@@ -28,7 +28,11 @@ use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_api::Limits;
 use risex_index::{INDEX_DIR, Index, Table};
-use risex_indexer::{api::ApiConfig, builder::spawn_builder, companions::spawn_history};
+use risex_indexer::{
+    api::ApiConfig,
+    builder::spawn_builder,
+    companions::{HistoryService, spawn_history},
+};
 use risex_state::CONTRACTS_TAG;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -356,10 +360,7 @@ fn indexed_log(dir: &std::path::Path) {
 }
 
 /// The history service on `dir`, refreshing every 50 ms.
-async fn history_on(
-    dir: &std::path::Path,
-    service: &Arc<Service>,
-) -> (SocketAddr, risex_indexer::companions::HistoryService) {
+async fn history_on(dir: &std::path::Path, service: &Arc<Service>) -> (SocketAddr, HistoryService) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let history = spawn_history(

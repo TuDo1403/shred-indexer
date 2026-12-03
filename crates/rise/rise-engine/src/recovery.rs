@@ -18,7 +18,8 @@
 //! person), and it costs no budget and needs no policy, since an import of this build's reducer under this config
 //! cannot meet it again.
 //!
-//! A damaged log is not a row: finding the state fails, and the failure is the start's.
+//! A damaged log is not a row: with no own snapshot that reads and fits to start from instead, finding the state fails,
+//! and the failure is the start's.
 
 use std::{
     io,

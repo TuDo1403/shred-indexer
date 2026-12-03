@@ -158,10 +158,11 @@ pub(crate) struct RunArgs {
     /// Storage roots file (`audit/roots.toml`), with `--layout`.
     #[arg(long, requires = "layout")]
     pub(crate) roots: Option<PathBuf>,
-    /// With no state this build can use (none, another reducer's, or another config's), import the chain's state at
-    /// the newest block of `--rpc` (about 70 s on an archive node, 4 minutes on the public endpoint), save it to
-    /// `--out-snapshot` and start from it. Without this such a run fails. Ignored with a usable state. Needs
-    /// `--layout` and `--roots`. `--rpc` must serve the storage of that block (an archive node does).
+    /// With no state this build can use (none, another reducer's, or another config's: not one that is there and cannot
+    /// be read, which fails the start), import the chain's state at the newest block of `--rpc` (about 70 s on an
+    /// archive node, 4 minutes on the public endpoint), save it to `--out-snapshot`, register it as an anchor of
+    /// `--log` and start from it. Without this such a run fails. Ignored with a usable state. Needs `--layout` and
+    /// `--roots`. `--rpc` must serve the storage of that block (an archive node does).
     #[arg(long, requires_all = ["layout", "roots"])]
     pub(crate) import: bool,
     /// With `--import`, a file of addresses, one per line, that may hold a relayer fee tier. Storage cannot

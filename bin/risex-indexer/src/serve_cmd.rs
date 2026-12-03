@@ -317,7 +317,8 @@ impl Engine for Real {
     }
 
     fn remedy(&self) -> &'static str {
-        "repair the log, or import the chain's state with `risex-audit bootstrap` into the data directory's state.snap"
+        "repair what is named above (the log, or state.snap), or import the chain's state with `risex-audit bootstrap` \
+         into the data directory's state.snap, with `serve` stopped"
     }
 
     fn derived_dir(&self) -> &str {

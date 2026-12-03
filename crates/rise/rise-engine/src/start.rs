@@ -52,8 +52,8 @@ pub struct Start<S> {
 /// A whole state this run cannot use. It is not damage: the files are whole and a person has nothing to look at; what
 /// the run needs is the state of this build under this config, which an import makes. [`locate`] knows it: another
 /// reducer's state when it reads the own snapshot or an anchor of the log, and one the app's check refuses when it
-/// reads the own snapshot or chooses the log's state; and an own snapshot inside a state range whose anchor is neither
-/// this reducer's nor this config's, which is not the log's state. A run that has no `--import` refuses to start naming
+/// reads the own snapshot or chooses the log's state; and an own snapshot inside a state range whose anchor is not both
+/// this reducer's and this config's, which is not the log's state. A run that has no `--import` refuses to start naming
 /// it (the error holds it for `downcast_ref`), and `serve` imports again instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
@@ -66,8 +66,10 @@ pub enum Unusable {
         /// This build's.
         expected: String,
     },
-    /// It was imported under another config than the one this run has, or, for an own snapshot inside a state range of
-    /// the log, so was the anchor of that range.
+    /// It was imported under another config than the one this run has. Or, for an own snapshot inside a state range of
+    /// the log, the anchor of that range was imported under another config or written by another reducer: the snapshot
+    /// is refused though it is this config's, `why` says which, and `serve` keeps it as `config-changed-<block>` all
+    /// the same (the config changed since the log was recorded).
     Config {
         /// Whether it is the indexer's own snapshot; otherwise it is the state the log gives.
         own: bool,
@@ -170,7 +172,7 @@ pub type Located<S> = (Option<Start<S>>, Option<Unusable>);
 /// `why` as the refusal of a state by the app's check, said once where it is made.
 fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
     let refused = Unusable::Config { own, block, why };
-    warn!(own, block, %refused, "a state imported under another config cannot be used");
+    warn!(own, block, %refused, "a state cannot be used under this run's config");
     refused
 }
 
@@ -371,7 +373,7 @@ pub fn locate<D: Dapp>(
         return without_a_state(other, unreadable, failed, remedy);
     };
     info!(
-        from = ?start.from,
+        from = %start.from,
         block = start.header.block,
         replayed = start.replayed,
         millis = began.elapsed().as_millis(),

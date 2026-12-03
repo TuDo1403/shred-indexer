@@ -275,8 +275,8 @@ pub trait Engine {
     /// The contracts labels of the event log's segments that carry state for the dapp.
     fn history_labels(&self) -> &'static [&'static str];
 
-    /// What a person does when a start has no state to use and the log cannot give one, as the end of the message
-    /// that says so (it is a reason `serve` parks, so it is worded for the engine's own process).
+    /// What a person does when a start has no state to use (none on disk, one refused, or damage the message names), as
+    /// the end of the message that says so. It is a reason `serve` parks, so it is worded for the engine's own process.
     fn remedy(&self) -> &'static str {
         "import the chain's state"
     }

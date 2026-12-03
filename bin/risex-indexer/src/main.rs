@@ -409,6 +409,26 @@ mod tests {
         }
     }
 
+    /// `run --import` does not import over a snapshot that cannot be read, and registers the import as an anchor: the
+    /// help of the flag says both.
+    #[test]
+    fn the_help_of_run_import_says_what_it_excludes_and_registers() {
+        use clap::CommandFactory;
+        let mut cli = Cli::command();
+        let text = cli.find_subcommand_mut("run").unwrap().render_long_help();
+        let help = text
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for said in [
+            "cannot be read, which fails the start",
+            "register it as an anchor",
+        ] {
+            assert!(help.contains(said), "{said}\n{help}");
+        }
+    }
+
     #[tokio::test]
     async fn the_time_limit_stops_and_does_not_hurry() {
         let signals = signals(Some(0)).unwrap();

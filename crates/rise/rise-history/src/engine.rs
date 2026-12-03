@@ -27,8 +27,8 @@ struct Stale;
 
 /// The header at the front of `source`, from its first [`rise_store::HEADER_PREFIX`] bytes alone; `None` if it has
 /// none, or the read failed, which loses nothing: a caller that reads the rest of the file says why it cannot be read,
-/// and the fill rewrites a snapshot whose header it cannot read ([`History::snapshot_is_current`]).
-fn header_of(source: impl Read) -> Option<rise_store::Header> {
+/// and the fill rewrites a snapshot whose header it cannot read ([`crate::History::snapshot_is_current`]).
+pub(crate) fn header_of(source: impl Read) -> Option<rise_store::Header> {
     let mut prefix = Vec::new();
     source
         .take(rise_store::HEADER_PREFIX as u64)
@@ -41,7 +41,7 @@ fn header_of(source: impl Read) -> Option<rise_store::Header> {
 /// it is of another block (damage, whoever wrote the file), or that another reducer wrote it. A file that is missing or
 /// has no header says nothing: the read of the whole file says why not. At most [`rise_store::HEADER_PREFIX`] bytes are
 /// read.
-fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
+pub(crate) fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     let path = anchor_path(dir, anchor);
     let header = fs::File::open(&path).ok().and_then(header_of)?;
     if header.block != anchor {
@@ -70,8 +70,8 @@ fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
 /// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
 /// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
 /// decision, asked by every reader that must treat such a range alike: the start of a state and the fills (through
-/// [`History`]), the API's listing and the audit's (through [`History::held_and_set_aside`]), the index builder's seed
-/// and an audit of the index's address table.
+/// [`crate::History`]), the API's listing and the audit's (through [`crate::History::held_and_set_aside`]), the index
+/// builder's seed and an audit of the index's address table.
 pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     refusal_or_damage(refused_by_header::<D>(dir, anchor)).ok()
 }
@@ -79,7 +79,9 @@ pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<Histor
 /// What a header says of an anchor, told by who is refused: `Ok` with the refusal when another reducer wrote it, else
 /// `Err` with what it says of damage, if anything, for a caller that goes on to read the anchor. The one place that
 /// tells the two apart for headers.
-fn refusal_or_damage(refusal: Option<HistoryError>) -> Result<HistoryError, Option<HistoryError>> {
+pub(crate) fn refusal_or_damage(
+    refusal: Option<HistoryError>,
+) -> Result<HistoryError, Option<HistoryError>> {
     match refusal {
         Some(error) if error.other_reducer().is_some() => Ok(error),
         says => Err(says),

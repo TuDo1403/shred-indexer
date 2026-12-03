@@ -167,6 +167,11 @@ fn a_range_set_aside_is_said_once_by_the_handle_that_keeps_passing() {
     // The text a fill says of the same range, which section 17 of the manual quotes.
     assert!(said.contains(rise_history::SET_ASIDE), "{said}");
     assert!(said.contains("anchor=100"), "{said}");
+    // The seed meets the newest anchor first, and says what the set-aside costs it: no addresses from that registry.
+    assert!(
+        said.contains("the addresses of its registry come from events only"),
+        "{said}"
+    );
     assert!(!said.contains("the inexact pass failed"), "{said}");
 }
 

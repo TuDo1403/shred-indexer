@@ -481,10 +481,16 @@ fn seed_from_anchor(
         return Ok(());
     }
     // Another reducer's anchor is decided from its header, as the walkers of the state ranges decide it: nothing of it
-    // is read, it is no failure, and it is said once through this handle, whichever of the passes meets it first.
+    // is read, it is no failure, and it is said once through this handle, whichever of the passes meets it first. A
+    // pass seeds before its inexact pass looks at the ranges, so this is the one that says it, with what it costs here.
     if let Some(error) = rise_history::set_aside::<risex_dapp::Risex>(log, newest) {
         if index.first_aside(newest) {
-            tracing::warn!(anchor = newest, %error, "{}", rise_history::SET_ASIDE);
+            tracing::warn!(
+                anchor = newest,
+                %error,
+                "{}; the addresses of its registry come from events only",
+                rise_history::SET_ASIDE
+            );
         }
         return Ok(());
     }

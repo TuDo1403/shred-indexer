@@ -124,8 +124,9 @@ groups:
       # A builder whose process is up and that makes no pass moves nothing IndexerDown reads, and is one of three things.
       # A pass that hangs, or its thread gone: no counter moves and the log says nothing. A standing builder waiting for a
       # log the writer never opens (compose's literal `--log=/data/log` beside its `DATA__DIR`, which can differ, or a
-      # mistyped path; helm renders both from one value): it makes no pass and counts no failure, and its one line, the `info` `the index builder is waiting for the writer to open
-      # the log`, names the `--log`, which must be the indexer's DATA__DIR plus `/log`. A builder whose every pass fails:
+      # mistyped path; helm renders both from one value): it makes no pass and counts no failure, and its one line, the
+      # `info` `the index builder is waiting for the writer to open the log`, names the `--log`, which must be the
+      # indexer's DATA__DIR plus `/log`. A builder whose every pass fails:
       # it counts no pass, its failures page IndexFailing with the right words (the log says why), and so this rule
       # leaves it to that one, with `unless` an `index_failures_total` increase in the hour, matched on `job` and
       # `instance`, the builder's own series in compose (one job, two instances) and in helm (one Service). The first two
@@ -195,8 +196,8 @@ groups:
       # in a row, the third succeeding) page all the same, briefly, from 5 minutes after the second until the first leaves
       # the window; the window holds two failures 5 minutes or more apart for under the 5 minutes `for:` needs, so they
       # never page. A cause that stands (the feed's tmpfs full, the file unwritable) fails every write, and a reader that
-      # starts late or is lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the cause is fixed, until
-      # it empties of failures.
+      # starts late or is lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10
+      # minutes after the cause is fixed, until it empties of failures.
       - alert: FeedFullSetFailures
         expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
         for: 5m

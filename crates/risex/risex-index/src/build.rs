@@ -499,7 +499,11 @@ pub fn anchor_registry(log: &Path, block: u64) -> Result<AnchorRegistry, IndexEr
 /// tries it again, and says so each time, at every pass of a builder (`serve`'s and `index`'s alike). The handle
 /// remembers the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
 /// An anchor another reducer wrote is set aside by its header, said once per handle, and no failure.
-fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Result<(), IndexError> {
+pub(in crate::build) fn seed_from_anchor(
+    index: &Index,
+    log: &Path,
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
     report.anchor_failed = None;
     let newest = match newest_anchor(log) {
         Ok(Some(block)) => block,

@@ -7,7 +7,7 @@
 
 use std::{path::Path, sync::atomic::Ordering, time::Instant};
 
-use rise_history::HistoryError;
+use rise_history::{HistoryError, StateRange};
 use risex_dapp::{
     Risex,
     history::{History, InexactAt, apply_block_observed},
@@ -77,7 +77,7 @@ pub(in crate::build) fn index_inexact(
                 if stop.load(Ordering::Relaxed) {
                     break 'ranges;
                 }
-                match replay_inexact(index, &history, (from, to), pass, report) {
+                match replay_inexact(index, &history, range, (from, to), pass, report) {
                     // What the range's anchor says decides it for every piece of it, so the rest are not tried.
                     Err(InexactError::History(error)) => {
                         set_aside_or_keep(index, range.anchor, error, &mut failed);
@@ -127,15 +127,19 @@ fn mark_of(at: &InexactAt, number: u32) -> Result<InexactMark, IndexError> {
 /// Blocks of `inex` coverage written at once.
 const INEX_BATCH: u64 = 1_000;
 
+/// Replays the blocks `from..=to`, a piece of `range`, from the state at the block before `from`. That block lies
+/// within the range (`from` is past its anchor, and `to` is not past its last block), so the caller's range is the one
+/// `state_at` would find, and the engine is not asked to list the state ranges again for it.
 fn replay_inexact(
     index: &Index,
     history: &History,
+    range: StateRange,
     (from, to): (u64, u64),
     pass: &mut Pass<'_>,
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
     let started = Instant::now();
-    let mut risex = Risex::new(history.state_at(from - 1, None)?.state);
+    let mut risex = Risex::new(history.state_at_in(range, from - 1, None)?.state);
     let reader = pass.reader;
     // The state at the block before `from` is in the history tables when `inex` covers that block; otherwise
     // it starts a state range (an anchor), and its values are written first.

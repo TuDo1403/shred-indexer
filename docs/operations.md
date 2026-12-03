@@ -118,8 +118,10 @@ import. Move that anchor aside with `serve` stopped (section 17) and start again
 of an anchor of the old config, refuses it, and `serve` imports again (`run` needs `--import`), which registers the import. Past the
 log's last block no anchor is at the import's block (a range of one block would hold it), and a registration by the start that fails
 there, for a disk error, is an `error!` (`the own snapshot could not be registered as an anchor`) that the run goes on past, with no
-state range for its blocks: a later start registers its own snapshot at its own block (`state.snap` is rewritten every
-`--snapshot-every` blocks), so the gap stays. Fill it with `risex-audit bootstrap --block <S>` and `risex-audit history anchor`. An
+state range for its blocks: a later start registers its own snapshot at its own block (`state.snap` is rewritten every 600
+blocks, `serve`'s own cadence; `run` has `--snapshot-every`), so the gap stays, unless the restart comes before `state.snap` is
+rewritten: it finds the same snapshot and registers it. Otherwise fill it with `risex-audit bootstrap --block <S>` and
+`risex-audit history anchor`, `<S>` being the `block` of that start's `starting state chosen` line. An
 import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
 `inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`the anchors changed under the inexact
 index; it is built again`): the inexact pass again, section 17 gives its cost.
@@ -139,7 +141,8 @@ blocks of the log it re-applies are skipped as known), unless the snapshot is at
 for a state and no warning is given for damage past a sealed segment's head. A head that cannot be read fails the listing at any
 snapshot block: the start warns `the event log cannot be read for a start`, runs from the snapshot, and does not register it as an
 anchor (it cannot know that no range holds its block), so the blocks the run writes have no state range from it. A later start
-that lists the log registers its own snapshot at its own block, so the gap stays; `risex-audit bootstrap --block <S>` and
+that lists the log registers its own snapshot at its own block (the same one when `state.snap` has not been rewritten since,
+which fills the gap), so the gap stays otherwise; `risex-audit bootstrap --block <S>` (`<S>` as above) and
 `risex-audit history anchor` fill it. `run` exits with the writer's error as it is.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
@@ -619,15 +622,16 @@ inexact pass's failure is. The audit commands and `replay` ask the same decision
 (`left_out_ranges`, `left_out_blocks`); `index check` sets a newest anchor of another revision aside as the builder's seed does (it
 expects the addresses of events alone, and says so in the report's `anchor_set_aside`: an index that a build which read that anchor seeded
 shows the anchor's addresses as "in the index and not in the log" until the index is rebuilt, which the check cannot tell from a real
-difference, as it does not decode the anchor), and fails on a damaged one; `shred-indexer replay` does not list it as a range state is
-held for. To have state in an
-old range again, import the chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
+difference, as it does not decode the anchor; the exit is 1 on any difference, those too, and the line says why), and fails on a
+damaged one; `shred-indexer replay` does not list it as a range state is held for. To have state in an old range again, import the
+chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
 `log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
-new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve` and `index` stopped, remove `log/index`
-and start the builder again: it indexes the log from the start and replays the range's `inex` and history tables from the new anchor. That
-last step is needed and has no narrower form in the code: an anchor at the same block moves no range, so the builder keeps what it built from
-the old anchor (it drops `inex` and the history tables only when an anchor appears inside what they cover, or the builder version changes),
-and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept.
+new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve`, `index` and any standalone `api`
+stopped, remove `log/index` and start the builder again: it indexes the log from the start and replays the range's `inex` and
+history tables from the new anchor. That last step is needed and has no narrower form in the code: an anchor at the same block moves
+no range, so the builder keeps what it built from the old anchor (it drops `inex` and the history tables only when an anchor appears
+inside what they cover, or the builder version changes), and those tables answer points with the old revision's values; the range is listed again as soon as the anchor is kept (an `api`
+left running lists it at its next refresh, 2 s later, and answers points in it from the old revision's tables until the rebuild).
 The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass (the audit's name for the inexact pass) took 32,367
 blocks (`docs/audit/2026-11-state-changes.md`, section 2), and the replay pass alone at 234 to 545 blocks a second, 30 to 70 minutes
 for each million blocks it replays; the two are for different mixes of blocks, so plan with the hour for each million sealed blocks.

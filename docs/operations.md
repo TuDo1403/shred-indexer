@@ -375,6 +375,9 @@ at `warn`), `rise_engine=debug` the monitor's host.
 | `no shred arrived while sealed blocks advance`, `pending is not ahead` | the stream is silent or lost |
 | `sealed block fetch failed`, `sealed side stalled at block N` | the JSON-RPC endpoint |
 | `snapshot write failed`, `history snapshot write failed` | disk |
+| `an index pass failed` (`warn`; `error` for a panic: `the index builder panicked`), `the inexact pass failed`, `the newest anchor cannot be read`, `the anchors cannot be listed` | the index builder's, in the `index` container's log or the indexer's with `INDEX__ENABLED=true`: each is counted in `index_failures_total` and tried again at the next pass; section 10, `IndexFailing` |
+| `feed full set write failed`, `the feed could not carry a record` | the feed's: a full set that could not be written (disk), a frame too large for the ring (once per run); section 10, `FeedFullSetFailures` and `FeedFrameLost` |
+| `the history service cannot open the log yet; retrying`, `the handles could not be reopened; the last set stays in use` | the history service's open and its refresh (`warn`): sections 10 and 16, `HistoryNotServing` and `HistoryRefreshFailing` |
 | `the drain ended with blocks unsealed` | exit 3 |
 | `following` | the status line, once a minute: counters, p50 and p99 of shred to applied |
 
@@ -586,7 +589,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | Status, `error` | Meaning | What to do |
 |---|---|---|
 | `400 bad_request` | a malformed id, cursor (`block:tx`), range, limit or order, an unknown or repeated parameter, a missing `block` | fix the request |
-| `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop, in the range of an anchor of another state revision (section 17) | ask inside `covered`; for state, the ranges are the state ranges that this build reads |
+| `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop, in the range of an anchor of another state revision (section 17), or a state after a transaction of an anchor's own block (only the state at the end of that block exists) | ask inside `covered`; for state, the ranges are the state ranges that this build reads |
 | `404 not_found` for a hash (`covered`) | no such transaction **inside** `covered`; a hash outside cannot be told from one that does not exist | compare the ranges with what you expect the log to hold |
 | `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |

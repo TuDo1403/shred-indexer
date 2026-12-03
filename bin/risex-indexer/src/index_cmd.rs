@@ -54,7 +54,7 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
             .await??;
     emit_report(&report, args.out.as_deref())?;
     // The one pass of a script: the event index it built is in the report, and a part that failed (the inexact pass,
-    // or the newest anchor's registry) is why it exits 1.
+    // or the newest anchor's registry, which fails when the anchors cannot be listed too) is why it exits 1.
     Ok(if once && report.failed() {
         ExitCode::FAILURE
     } else {

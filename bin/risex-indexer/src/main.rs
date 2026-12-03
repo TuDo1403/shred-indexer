@@ -77,8 +77,9 @@ enum Command {
     /// the log. Prints a JSON report. Exits 1 if it could not read the log or write the store. A part of a pass that
     /// failed is a warning and the event tables are indexed all the same (`remaining_blocks` counts the blocks the
     /// `acct` table lacks): the inexact pass (a damaged anchor, or a reducer error met while it indexes the inexact
-    /// positions and the history) and the newest anchor's registry (a damaged anchor). Under `--once` such a failure
-    /// is also exit 1, after the report. A range whose anchor another reducer wrote is set aside, which is no failure.
+    /// positions and the history) and the newest anchor's registry (a damaged anchor, or anchors that cannot be
+    /// listed). Under `--once` such a failure is also exit 1, after the report. A range whose anchor another reducer
+    /// wrote is set aside, which is no failure.
     Index(IndexArgs),
     /// Serve the account history over HTTP, read-only: an account's transactions, a transaction by hash and an
     /// account's state at a sealed block or after a transaction, from the log directory, its index and its
@@ -384,6 +385,28 @@ mod tests {
             .unwrap();
         let listens = format!("Listens on {} by default", listen.to_str().unwrap());
         assert!(api.contains(&listens), "api: {listens}\n{api}");
+    }
+
+    /// `index --once` exits 1 on every failure the service counts (`operations.md`, section 8): the help names each,
+    /// the anchors that cannot be listed among them.
+    #[test]
+    fn the_help_of_index_names_every_failure_once_exits_one_on() {
+        use clap::CommandFactory;
+        let mut cli = Cli::command();
+        let text = cli.find_subcommand_mut("index").unwrap().render_long_help();
+        // Words only: clap wraps the help wherever the width ends.
+        let help = text
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for failure in [
+            "a damaged anchor",
+            "a reducer error",
+            "anchors that cannot be listed",
+        ] {
+            assert!(help.contains(failure), "{failure}\n{help}");
+        }
     }
 
     #[tokio::test]

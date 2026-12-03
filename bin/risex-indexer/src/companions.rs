@@ -106,7 +106,7 @@ fn pass(
     }));
     match result {
         // The event index passed, and the gauge says how far; a part that failed beside it (the inexact pass, or the
-        // newest anchor's registry) is counted, since what it was to build is not built where it failed.
+        // newest anchor's registry or its listing) is counted, since what it was to build is not built where it failed.
         Ok(Ok((covered, failed))) => {
             service.index_passed(covered);
             if failed {

@@ -130,7 +130,8 @@ pub fn reach<D: Dapp>(
 /// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,
 /// `log` the event log directory. Either may be absent; an own snapshot that does not read is set aside with
 /// a warning. A log that cannot give a state (it is damaged), with no own snapshot to start from instead, is
-/// an error naming why, not `None`: a start must not go on to import over a log that is only broken.
+/// an error naming why, not `None`: a start must not go on to import over a log that is only broken. So is an own
+/// snapshot that is there and does not read, when nothing else gives a state: the error leads with its path and why.
 ///
 /// With both, history is taken when it reaches a later block than the own snapshot, replaying the log
 /// from the own snapshot when that lies in the same state range. An own snapshot taken that no state range
@@ -163,27 +164,41 @@ fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
     refused
 }
 
-/// The indexer's own snapshot at `path`, when it reads and `fits` accepts it. One that does not is set aside with a
-/// warning, and `other` holds why when another reducer wrote it or `fits` refuses it. Nothing at `path` is a first
-/// start, not a refusal.
+/// What reading the indexer's own snapshot found.
+enum Own<S> {
+    /// It reads and `fits` accepts it.
+    Held(Header, S),
+    /// Nothing is at the path: a first start, not a refusal.
+    Absent,
+    /// Another reducer wrote it, or `fits` refuses it.
+    Refused(Unusable),
+    /// It is there and cannot be read (another schema, a checksum, a cut file, a permission): what the start says.
+    Unreadable(String),
+}
+
+/// The indexer's own snapshot at `path`. One that does not read is set aside with a warning, which `Own` says why:
+/// whole but of another reducer or config, it is a refusal, and otherwise it is damage the start names.
 fn read_own<D: Dapp>(
     path: &Path,
     fits: &impl Fn(&D::State) -> Result<(), String>,
-    other: &mut Option<Unusable>,
-) -> Option<(Header, D::State)> {
+) -> Own<D::State> {
     match rise_store::read::<D::State>(path, &D::reducer_version()) {
         Ok((header, state)) => match fits(&state) {
-            Ok(()) => Some((header, state)),
-            Err(why) => {
-                *other = Some(refused_by_config(true, header.block, why));
-                None
-            }
+            Ok(()) => Own::Held(header, state),
+            Err(why) => Own::Refused(refused_by_config(true, header.block, why)),
         },
-        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Own::Absent,
         Err(error) => {
             warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
-            *other = Unusable::of(&error, true);
-            None
+            Unusable::of(&error, true).map_or_else(
+                || {
+                    Own::Unreadable(format!(
+                        "the indexer's own snapshot {} cannot be read ({error})",
+                        path.display()
+                    ))
+                },
+                Own::Refused,
+            )
         }
     }
 }
@@ -259,7 +274,13 @@ pub fn locate<D: Dapp>(
     let began = Instant::now();
     // What refused a state (another reducer wrote it, or the config check), apart from what is damaged.
     let mut other = None;
-    let mut held = own.and_then(|path| read_own::<D>(path, &fits, &mut other));
+    let (mut held, mut unreadable) = (None, None);
+    match own.map(|path| read_own::<D>(path, &fits)) {
+        Some(Own::Held(header, state)) => held = Some((header, state)),
+        Some(Own::Refused(refused)) => other = Some(refused),
+        Some(Own::Unreadable(why)) => unreadable = Some(why),
+        Some(Own::Absent) | None => {}
+    }
     let mut failed = None;
     // A history that cannot give a state: another reducer's anchor is a refusal (the first is kept), anything else is
     // damage.
@@ -336,17 +357,8 @@ pub fn locate<D: Dapp>(
             return Ok((None, other.or(Some(refused))));
         }
         from_history::<D>(at)
-    } else if let Some(why) = failed {
-        let why = format!(" (the log: {why})");
-        match &other {
-            Some(refused) => bail!(
-                "{} cannot be used ({refused}) and the event log cannot give a state{why}; {remedy}",
-                which(refused)
-            ),
-            None => bail!(nothing_to_start_from(&why, remedy)),
-        }
     } else {
-        return Ok((None, other));
+        return without_a_state(other, unreadable, failed, remedy);
     };
     info!(
         from = ?start.from,
@@ -356,6 +368,31 @@ pub fn locate<D: Dapp>(
         "starting state chosen"
     );
     Ok((Some(start), None))
+}
+
+/// What a start that found no state to start from is. A refusal is for the caller to act on (it is no damage, and a
+/// person has nothing to look at); damage, the log that cannot give a state or an own snapshot that does not read, is
+/// an error naming it, leading with the snapshot when it is that: a start must not go on to import over what is only
+/// broken.
+fn without_a_state<S>(
+    other: Option<Unusable>,
+    unreadable: Option<String>,
+    failed: Option<String>,
+    remedy: &str,
+) -> eyre::Result<Located<S>> {
+    let log = failed.map(|why| format!(" (the log: {why})"));
+    match (other, unreadable, log) {
+        (Some(refused), _, Some(log)) => bail!(
+            "{} cannot be used ({refused}) and the event log cannot give a state{log}; {remedy}",
+            which(&refused)
+        ),
+        (None, Some(lead), Some(log)) => {
+            bail!("{lead} and the event log cannot give a state{log}; {remedy}")
+        }
+        (None, None, Some(log)) => bail!(nothing_to_start_from(&log, remedy)),
+        (None, Some(lead), None) => bail!("{lead}; {remedy}"),
+        (other, _, None) => Ok((None, other)),
+    }
 }
 
 /// The start from the state `at` that history gave. The header's other fields are this build's own: nothing reads them.

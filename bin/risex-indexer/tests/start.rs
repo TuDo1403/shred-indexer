@@ -308,9 +308,17 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
         Next::Import
     ));
 
+    // A snapshot that is there and cannot be read is no refusal, and no "nothing": the start says it, leading with it.
     fs::write(&own, b"junk").unwrap();
-    let error = refusal(run_start(Some(&own), None, &config, false));
+    let error = locate(Some(&own), None, &config).unwrap_err();
     assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
+    let message = said(&error);
+    let lead = format!(
+        "the indexer's own snapshot {} cannot be read (",
+        own.display()
+    );
+    assert!(message.starts_with(&lead), "{message}");
+    assert!(!message.contains("nothing to start from"), "{message}");
 
     // Beside a log that is damaged the old snapshot is not what stops the start: the log is.
     let log = history();
@@ -318,6 +326,32 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
     let error = locate(Some(&own), Some(log.path()), &config).unwrap_err();
     assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
+}
+
+/// An own snapshot that is there and cannot be read leads the error, also beside a log that cannot give a state: the
+/// error says the snapshot first, and then the log.
+#[test]
+fn an_own_snapshot_that_cannot_be_read_beside_a_damaged_log_leads_with_the_snapshot() {
+    let log = history();
+    damage(log.path());
+    let own = log.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let error = locate(Some(&own), Some(log.path()), &imported_config()).unwrap_err();
+    let message = said(&error);
+    let lead = format!(
+        "the indexer's own snapshot {} cannot be read (",
+        own.display()
+    );
+    assert!(message.starts_with(&lead), "{message}");
+    assert!(message.contains("the log:"), "{message}");
+    assert!(!message.contains("nothing to start from"), "{message}");
+    // With the log's state to start from instead, the snapshot is only set aside.
+    let log = history();
+    let own = log.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    assert_eq!(found.map(|start| start.header.block), Some(120));
+    assert_eq!(refused, None);
 }
 
 /// A state is the config's only if it was imported under it: the contracts it acts on and the collateral tokens it

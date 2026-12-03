@@ -980,3 +980,27 @@ async fn a_log_that_cannot_be_read_parks_without_naming_a_flag_serve_lacks() {
     assert!(why.ends_with("import the chain's state"), "{why}");
     assert!(run.imports.lock().unwrap().is_empty());
 }
+
+/// An own snapshot that is there and cannot be read is no empty directory, and no state: `serve` does not import over
+/// it. It parks, and the reason leads with the snapshot, its path and why.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_snapshot_that_cannot_be_read_parks_leading_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("state.snap"), b"junk").unwrap();
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let (code, run) = start_of(dir.path(), blocks(4), clean_import(), OFF, move |s| {
+        *slot.lock().unwrap() = Some(s.phase())
+    })
+    .await;
+    assert_eq!(code, 0);
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked: {:?}", run.service.phase())
+    };
+    let lead = format!(
+        "the start cannot be decided: the indexer's own snapshot {} cannot be read (",
+        dir.path().join("state.snap").display()
+    );
+    assert!(why.starts_with(&lead), "{why}");
+    assert!(run.imports.lock().unwrap().is_empty());
+}

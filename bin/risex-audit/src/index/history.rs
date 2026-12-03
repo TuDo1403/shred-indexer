@@ -4,9 +4,8 @@
 //! engine's. A sample the tables cannot answer (an account with no record, a market without a book) is the
 //! replay's in the API, and is counted as fallen back.
 
-use rise_history::StateRange;
 use risex_dapp::history::History;
-use risex_index::{Index, Pos, Table, point_keys};
+use risex_index::{Index, Pos, Table, point_keys, ranges::subtract};
 use risex_state::state::State;
 use risex_views::{MarketRow, account_record, account_view, market_row, view_of};
 use serde::Serialize;
@@ -215,16 +214,6 @@ impl Run<'_> {
     }
 }
 
-/// `covered` less the blocks a point can be drawn at in `range`: after its anchor, up to its last block.
-fn without(covered: Vec<(u64, u64)>, range: &StateRange) -> Vec<(u64, u64)> {
-    let (first, last) = (range.anchor + 1, range.last);
-    covered
-        .into_iter()
-        .flat_map(|(a, b)| [(a, b.min(first - 1)), (a.max(last + 1), b)])
-        .filter(|(a, b)| a <= b)
-        .collect()
-}
-
 /// What a run says when it trips a bound and ranges were left out of its draws.
 fn left_out(ranges: u64) -> String {
     if ranges == 0 {
@@ -247,8 +236,14 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         covered_all > 0,
         "the index has no history to compare: `inex` covers nothing"
     );
-    // The draws are over what `inex` covers less the set-aside ranges, so the bound below is not spent on them.
-    let covered = set_aside.iter().fold(covered, without);
+    // The draws are over what `inex` covers less the set-aside ranges, so the bound below is not spent on them. A
+    // point is drawn after a range's anchor, up to its last block.
+    let excluded: Vec<_> = set_aside
+        .iter()
+        .filter(|r| r.anchor < r.last)
+        .map(|r| (r.anchor + 1, r.last))
+        .collect();
+    let covered = subtract(&covered, &excluded);
     let total = size(&covered);
     eyre::ensure!(
         set_aside.is_empty() || (total > 0 && !ranges.is_empty()),

@@ -17,7 +17,7 @@ spec:
     path: {{ include "monitor_path" . }}
     honorLabels: true
   {{- if .Values.indexSidecar.enabled }}
-  # The `index` container: index_passes_total, index_failures_total and index_covered_block, which IndexFailing and IndexStalled read.
+  # The `index` container: shred_indexer_index_passes_total, shred_indexer_index_failures_total and shred_indexer_index_covered_block, which IndexFailing and IndexStalled read.
   - port: {{ include "index_metrics_port_name" . }}
     interval: {{ include "monitor_interval" . | quote }}
     path: {{ include "monitor_path" . }}

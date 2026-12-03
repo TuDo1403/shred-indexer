@@ -55,6 +55,15 @@ tests:
         values: '0x60'
       - series: 'shred_indexer_importing{job="shred-indexer",instance="stuck"}'
         values: '0x60'
+      # One block sealed from shreds is enough: shreds are used from the first, so a threshold of 1 would miss it.
+      - series: 'shred_indexer_ticked_age_seconds{job="shred-indexer",instance="one"}'
+        values: '0x9 31x19 0x30'
+      - series: 'shred_indexer_orderer_seals_from_shreds_total{job="shred-indexer",instance="one"}'
+        values: '1x60'
+      - series: 'shred_indexer_parked{job="shred-indexer",instance="one"}'
+        values: '0x60'
+      - series: 'shred_indexer_importing{job="shred-indexer",instance="one"}'
+        values: '0x60'
       # Exactly 30 s is not over it.
       - series: 'shred_indexer_ticked_age_seconds{job="shred-indexer",instance="edge"}'
         values: '0x9 30x50'
@@ -97,10 +106,12 @@ tests:
       - eval_time: 11m
         alertname: PendingThreadStuck
         exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: one}
           - exp_labels: {job: shred-indexer, instance: stuck}
       - eval_time: 29m
         alertname: PendingThreadStuck
         exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: one}
           - exp_labels: {job: shred-indexer, instance: stuck}
       - eval_time: 30m
         alertname: PendingThreadStuck
@@ -1080,6 +1091,41 @@ tests:
       - eval_time: 30m
         alertname: HistoryRefreshFailing
         exp_alerts: []
+
+  # Failures with gaps of up to 5 minutes between them page as soon as they span 5 minutes (its comment). A window of 5
+  # minutes holds one failure, or two in turn: `> 0` holds through the gaps, where `> 1` would not. The first failure is
+  # at minute 10, so the page is at 20 and not at 19. A gap of 6 leaves a window with none, which ends the wait.
+  - name: HistoryRefreshFailing failures 4 and 5 minutes apart page 10 minutes after the first and 6 minutes apart never do, the limit its comment states
+    interval: 1m
+    input_series:
+      # Failures at minutes 10, 14, 18, ... (12 of them, to minute 54).
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="gap4"}'
+        values: '0x9 1x3 2x3 3x3 4x3 5x3 6x3 7x3 8x3 9x3 10x3 11x3 12x60'
+      # Failures at minutes 10, 15, 20, ... (to minute 65).
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="gap5"}'
+        values: '0x9 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x60'
+      # Failures at minutes 10, 16, 22, ...
+      - series: 'shred_indexer_history_refresh_failures_total{job="shred-indexer",instance="gap6"}'
+        values: '0x9 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5 11x5 12x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: HistoryRefreshFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap4}
+          - exp_labels: {job: shred-indexer, instance: gap5}
+      - eval_time: 30m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap4}
+          - exp_labels: {job: shred-indexer, instance: gap5}
+      - eval_time: 50m
+        alertname: HistoryRefreshFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap4}
+          - exp_labels: {job: shred-indexer, instance: gap5}
 
   # FeedFullSetFailures: two failures within 10 minutes, held 5; one is made up for by the next write.
   - name: FeedFullSetFailures one failed write never pages

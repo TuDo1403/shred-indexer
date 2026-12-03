@@ -48,6 +48,11 @@ const UNKNOWN: (&str, &str) = (
     "Accounts whose risk verdict is unknown in that same state.",
 );
 
+/// The four gauges as `(name, help)`: the two `figures` returns, then the two `audit` returns. `gauges` lists them, and
+/// `tests/metrics.rs` builds its snapshots from this list, so the table of what the service exposes is checked against
+/// these names and not against a copy.
+pub const GAUGES: [(&str, &str); 4] = [MARKETS, WITHOUT_MARK, NEGATIVE_EQUITY, UNKNOWN];
+
 /// What a run reads from the node besides blocks, each at the block's hash: the order book's grid and storage words.
 pub trait NodeReads {
     /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
@@ -379,9 +384,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     }
 
     fn gauges(&self) -> Vec<Gauge> {
-        [MARKETS, WITHOUT_MARK, NEGATIVE_EQUITY, UNKNOWN]
-            .map(|(name, help)| (name, help, 0))
-            .to_vec()
+        GAUGES.map(|(name, help)| (name, help, 0)).to_vec()
     }
 
     fn figures(&self, state: &State) -> Vec<Gauge> {

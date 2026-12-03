@@ -1,4 +1,5 @@
-//! The metrics text: its names and types are an interface, so one table lists them all.
+//! The metrics text: its names and types are an interface, so one table lists them all. The dapp's four gauges are
+//! named by the glue (`GAUGES`) and read from there, so a name changed in the glue fails `FAMILIES` here.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::{
@@ -13,6 +14,13 @@ use rise_engine::{
     metrics::render,
     status::{PluginDrops, ServiceFigures, Snapshot, Status, Ticked},
 };
+use risex_indexer::glue::GAUGES;
+
+/// The dapp's gauges, in the order of `GAUGES`: the two the tick carries, then the two the audit does.
+const MARKETS: (&str, &str) = GAUGES[0];
+const WITHOUT_MARK: (&str, &str) = GAUGES[1];
+const NEGATIVE_EQUITY: (&str, &str) = GAUGES[2];
+const UNKNOWN: (&str, &str) = GAUGES[3];
 
 /// A status that no run has attached to yet already says which contracts the reducer implements.
 #[test]
@@ -184,12 +192,8 @@ fn ticked(applied: Histogram) -> Ticked {
         sealed_backlog_max: 12,
         pending_errors: 13,
         figures: vec![
-            ("shred_indexer_markets", "Markets.", 14),
-            (
-                "shred_indexer_markets_without_mark",
-                "Markets without a mark.",
-                1,
-            ),
+            (MARKETS.0, MARKETS.1, 14),
+            (WITHOUT_MARK.0, WITHOUT_MARK.1, 1),
         ],
         critical_dead: Some(0),
     }
@@ -203,8 +207,8 @@ fn every_metric_is_listed_with_its_type() {
         ticked: Some(Arc::new(ticked(applied))),
         ticked_age: Some(Duration::from_secs(2)),
         audit: vec![
-            ("shred_indexer_accounts_negative_equity", "Accounts.", 1),
-            ("shred_indexer_accounts_unknown", "Accounts.", 2),
+            (NEGATIVE_EQUITY.0, NEGATIVE_EQUITY.1, 1),
+            (UNKNOWN.0, UNKNOWN.1, 2),
         ],
         service: with_both(),
         ..Snapshot::default()
@@ -221,12 +225,7 @@ fn every_metric_is_listed_with_its_type() {
 /// the first audit shows each at 0, and a value, once there is one, replaces it and is not shown twice.
 #[test]
 fn a_snapshot_of_zeros_renders_every_metric() {
-    let silent = vec![
-        ("shred_indexer_markets", "Markets.", 0),
-        ("shred_indexer_markets_without_mark", "Markets.", 0),
-        ("shred_indexer_accounts_negative_equity", "Accounts.", 0),
-        ("shred_indexer_accounts_unknown", "Accounts.", 0),
-    ];
+    let silent = GAUGES.map(|(name, help)| (name, help, 0)).to_vec();
     let snapshot = Snapshot {
         silent: silent.clone(),
         service: with_both(),
@@ -247,7 +246,7 @@ fn a_snapshot_of_zeros_renders_every_metric() {
     let markets: Vec<_> = parsed
         .samples
         .iter()
-        .filter(|s| s.0 == "shred_indexer_markets")
+        .filter(|s| s.0 == MARKETS.0)
         .map(|s| s.2)
         .collect();
     assert_eq!(markets, [14.0]);
@@ -474,7 +473,7 @@ fn values_come_from_the_snapshot() {
     assert_eq!(get("shred_indexer_condemned"), 0.0);
     assert_eq!(get("shred_indexer_orderer_rollbacks_total"), 1.0);
     assert_eq!(get("shred_indexer_monitor_dead"), 1.0);
-    assert_eq!(get("shred_indexer_markets_without_mark"), 1.0);
+    assert_eq!(get(WITHOUT_MARK.0), 1.0);
     assert_eq!(get("shred_indexer_fetch_stalled_max_seconds"), 9.0);
     assert_eq!(get("shred_indexer_since_sealed_seconds"), 8.0);
 }

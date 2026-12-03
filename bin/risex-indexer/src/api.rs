@@ -97,7 +97,7 @@ pub struct ApiArgs {
     #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub cold_segments: usize,
     /// Megabytes of decoded segments kept (an estimate that is never below the data); at most 2^44 - 1 (the largest
-    /// count of bytes a 64-bit size holds).
+    /// count of megabytes whose bytes fit in 64 bits).
     #[arg(long, default_value_t = Limits::default().segment_cache_bytes >> 20)]
     #[arg(value_parser = clap::value_parser!(u64).range(..=LARGEST_CACHE_MB))]
     pub cache_mb: u64,

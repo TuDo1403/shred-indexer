@@ -20,8 +20,9 @@ pub(crate) struct IndexArgs {
     /// The log directory.
     #[arg(long)]
     log: PathBuf,
-    /// One pass over what the index lacks, then exit; a `--log` that is no log is refused. Otherwise the log is
-    /// listed again `--idle` seconds after a pass, until SIGTERM.
+    /// One pass over what the index lacks, then exit, with 1 if a part of the pass failed (see the command's
+    /// description); a `--log` that is no log is refused. Otherwise the log is listed again `--idle` seconds after a
+    /// pass, until SIGTERM.
     #[arg(long)]
     once: bool,
     /// Seconds a standing builder waits between passes; at least 1.

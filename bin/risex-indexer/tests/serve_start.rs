@@ -416,9 +416,11 @@ async fn start_refusing(
         })
     };
     // A run that never ends, or a signal the service does not see, would wait for ever: the test fails instead.
+    // Boxed: a whole service start polls deep in a debug build, and the test thread's stack is 2 MiB; the future's
+    // frame is then not on it.
     let code = tokio::time::timeout(
         START_LIMIT,
-        serve(&mut engine, &run.data, policy, &service, signals),
+        Box::pin(serve(&mut engine, &run.data, policy, &service, signals)),
     )
     .await
     .expect("the service did not end: the run never ended, or a signal was not seen")

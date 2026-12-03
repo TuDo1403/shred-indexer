@@ -344,15 +344,6 @@ async fn decide<E: Engine>(
     Ok((found, how))
 }
 
-/// Why the service parks on `error`: a run that could not begin, or a start that cannot be decided.
-fn parked_on(error: &eyre::Report) -> String {
-    if error.downcast_ref::<CannotBegin>().is_some() {
-        format!("the run cannot begin: {error:#}")
-    } else {
-        format!("the start cannot be decided: {error:#}")
-    }
-}
-
 /// Stays up, saying `why`, until told to stop.
 async fn park(service: &Service, signals: &watch::Receiver<u32>, why: String) -> u8 {
     error!(%why, "parked: the service stays up and runs nothing");
@@ -407,8 +398,6 @@ pub async fn serve<E: Engine>(
     // The cause the last run ended on, so that a decision to resume right after it is not trusted: it would
     // run into the same cause at once, for ever.
     let mut caused: Option<Stopped> = None;
-    // The error of a run that could not begin (see [`CannotBegin`]), which the next turn parks on.
-    let mut not_begun: Option<eyre::Report> = None;
     loop {
         if *signals.borrow() > 0 {
             return Ok(0);
@@ -416,16 +405,16 @@ pub async fn serve<E: Engine>(
         service.set_phase(ServicePhase::Starting);
         // The decision may replay a long log on a blocking thread: a signal does not wait for it. The thread is
         // left behind; `main` ends the process.
-        let decided = match not_begun.take() {
-            Some(error) => Err(error),
-            None => tokio::select! {
-                decided = decide(engine, data, policy) => decided,
-                () = counted(signals.clone(), 1) => return Ok(0),
-            },
+        let decided = tokio::select! {
+            decided = decide(engine, data, policy) => decided,
+            () = counted(signals.clone(), 1) => return Ok(0),
         };
         let (found, how) = match decided {
             Ok(decided) => decided,
-            Err(error) => return Ok(park(service, &signals, parked_on(&error)).await),
+            Err(error) => {
+                let why = format!("the start cannot be decided: {error:#}");
+                return Ok(park(service, &signals, why).await);
+            }
         };
         let start = match (how, found) {
             (Begin::Resume, Some(start)) => {
@@ -479,13 +468,10 @@ pub async fn serve<E: Engine>(
             }
         };
         service.set_phase(ServicePhase::Running);
-        // A run that could not begin ends where a start that cannot be decided does, in the one `park` below: a park of
-        // its own here makes the debug stack of the tests' threads (2 MiB, and `serve_start`'s deepest is near it)
-        // overflow.
         let report = match engine.run(start, signals.clone()).await {
             Err(error) if error.downcast_ref::<CannotBegin>().is_some() => {
-                not_begun = Some(error);
-                continue;
+                let why = format!("the run cannot begin: {error:#}");
+                return Ok(park(service, &signals, why).await);
             }
             ran => ran?,
         };

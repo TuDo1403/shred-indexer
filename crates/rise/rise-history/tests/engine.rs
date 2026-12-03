@@ -188,3 +188,21 @@ fn only_an_anchor_another_reducer_wrote_is_another_reducers() {
             .is_none()
     );
 }
+
+/// The header names the block before the state is read: a copy under another block's name, with its state
+/// damaged, is refused for its block and not for a checksum it fails after all of it was read.
+#[test]
+fn an_anchor_whose_header_is_of_another_block_is_refused_before_its_state_is_read() {
+    let dir = log_dir(100, 250);
+    let copy = dir.path().join("anchors/150.snap");
+    std::fs::copy(dir.path().join("anchors/100.snap"), &copy).unwrap();
+    let mut bytes = std::fs::read(&copy).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&copy, bytes).unwrap();
+    let error = history(dir.path()).state_at(160, Some(0)).unwrap_err();
+    assert!(
+        error.to_string().contains("its header is of block 100"),
+        "{error}"
+    );
+}

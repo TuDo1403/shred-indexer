@@ -24,6 +24,17 @@ const CACHE: usize = 8;
 /// A history snapshot written by another reducer build than this one.
 struct Stale;
 
+/// The header at the front of `source`, from its first [`rise_store::HEADER_PREFIX`] bytes alone; `None` if it has
+/// none, or the read failed, which loses nothing: what reads the rest says why.
+fn header_of(source: impl Read) -> Option<rise_store::Header> {
+    let mut prefix = Vec::new();
+    source
+        .take(rise_store::HEADER_PREFIX as u64)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    rise_store::peek_header(&prefix).ok()
+}
+
 /// A state as of the end of a block.
 #[derive(Debug, Clone)]
 pub(crate) struct End<S> {
@@ -194,20 +205,10 @@ impl<D: Dapp> History<D> {
     /// The header of the history snapshot of `block`, from the first bytes of its compressed file: the file
     /// is neither read whole nor decompressed whole. `None` if there is no such file or it has no header.
     fn snapshot_header(&self, block: u64) -> Option<rise_store::Header> {
-        let path = snapshot_path(&self.dir, block);
-        let mut prefix = Vec::new();
-        let read = fs::File::open(&path)
+        fs::File::open(snapshot_path(&self.dir, block))
             .and_then(|file| zstd::Decoder::with_buffer(io::BufReader::with_capacity(8192, file)))
-            .and_then(|decoder| {
-                decoder
-                    .take(rise_store::HEADER_PREFIX as u64)
-                    .read_to_end(&mut prefix)
-            });
-        // An error is "no header", which loses nothing: the fill rewrites a snapshot that is not current.
-        match read {
-            Ok(_) => rise_store::peek_header(&prefix).ok(),
-            Err(_) => None,
-        }
+            .ok()
+            .and_then(header_of)
     }
 
     /// Whether the snapshot of `block` names this build and this block in its header.
@@ -224,10 +225,15 @@ impl<D: Dapp> History<D> {
         let skipped = |why: &dyn std::fmt::Display| {
             warn!(path = %path.display(), %why, "history snapshot skipped");
         };
-        if let Some(header) = self.snapshot_header(block)
-            && header.reducer != D::reducer_version()
-        {
-            return Err(Stale);
+        if let Some(header) = self.snapshot_header(block) {
+            if header.reducer != D::reducer_version() {
+                return Err(Stale);
+            }
+            // The file name says the block: a copy under another name is skipped before it is read.
+            if header.block != block {
+                skipped(&format!("its header is of block {}", header.block));
+                return Ok(None);
+            }
         }
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -245,10 +251,6 @@ impl<D: Dapp> History<D> {
         else {
             return Ok(None);
         };
-        if header.block != block {
-            skipped(&format!("its header is of block {}", header.block));
-            return Ok(None);
-        }
         Ok(Some(End {
             chain_id: header.chain_id,
             block,
@@ -305,20 +307,23 @@ impl<D: Dapp> History<D> {
     /// The state of `range`'s anchor.
     fn anchor_end(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
         let path = anchor_path(&self.dir, range.anchor);
-        let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
-            .map_err(|error| HistoryError::Anchor {
-                path: path.clone(),
-                why: error.to_string(),
-                store: Some(error),
-            })?;
-        // Anchors come from the file names, so a copied file would start the range with another block's state.
-        if header.block != range.anchor {
+        // Anchors come from the file names, so a copied file would start the range with another block's state: the
+        // header says so before the state is read, whoever wrote the file. No header is for the read to explain.
+        if let Some(header) = fs::File::open(&path).ok().and_then(header_of)
+            && header.block != range.anchor
+        {
             return Err(HistoryError::Anchor {
                 path,
                 why: format!("its header is of block {}", header.block),
                 store: None,
             });
         }
+        let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
+            .map_err(|error| HistoryError::Anchor {
+                path: path.clone(),
+                why: error.to_string(),
+                store: Some(error),
+            })?;
         Ok(End {
             chain_id: header.chain_id,
             block: header.block,

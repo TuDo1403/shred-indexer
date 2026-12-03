@@ -1,6 +1,6 @@
 //! The index builder: a pass over the sealed segments the index lacks, made every so often, on a thread of its own
 //! beside the run (`serve`) or by the `index` process. A pass that fails (or panics) is logged and counted and tried
-//! again at the next pass: it cannot end the process.
+//! again at the next pass: it cannot end the process. Both run the one loop, [`passes`].
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -28,10 +28,7 @@ pub struct Builder {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the writer
-/// has opened the log ([`rise_log::is_log`]; one it cannot look at is let through, for the pass to say what the disk
-/// said) there is nothing to index and the store is not opened: `Index::open` makes `<log>/index` and its parents,
-/// which only `DataDir::is_empty`'s exemption tolerates in a data directory a start still calls empty.
+/// Starts the builder on a thread of its own: [`passes`], standing, until [`Builder::stop_within`] or a drop stops it.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,
@@ -43,20 +40,69 @@ pub fn spawn_builder(
     let thread = std::thread::Builder::new()
         .name("index-builder".into())
         .spawn(move || {
-            // What the passes keep: the store, and the listing of the log, which a pass refreshes and does not open
-            // whole again.
-            let (mut index, mut listing) = (None, None);
-            while !flag.load(Ordering::Relaxed) {
-                if openable(&log) {
-                    pass(&log, &mut index, &mut listing, &flag, &service);
-                }
-                wait(idle, &flag);
-            }
+            // A standing builder ends only when stopped, and says each failure itself: there is no error to return.
+            let _ = passes(&log, false, idle, &flag, &service);
         })?;
     Ok(Builder {
         stop,
         thread: Some(thread),
     })
+}
+
+/// The builder's loop, which `serve`'s thread and the `index` process both run: one pass with `once`, otherwise a pass
+/// every `idle` until `stop`, each counted in `service` as `index_*`, a panic too. A pass that fails ends a `--once`
+/// run with its error; a standing builder says it and tries again at the next pass, which is the failure an operator's
+/// alert reads (an exit would restart the process into the same error with its counters gone). Returns what the
+/// passes did together, with the wall time of all of them, idle included, as its `seconds`.
+///
+/// A standing builder makes no pass until the writer has opened the log (`openable`): there is nothing to index, and a
+/// pass would only make `<log>/index` and its parents. A start that still calls the directory empty tolerates that only
+/// by `DataDir::is_empty`'s exemption, and a mistyped `--log` would keep the tree. `once` does not look: `index
+/// --once` has refused a directory that is no log (`rise_log::require_log`) before it gets here.
+pub fn passes(
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+    service: &Service,
+) -> eyre::Result<BuildReport> {
+    run_passes(log, once, idle, stop, service, |index, listing| {
+        build_pass(log, index, listing, stop, service)
+    })
+}
+
+/// [`passes`] with the pass it makes given, which the tests make fail or panic.
+fn run_passes<W>(
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+    service: &Service,
+    mut work: W,
+) -> eyre::Result<BuildReport>
+where
+    W: FnMut(&mut Option<Index>, &mut Option<Reader>) -> Result<BuildReport, IndexError>,
+{
+    let started = Instant::now();
+    // What the passes keep: the store, and the listing of the log, which a pass refreshes and does not open whole
+    // again.
+    let (mut index, mut listing, mut total) = (None, None, BuildReport::default());
+    while once || !stop.load(Ordering::Relaxed) {
+        if once || openable(log) {
+            match catch_and_count(&mut index, &mut listing, service, &mut work) {
+                Ok(report) => total.absorb(report),
+                Err(error) if once => return Err(error),
+                Err(error) => say_failed(&error),
+            }
+        }
+        if once {
+            break;
+        }
+        // Returns at once when `stop` is set, in the pass or in the wait.
+        wait(idle, stop);
+    }
+    total.seconds = started.elapsed().as_secs();
+    Ok(total)
 }
 
 /// Whether the builder and the history service may open `log` now: the writer has opened it ([`rise_log::is_log`]). A
@@ -71,7 +117,7 @@ pub(crate) fn openable(log: &Path) -> bool {
 /// the index covers, and a part of it that failed beside the event index (the inexact pass, or the newest anchor's
 /// registry or its listing, since what it was to build is not built where it failed). The store and the listing are
 /// what the passes keep (`None` opens them).
-pub fn build_pass(
+fn build_pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
@@ -109,7 +155,7 @@ pub fn build_pass(
 /// A pass that panicked: [`say_failed`] says it at `error`, since a panic is a defect where a failed pass may be the
 /// disk's.
 #[derive(Debug)]
-pub(crate) struct Panicked;
+struct Panicked;
 
 impl std::fmt::Display for Panicked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -122,9 +168,9 @@ impl std::fmt::Display for Panicked {
 
 impl std::error::Error for Panicked {}
 
-/// Says that a pass failed, which both builders do with what [`catch_and_count`] returned: a panic at `error`, any
-/// other failure at `warn`, and that the next pass tries again.
-pub fn say_failed(error: &eyre::Report) {
+/// Says that a pass failed, with what [`catch_and_count`] returned: a panic at `error`, any other failure at `warn`,
+/// and that the next pass tries again.
+fn say_failed(error: &eyre::Report) {
     if error.is::<Panicked>() {
         error!(%error, "an index pass failed; trying again at the next one");
     } else {
@@ -133,9 +179,8 @@ pub fn say_failed(error: &eyre::Report) {
 }
 
 /// Runs `work` as one pass and counts it as failed in `service` if it returns an error or panics. A panic is an error
-/// of the pass too, and the store and the listing are opened afresh at the next one. What the two builders share, so
-/// that neither keeps a copy of it.
-pub fn catch_and_count<W>(
+/// of the pass too, and the store and the listing are opened afresh at the next one.
+fn catch_and_count<W>(
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
     service: &Service,
@@ -159,35 +204,8 @@ where
     result
 }
 
-/// [`build_pass`], counted by [`catch_and_count`]: what `serve`'s builder thread and the `index` process both run, so
-/// that `index_*` means the same in both.
-pub fn counted_pass(
-    log: &Path,
-    index: &mut Option<Index>,
-    listing: &mut Option<Reader>,
-    stop: &AtomicBool,
-    service: &Service,
-) -> eyre::Result<BuildReport> {
-    catch_and_count(index, listing, service, |index, listing| {
-        build_pass(log, index, listing, stop, service)
-    })
-}
-
-/// One pass, whatever it does: counted, said, never propagated.
-fn pass(
-    log: &Path,
-    index: &mut Option<Index>,
-    listing: &mut Option<Reader>,
-    stop: &AtomicBool,
-    service: &Service,
-) {
-    if let Err(error) = counted_pass(log, index, listing, stop, service) {
-        say_failed(&error);
-    }
-}
-
 /// Sleeps `idle`, in slices short enough to see `stop`.
-pub fn wait(idle: Duration, stop: &AtomicBool) {
+fn wait(idle: Duration, stop: &AtomicBool) {
     let until = Instant::now() + idle;
     while !stop.load(Ordering::Relaxed) {
         let left = until.saturating_duration_since(Instant::now());
@@ -222,5 +240,171 @@ impl Builder {
 impl Drop for Builder {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::atomic::AtomicU32;
+
+    use rise_log::SEGMENTS_DIR;
+
+    use super::*;
+
+    /// A pass that panics comes back as the panic, which is what the builder says at `error`; one that fails does not.
+    #[test]
+    fn a_panicked_pass_is_told_from_a_failed_one() {
+        let service = Service::default();
+        let (mut index, mut listing) = (None, None);
+        let panicked = catch_and_count(&mut index, &mut listing, &service, |_, _| {
+            panic!("a defect")
+        });
+        let panicked = panicked.unwrap_err();
+        assert!(panicked.is::<Panicked>());
+        // `index --once` returns it as its own error and ends: it says what comes next in each mode.
+        let said = panicked.to_string();
+        assert!(
+            said.contains("--once") && said.contains("next pass"),
+            "{said}"
+        );
+        let failed = catch_and_count(&mut index, &mut listing, &service, |_, _| {
+            Err(IndexError::Anchor("a failure".into()))
+        });
+        assert!(!failed.unwrap_err().is::<Panicked>());
+        assert_eq!(service.figures().index_failures, 2);
+    }
+
+    /// A directory the writer has opened, as `openable` sees one.
+    fn a_log() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(SEGMENTS_DIR)).unwrap();
+        dir
+    }
+
+    /// Waits for `done`, for at most 20 s: a loop that never got there fails the test and does not hang it.
+    fn until(done: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !done() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    /// Runs `run_passes` standing over `log` on a thread, each pass made by `work`, until `done` is true; then stops it
+    /// and returns what it returned. A loop that ended early, or never got there, fails with a message.
+    fn standing(
+        log: &Path,
+        idle: Duration,
+        service: &Service,
+        work: impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> Result<BuildReport, IndexError>
+        + Send,
+        done: impl Fn() -> bool,
+    ) -> eyre::Result<BuildReport> {
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(|| run_passes(log, false, idle, &stop, service, work));
+            let reached = until(|| done() || builder.is_finished()) && done();
+            stop.store(true, Ordering::Relaxed);
+            let report = builder.join().unwrap();
+            assert!(
+                reached,
+                "the standing builder did not get there, or ended early"
+            );
+            report
+        })
+    }
+
+    /// A store that cannot be opened (here `index` is a file) fails every pass. `--once` ends with the error, counted;
+    /// the standing builder counts each and tries again, so that a failure that stands is two in a row and an alert
+    /// can read it, where an exit would restart the process into it with its counters gone.
+    #[test]
+    fn a_failing_pass_ends_a_once_run_and_is_counted_and_retried_by_a_standing_builder() {
+        let log = a_log();
+        std::fs::write(log.path().join("index"), b"a file").unwrap();
+        let (idle, still) = (Duration::from_millis(10), AtomicBool::new(false));
+        let once = Service::default();
+        assert!(passes(log.path(), true, idle, &still, &once).is_err());
+        assert_eq!(once.figures().index_failures, 1);
+
+        let service = Service::default();
+        let report = standing(
+            log.path(),
+            idle,
+            &service,
+            |index, listing| build_pass(log.path(), index, listing, &still, &service),
+            || service.figures().index_failures >= 2,
+        );
+        assert!(report.is_ok());
+        assert_eq!(service.figures().index_passes, 0);
+    }
+
+    /// A pass that panics is a failed pass: counted, and the loop goes on to the next, as it does for every builder
+    /// (the process that exits on it restarts into the same panic with its counters gone, and nothing moves).
+    #[test]
+    fn a_pass_that_panics_is_counted_and_the_standing_builder_goes_on() {
+        let (service, calls) = (Service::default(), AtomicU32::new(0));
+        let report = standing(
+            a_log().path(),
+            Duration::from_millis(10),
+            &service,
+            |_, _| {
+                if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                    panic!("an overflow in a replay");
+                }
+                Ok(BuildReport::default())
+            },
+            || calls.load(Ordering::Relaxed) >= 2,
+        );
+        assert!(report.is_ok());
+        assert_eq!(service.figures().index_failures, 1);
+    }
+
+    /// The report's `seconds` is the wall time of the whole run, idle included: the passes here take none, and the
+    /// builder waits a second between them. Adding the passes' own seconds up reads 0.
+    #[test]
+    fn the_report_of_a_standing_builder_says_the_wall_time_idle_included() {
+        let (service, calls) = (Service::default(), AtomicU32::new(0));
+        let report = standing(
+            a_log().path(),
+            Duration::from_secs(1),
+            &service,
+            |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(BuildReport::default())
+            },
+            || calls.load(Ordering::Relaxed) >= 2,
+        );
+        assert!(report.unwrap().seconds >= 1);
+    }
+
+    /// A standing builder makes nothing until the writer has opened the log: no pass, and not the store, which a pass
+    /// over a directory that is no log would make, and keep (a mistyped `--log`, or an `index` process that starts
+    /// before the run has imported). When the log is opened it makes its first pass.
+    #[test]
+    fn a_standing_builder_makes_no_pass_and_no_store_until_the_log_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let (service, stop) = (Service::default(), AtomicBool::new(false));
+        let (early, passed) = std::thread::scope(|scope| {
+            let builder =
+                scope.spawn(|| passes(&log, false, Duration::from_millis(10), &stop, &service));
+            // Some thirty idles, with the directory not even there.
+            std::thread::sleep(Duration::from_millis(300));
+            let early = (service.figures().index_passes, log.exists());
+            std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
+            let passed = until(|| service.figures().index_passes >= 1);
+            stop.store(true, Ordering::Relaxed);
+            builder.join().unwrap().unwrap();
+            (early, passed)
+        });
+        assert_eq!(
+            early,
+            (0, false),
+            "a pass or the directory before the log was open"
+        );
+        assert!(passed, "no pass was made once the log was open");
+        assert!(log.join(INDEX_DIR).is_dir());
     }
 }

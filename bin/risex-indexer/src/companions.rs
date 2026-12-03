@@ -212,8 +212,6 @@ mod tests {
     use rise_log::{OPEN_FILE, SEGMENTS_DIR};
 
     use super::*;
-    use crate::builder::{Panicked, catch_and_count};
-    use risex_index::IndexError;
 
     /// An open that always fails, counting its calls; the error names the call's kind: `damaged head` for the
     /// first four calls, `damaged open file` after them.
@@ -273,29 +271,6 @@ mod tests {
         std::fs::remove_dir(log.join(SEGMENTS_DIR)).unwrap();
         std::os::unix::fs::symlink(INDEX_DIR, log.join(INDEX_DIR)).unwrap();
         assert!(!ready(log), "no segments: not yet, whatever the index says");
-    }
-
-    /// A pass that panics comes back as the panic, which is what the builders say at `error`; one that fails does not.
-    #[test]
-    fn a_panicked_pass_is_told_from_a_failed_one() {
-        let service = Service::default();
-        let (mut index, mut listing) = (None, None);
-        let panicked = catch_and_count(&mut index, &mut listing, &service, |_, _| {
-            panic!("a defect")
-        });
-        let panicked = panicked.unwrap_err();
-        assert!(panicked.is::<Panicked>());
-        // `index --once` returns it as its own error and ends: it says what comes next in each mode.
-        let said = panicked.to_string();
-        assert!(
-            said.contains("--once") && said.contains("next pass"),
-            "{said}"
-        );
-        let failed = catch_and_count(&mut index, &mut listing, &service, |_, _| {
-            Err(IndexError::Anchor("a failure".into()))
-        });
-        assert!(!failed.unwrap_err().is::<Panicked>());
-        assert_eq!(service.figures().index_failures, 2);
     }
 
     /// What `retry_open` reports, as the test reads it.

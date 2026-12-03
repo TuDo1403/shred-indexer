@@ -251,7 +251,7 @@ cause (a reducer error, an undecodable log of a contract of ours, an upgrade of 
 parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
 parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`; `index --once` prints its report and exits 1 when the
-inexact pass failed or the newest anchor was damaged, which a range set aside is not: section 17); `api` exits 0 when told to stop and 1 on an error.
+inexact pass failed, the newest anchor was damaged or the anchors cannot be listed, which a range set aside is not: section 17); `api` exits 0 when told to stop and 1 on an error.
 
 ## 8. The metrics
 

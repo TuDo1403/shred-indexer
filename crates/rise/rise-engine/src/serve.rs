@@ -304,8 +304,8 @@ pub async fn serve_service(
     .await;
 }
 
-/// [`serve`] for the `index` process: `GET /metrics` says the index builder's figures through `service` and nothing
-/// else (no run, so none of the run's), at most `MAX_CONNECTIONS` at once.
+/// [`serve`] for a process that only builds the index: `GET /metrics` says the index builder's figures through
+/// `service` and nothing else (no run, so none of the run's), at most `MAX_CONNECTIONS` at once.
 pub async fn serve_index(
     listener: TcpListener,
     service: Arc<Service>,

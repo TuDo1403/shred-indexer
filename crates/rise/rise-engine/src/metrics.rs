@@ -416,7 +416,8 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
     }
 }
 
-/// The index builder's figures: what `serve` and the `index` process both say of it, from this one function.
+/// The index builder's figures: what a process that runs the engine's `serve` and one that only builds the index both
+/// say of the builder, from this one function.
 fn index(m: &mut Out, s: ServiceFigures) {
     m.counter(
         "shred_indexer_index_passes_total",
@@ -425,8 +426,8 @@ fn index(m: &mut Out, s: ServiceFigures) {
     );
     m.counter(
         "shred_indexer_index_failures_total",
-        "Passes the index builder could not finish, or finished with a part failed (the inexact pass, or the newest \
-         anchor's registry); it tries again at the next one.",
+        "Passes the index builder could not finish, or finished with a part of it failed (the builder's log says \
+         which); it tries again at the next one.",
         s.index_failures,
     );
     m.gauge(
@@ -436,7 +437,7 @@ fn index(m: &mut Out, s: ServiceFigures) {
     );
 }
 
-/// What the `index` process says at `/metrics`: the builder's figures and nothing else.
+/// What a process that only builds the index says at `/metrics`: the builder's figures and nothing else.
 pub fn render_index(figures: ServiceFigures) -> String {
     let mut m = Out(String::new());
     index(&mut m, figures);

@@ -207,7 +207,8 @@ impl Service {
         self.index_covered.fetch_max(covered, Ordering::Relaxed);
     }
 
-    /// The index builder could not finish a pass.
+    /// The index builder's pass failed: it returned an error or panicked, or it finished with a part of it failed (the
+    /// builder's log says which).
     pub fn index_failed(&self) {
         self.index_failures.fetch_add(1, Ordering::Relaxed);
     }

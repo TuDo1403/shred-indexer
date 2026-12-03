@@ -21,7 +21,7 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use clap::{Parser, builder::RangedU64ValueParser};
-use eyre::bail;
+use eyre::{WrapErr, bail};
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
 use serde::Serialize;
 use serde_json::json;
@@ -463,10 +463,14 @@ pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
             args.page_max
         );
     }
+    // Bound before the source is opened, which takes a while on a large log: an address in use is an error at once,
+    // naming the flag, as every metrics bind makes it.
+    let listener = TcpListener::bind(args.listen)
+        .await
+        .wrap_err_with(|| format!("binding --listen {}", args.listen))?;
     let limits = args.limits();
     let dir = args.log.clone();
     let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);
-    let listener = TcpListener::bind(args.listen).await?;
     info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
 
     let done = Arc::new(AtomicBool::new(false));
@@ -497,6 +501,22 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// An address in use ends `api`'s start naming the flag and the address, as the metrics binds name theirs
+    /// (`binding --listen <addr>`), and before the log is opened: the log here does not exist, and its error would
+    /// be the one said if the source were opened first.
+    #[tokio::test]
+    async fn a_listen_address_in_use_ends_the_start_before_the_log_is_opened() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap();
+        let words = format!("api --log /nonexistent/log --listen {addr}");
+        let args = ApiArgs::try_parse_from(words.split(' ')).unwrap();
+        let said = format!("{:#}", run(args).await.unwrap_err());
+        assert!(
+            said.starts_with(&format!("binding --listen {addr}")),
+            "{said}"
+        );
+    }
 
     #[test]
     fn paths_are_routed_and_the_rest_is_unknown() {

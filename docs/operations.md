@@ -463,8 +463,8 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
   creating it ends the start. After that a frame that cannot be written (an account in more than 256 markets) is
   counted (`shred_indexer_feed_lost_total`, logged once, the `FeedFrameLost` alert) and marked in the ring: every reader stops at the marker,
   the run goes on. Without `--feed` nothing changes: the report and the status line do not mention a feed.
-- **Counters:** `shred_indexer_feed_frames_total`, `shred_indexer_feed_words_total`,
-  `shred_indexer_feed_lost_total` (section 8); the status line adds `feed_frames= feed_words= feed_lost=` when a feed is on.
+- **Counters:** `shred_indexer_feed_frames_total`, `shred_indexer_feed_words_total`, `shred_indexer_feed_lost_total`
+  (section 8); the status line adds `feed_frames= feed_words= feed_lost=` when a feed is on.
 - **Size:** `--feed-size` (default 64 MiB, rounded up to a power of two). On the mainnet replay the default flush
   (every 32 transactions) wrote 194 KB a second, so 64 MiB holds about six minutes; flushing after every
   transaction is nine times that. A reader that falls that far behind is lapped.

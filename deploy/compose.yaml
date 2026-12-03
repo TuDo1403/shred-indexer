@@ -60,9 +60,9 @@ services:
   # keeps /data/log/index, which the history service in the indexer reads. Never beside INDEX__ENABLED=true: one
   # writer of the store. Its counters (shred_indexer_index_passes_total, shred_indexer_index_failures_total,
   # shred_indexer_index_covered_block) are at its own /metrics, port 9091 of this network, which Prometheus scrapes
-  # beside the indexer's: the indexer publishes no shred_indexer_index_* while the builder is not in its process. With
-  # INDEX__ENABLED=true this service does not run: remove the `index:9091` target from prometheus.yml, or IndexerDown
-  # fires for it and does not resolve.
+  # beside the indexer's: the indexer publishes no shred_indexer_index_* while the builder is not in its process. This
+  # service starts whatever INDEX__ENABLED says, so with INDEX__ENABLED=true stop it (`docker compose stop index`) and
+  # remove the `index:9091` target from prometheus.yml, or IndexerDown fires for it and does not resolve.
   index:
     image: shred-indexer:local
     command: ["index", "--log=/data/log", "--metrics=0.0.0.0:9091"]

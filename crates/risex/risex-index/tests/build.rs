@@ -347,9 +347,6 @@ fn the_reports_of_passes_add_up_and_the_last_one_says_where_it_ended() {
     };
     let mut total = pass(3, 5, Some("a damaged anchor"));
     total.absorb(pass(4, 0, None));
-    let want = BuildReport {
-        seconds: 2,
-        ..pass(7, 0, None)
-    };
-    assert_eq!(total, want);
+    // The seconds are the caller's to set (the wall time of all the passes): they are not added.
+    assert_eq!(total, pass(7, 0, None));
 }

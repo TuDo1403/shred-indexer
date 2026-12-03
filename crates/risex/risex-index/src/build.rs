@@ -85,25 +85,44 @@ impl BuildReport {
     }
 
     /// Adds `pass`, a later pass's report, to this one: what a builder that runs one pass at a time reports for all of
-    /// them, as `build_index_with`'s own loop does. What describes the end of the last pass (the blocks still lacking
-    /// and why a part failed, if it did) is the later pass's.
+    /// them. What describes the end of the last pass (the blocks still lacking and why a part failed, if it did) is the
+    /// later pass's. `seconds` is not added: a pass's whole seconds leave out its idle wait and a short pass reads 0,
+    /// so the builder that adds the reports up sets the wall time of them all. Every field is named below, so a new
+    /// one does not compile until it is added up or left out here.
     pub fn absorb(&mut self, pass: Self) {
-        self.blocks += pass.blocks;
-        self.txs += pass.txs;
-        self.logs += pass.logs;
-        self.undecodable += pass.undecodable;
-        self.unattributed += pass.unattributed;
-        self.seeded += pass.seeded;
-        self.acct += pass.acct;
-        self.txh += pass.txh;
-        self.inexact_blocks += pass.inexact_blocks;
-        self.inexact += pass.inexact;
-        self.changes += pass.changes;
-        self.change_bytes += pass.change_bytes;
-        self.seconds += pass.seconds;
-        self.remaining_blocks = pass.remaining_blocks;
-        self.inexact_failed = pass.inexact_failed;
-        self.anchor_failed = pass.anchor_failed;
+        let Self {
+            blocks,
+            txs,
+            logs,
+            undecodable,
+            unattributed,
+            seeded,
+            acct,
+            txh,
+            inexact_blocks,
+            inexact,
+            changes,
+            change_bytes,
+            seconds: _,
+            remaining_blocks,
+            inexact_failed,
+            anchor_failed,
+        } = pass;
+        self.blocks += blocks;
+        self.txs += txs;
+        self.logs += logs;
+        self.undecodable += undecodable;
+        self.unattributed += unattributed;
+        self.seeded += seeded;
+        self.acct += acct;
+        self.txh += txh;
+        self.inexact_blocks += inexact_blocks;
+        self.inexact += inexact;
+        self.changes += changes;
+        self.change_bytes += change_bytes;
+        self.remaining_blocks = remaining_blocks;
+        self.inexact_failed = inexact_failed;
+        self.anchor_failed = anchor_failed;
     }
 }
 

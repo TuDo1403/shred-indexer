@@ -8,7 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use clap::Args;
@@ -52,13 +52,15 @@ pub(crate) struct IndexArgs {
 /// as `serve`'s builder counts its own (`counted_pass`, panics included). A pass that fails ends a `--once` run with
 /// its error; a standing builder says it and tries again at the next pass, which is the failure an operator's alert
 /// reads (an exit would restart the process into the same error with its counters gone). Returns what the passes did
-/// together.
+/// together,
+/// with the wall time of all of them, idle included, as its `seconds`.
 fn passes(
     once: bool,
     idle: Duration,
     stop: &AtomicBool,
     mut pass: impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> eyre::Result<BuildReport>,
 ) -> eyre::Result<BuildReport> {
+    let started = Instant::now();
     let (mut index, mut listing, mut total) = (None, None, BuildReport::default());
     loop {
         match pass(&mut index, &mut listing) {
@@ -71,6 +73,7 @@ fn passes(
             wait(idle, stop);
         }
         if once || stop.load(Ordering::Relaxed) {
+            total.seconds = started.elapsed().as_secs();
             return Ok(total);
         }
     }
@@ -300,6 +303,22 @@ mod tests {
         );
         assert!(report.is_ok());
         assert_eq!(service.figures().index_failures, 1);
+    }
+
+    /// The report's `seconds` is the wall time of the whole run, idle included: the passes here take none, and the
+    /// builder waits a second between them. Adding the passes' own seconds up reads 0.
+    #[test]
+    fn the_report_of_a_standing_builder_says_the_wall_time_idle_included() {
+        let calls = AtomicU32::new(0);
+        let report = standing(
+            Duration::from_secs(1),
+            |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(BuildReport::default())
+            },
+            || calls.load(Ordering::Relaxed) >= 2,
+        );
+        assert!(report.unwrap().seconds >= 1);
     }
 
     /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.

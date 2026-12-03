@@ -5,12 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rise_log::Misnamed;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     HistoryError,
-    files::{ANCHORS, anchor_file, anchor_name, anchors_dir, write_whole},
+    files::{anchor_blocks, write_whole},
 };
 
 /// A point where state ended: the sealed state could not be carried through `block`, so state ends at
@@ -66,44 +65,10 @@ pub(crate) fn write_stops(dir: &Path, stops: &[Stop]) -> Result<(), HistoryError
 }
 
 impl Coverage {
-    /// Reads the anchors of `dir` and its stops. No `coverage.json` is no stops; one that does not parse is
-    /// an error, because a stop it held cannot be guessed and a state replayed through one is not exact. An
-    /// anchor is only a file named as [`crate::anchor_path`] names it: `007.snap` is not block 7's, and is said
-    /// of by [`rise_log::warn_misnamed`] (once per process).
+    /// Reads the anchors of `dir` ([`anchor_blocks`]) and its stops. No `coverage.json` is no stops; one that does not
+    /// parse is an error, because a stop it held cannot be guessed and a state replayed through one is not exact.
     pub fn load(dir: &Path) -> Result<Self, HistoryError> {
-        let (mut anchors, mut strays) = (Vec::new(), Vec::new());
-        match fs::read_dir(anchors_dir(dir)) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry?;
-                    let name = entry.file_name();
-                    let Some(name) = name.to_str() else {
-                        continue;
-                    };
-                    match anchor_file(name) {
-                        Some((block, true)) => anchors.push(block),
-                        Some((block, false)) => strays.push((block, entry.path())),
-                        // Temporary files and anything else foreign are not anchors, and not said.
-                        None => {}
-                    }
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        anchors.sort_unstable();
-        // A file named for a block another way than the writer does is no anchor and is not read. If the anchor of
-        // that block is listed too, the stray is not needed; if not, the ranges that start at that block have no
-        // start. Said by the process once, however often the anchors are loaded.
-        let misnamed: Vec<_> = strays
-            .into_iter()
-            .map(|(block, path)| Misnamed {
-                path,
-                right: anchor_name(block),
-                held: anchors.binary_search(&block).is_ok(),
-            })
-            .collect();
-        rise_log::warn_misnamed(ANCHORS, &misnamed);
+        let anchors = anchor_blocks(dir)?;
         let path = coverage_path(dir);
         let mut stops = match fs::read(&path) {
             Ok(bytes) => {

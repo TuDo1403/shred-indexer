@@ -355,6 +355,23 @@ fn an_unreadable_anchor_is_read_again_by_the_next_build_on_the_handle() {
     assert_eq!(again().seeded, 1, "the anchor is read again once it can be");
 }
 
+/// The seed lists the anchors and reads nothing else: a `coverage.json` that does not parse (which fails the inexact
+/// pass, whose ranges need the stops) is not "the anchors cannot be listed", and the newest anchor seeds all the same.
+#[test]
+fn a_coverage_file_that_does_not_parse_does_not_stop_the_seed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &unregistered());
+    anchor(dir.path(), 19, &[(addr(5), 5)]);
+    std::fs::write(dir.path().join("coverage.json"), b"not json").expect("damage");
+    let report = run(dir.path());
+    assert_eq!(report.anchor_failed, None);
+    assert_eq!(report.seeded, 1);
+    assert!(
+        report.inexact_failed.is_some(),
+        "the inexact pass needs the stops"
+    );
+}
+
 /// The `index` process makes one build call for its life: an anchor that cannot be read at its first pass is
 /// read again at a later pass of the same call, when the failure was a moment's.
 #[test]

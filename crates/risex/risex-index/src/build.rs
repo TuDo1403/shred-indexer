@@ -425,14 +425,15 @@ fn adopt(
 }
 
 /// The block of the log's newest anchor, if it has one. The registry only grows, so the newest anchor's holds
-/// every address an older one does.
+/// every address an older one does. The anchors are listed alone: the stops of `coverage.json` are no concern of the
+/// addresses.
 ///
 /// # Errors
-/// The anchors directory or `coverage.json` cannot be read.
+/// The anchors directory cannot be read.
 pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
-    let coverage =
-        rise_history::Coverage::load(log).map_err(|e| IndexError::Anchor(e.to_string()))?;
-    Ok(coverage.anchors().last().copied())
+    let anchors =
+        rise_history::anchor_blocks(log).map_err(|e| IndexError::Anchor(e.to_string()))?;
+    Ok(anchors.last().copied())
 }
 
 /// Every `(address, user id)` of the registry inside the anchor at `block`. A user id is given once and

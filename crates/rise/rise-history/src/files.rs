@@ -8,6 +8,7 @@ use std::{
 };
 
 use alloy::primitives::B256;
+use rise_log::Misnamed;
 use rise_plugin::Dapp;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -54,6 +55,49 @@ fn canonical_block(stem: &str) -> Option<u64> {
 pub(crate) fn anchor_file(name: &str) -> Option<(u64, bool)> {
     let block: u64 = name.strip_suffix(".snap")?.parse().ok()?;
     Some((block, anchor_name(block) == name))
+}
+
+/// The blocks of the anchors in `dir`, ascending, listed from `anchors/` and nothing else: the files are the truth. An
+/// anchor is only a file named as [`anchor_path`] names it: `007.snap` is not block 7's, and is said of by
+/// [`rise_log::warn_misnamed`] (once per process). No directory is no anchor.
+///
+/// # Errors
+/// The directory or an entry of it cannot be read.
+pub fn anchor_blocks(dir: &Path) -> Result<Vec<u64>, HistoryError> {
+    let (mut anchors, mut strays) = (Vec::new(), Vec::new());
+    match fs::read_dir(anchors_dir(dir)) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                match anchor_file(name) {
+                    Some((block, true)) => anchors.push(block),
+                    Some((block, false)) => strays.push((block, entry.path())),
+                    // Temporary files and anything else foreign are not anchors, and not said.
+                    None => {}
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    anchors.sort_unstable();
+    // A file named for a block another way than the writer does is no anchor and is not read. If the anchor of that
+    // block is listed too, the stray is not needed; if not, the ranges that start at that block have no start. Said by
+    // the process once, however often the anchors are listed.
+    let misnamed: Vec<_> = strays
+        .into_iter()
+        .map(|(block, path)| Misnamed {
+            path,
+            right: anchor_name(block),
+            held: anchors.binary_search(&block).is_ok(),
+        })
+        .collect();
+    rise_log::warn_misnamed(ANCHORS, &misnamed);
+    Ok(anchors)
 }
 
 /// The history snapshot of `block` in the log directory `dir`. Every reader and writer of one names the file here.

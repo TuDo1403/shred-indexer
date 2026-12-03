@@ -138,9 +138,9 @@ pub fn reach<D: Dapp>(
 ///
 /// With both, history is taken when it reaches a later block than the own snapshot, replaying the log
 /// from the own snapshot when that lies in the same state range. An own snapshot taken that no state range
-/// holds is registered as an anchor before the run starts; failing to register it is logged and does not
-/// stop the run, since the run's own state is as exact as before and only history lacks a starting value.
-/// Nothing replays through a stop.
+/// holds is registered as an anchor before the run starts, when the log was listed: one that cannot be listed
+/// registers nothing. Failing to register it is logged and does not stop the run, since the run's own state is as
+/// exact as before and only history lacks a starting value. Nothing replays through a stop.
 ///
 /// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another label is not
 /// replayed. `remedy` says what a person does when there is no state to start from and the log cannot give one, as the
@@ -301,10 +301,13 @@ pub fn locate<D: Dapp>(
         Some(found) => other = other.take().or(Some(found)),
         None => failed = Some(error.to_string()),
     };
+    // Whether the log was listed: one that was not can say no range, which is not the same as holding none.
+    let mut listed = true;
     let history = log.and_then(|dir| {
         open_history::<D>(dir, labels).unwrap_or_else(|error| {
             warn!(dir = %dir.display(), %error, "the event log cannot be read for a start");
             cannot_give(&error);
+            listed = false;
             None
         })
     });
@@ -348,7 +351,11 @@ pub fn locate<D: Dapp>(
         .as_ref()
         .is_some_and(|(header, _)| reached.as_ref().is_none_or(|at| header.block >= at.block));
     let start = if own_wins && let Some((header, state)) = held {
+        // Registered only when the log was listed and no range holds the block: a log that could not be listed may hold
+        // a range that does, and an anchor made inside one cuts it. The run goes on from the snapshot, and the blocks it
+        // writes have no state range until a start that lists the log registers one.
         if let (Some(log), Some(path)) = (log, own)
+            && listed
             && !in_a_range(header.block)
         {
             match rise_history::add_anchor::<D>(log, path) {

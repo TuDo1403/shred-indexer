@@ -211,6 +211,19 @@ fn an_own_snapshot_at_the_logs_end_is_taken_and_needs_no_anchor() {
     assert_eq!(anchors(dir.path()), [100]);
 }
 
+/// A log that cannot be listed (a sealed segment whose head is damaged) can say no range, so nothing knows that the own
+/// snapshot lies outside every one: it starts the run, and is not registered in the log as an anchor.
+#[test]
+fn an_own_snapshot_is_not_registered_in_a_log_that_cannot_be_listed() {
+    let dir = history();
+    damage(dir.path());
+    let own = dir.path().join("own.snap");
+    snapshot(&own, 130, &replayed(101, 130));
+    let start = start_from(Some(&own), Some(dir.path()));
+    assert_eq!((start.header.block, start.from), (130, StartFrom::Own));
+    assert_eq!(anchors(dir.path()), [100]);
+}
+
 #[test]
 fn an_own_snapshot_past_the_logs_end_is_taken_and_becomes_an_anchor() {
     let dir = history();

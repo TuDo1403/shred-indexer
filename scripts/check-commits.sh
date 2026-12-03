@@ -7,9 +7,9 @@
 #
 # A message passes when its first line is `type(scope)!: subject`, at most 100 characters, with a subject
 # that does not end in a full stop, or when it is a merge commit; and when no line names an AI or a tool
-# as an author. A line does when it starts with `Co-Authored-By:` or `Generated with`, in any case, after any
-# spaces, tabs or symbols (an indent, a bullet, a quote mark, an emoji). The same words inside a sentence are
-# prose, which the script cannot tell from a name and so lets through.
+# as an author. A line does when it starts with `Co-Authored-By:` or the word `Generated with`, in any case, after any
+# spaces, tabs or symbols (an indent, a bullet, a quote mark, an emoji): `Generated without` is not it. The same words
+# inside a sentence are prose, which the script cannot tell from a name and so lets through.
 set -euo pipefail
 
 readonly TYPES='feat|fix|docs|chore|refactor|test|perf|style|build|ci|revert|bench'
@@ -24,7 +24,7 @@ check() {
     local message first merge=${1:-maybe}
     message=$(cat)
     first=${message%%$'\n'*}
-    if grep -qiE '^[^[:alnum:]]*(co-authored-by:|generated with)' <<<"$message"; then
+    if grep -qiE '^[^[:alnum:]]*(co-authored-by:|generated with([^[:alnum:]_]|$))' <<<"$message"; then
         echo "names a co-author or a generator"
         return 1
     fi
@@ -59,6 +59,7 @@ ok|Merge branch 'main' into tudo/history-design
 ok|docs: plan 19\n\nA body. With full stops.
 ok|docs: a subject\n\nThe table was generated with foldhash.
 ok|docs: a subject\n\nA body that says co-authored-by: nobody in mid-line
+ok|docs: a subject\n\nGenerated without a tool, by hand
 ok|docs: a subject\n\nThe hook rejects Co-Authored-By: lines, and any line that says Generated with a tool.
 bad|feat: a subject.
 bad|feature: a subject
@@ -70,6 +71,8 @@ bad|a subject with no type
 bad|feat: 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
 bad|feat: a subject\n\nCo-Authored-By: Someone <someone@example.com>
 bad|feat: a subject\n\nGenerated with a tool
+bad|feat: a subject\n\nGenerated with
+bad|feat: a subject\n\nGenerated with: a tool
 bad|feat: a subject\n\n🤖 Generated with [a tool](https://example.com/tool)
 bad|feat: a subject\n\n  Co-Authored-By: Someone <someone@example.com>
 bad|feat: a subject\n\n- Generated with a tool

@@ -8,8 +8,11 @@ rule_files:
 scrape_configs:
   # One job for both processes: `indexer` is `shred-indexer serve`, `index` the account index builder beside it (only its
   # index_* metrics). IndexerDown covers both, and IndexFailing and IndexStalled read the index_* of the one that builds
-  # (the other publishes none). The `index:9091` target goes with the `index` service: with INDEX__ENABLED=true that
-  # service does not run, so remove the target, or IndexerDown fires for it and does not resolve.
+  # (the other publishes none). IndexStalled reads two targets under this one job: the index_* of `index:9091` and the
+  # indexer's log_segments_sealed_total, matched by `job` (`on(job)`), so the two stay in one job: with `index:9091` in
+  # a job of its own the rule never matches, and never fires, with no error. The `index:9091` target goes with the
+  # `index` service: with INDEX__ENABLED=true that service does not run, so remove the target, or IndexerDown fires for
+  # it and does not resolve.
   - job_name: shred-indexer
     static_configs:
       - targets: ["indexer:9090", "index:9091"]

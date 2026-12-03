@@ -369,6 +369,46 @@ fn a_plugin_that_is_unknown_or_given_options_is_refused_with_what_is_known() {
     assert!(run("risk:shards=2").contains("--shards"));
 }
 
+/// What a refusal of `risk:key=value` tells a command to set is a setting that command has: the flags `run` has and
+/// the variables `serve` has. The texts are `plugins.rs`'s, typed there.
+#[test]
+fn risks_refusal_names_settings_its_command_has() {
+    let cli = Cli::command();
+    let named = |text: &str| -> Vec<String> {
+        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        words
+            .filter(|word| word.starts_with("--") || word.contains("__"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let has = |command: &str, name: &str| {
+        let command = cli.find_subcommand(command).unwrap();
+        command.get_arguments().any(|arg| {
+            name.strip_prefix("--")
+                .is_some_and(|long| arg.get_long() == Some(long))
+                || arg.get_env().is_some_and(|env| env == name)
+        })
+    };
+    let run = named(&risex_indexer::plugins::parse_live("risk:shards=2").unwrap_err());
+    let serve = named(&risex_indexer::plugins::parse_list("risk:shards=2").unwrap_err());
+    let replay = named(&risex_indexer::plugins::parse("risk:shards=2").unwrap_err());
+    // The words that name a setting are found (a text that lost them would pass an empty list), and each exists.
+    assert_eq!(run.len(), 6, "{run:?}");
+    assert!(
+        run.iter()
+            .all(|flag| flag.starts_with("--") && has("run", flag)),
+        "{run:?}"
+    );
+    assert_eq!(serve.len(), 3, "{serve:?}");
+    assert!(
+        serve
+            .iter()
+            .all(|var| !var.starts_with("--") && has("serve", var)),
+        "{serve:?}"
+    );
+    assert!(replay.is_empty(), "{replay:?}");
+}
+
 /// Every `serve` variable has the flag its name gives and the default this table lists. The table is typed here and
 /// `docs/operations.md` section 2 copies it: this test does not read the document, whose rows are prose ("required",
 /// "unset (no feed)", two variables in one row) that a parser would have to guess at.

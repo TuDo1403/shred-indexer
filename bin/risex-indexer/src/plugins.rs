@@ -1,9 +1,10 @@
 //! The plugins this binary can run: the names `--plugin` takes (`PLUGINS__ENABLED` for `serve`), one row each.
 //!
-//! A row is how a plugin's options are checked and how it is built. Risk's settings are flags of their own
-//! (`--shards`, `--monitor-*`, `--feed`), so a `--plugin risk:key=value` is refused and says so; a plugin with
-//! `key=value` options checks them in its row's `options` and is handed them, as typed, by its `build`. What each
-//! row builds is the plugin's slot, which the host runs.
+//! A row is how a plugin's options are checked and how it is built. Risk's settings are not options of its name but
+//! settings of the command (`run`'s flags, `serve`'s variables), so a `risk:key=value` is refused and says which, in
+//! the words of the command that read it ([`Command`]); a plugin with `key=value` options checks them in its row's
+//! `options` and is handed them, as typed, by its `build`. What each row builds is the plugin's slot, which the host
+//! runs.
 
 use std::path::Path;
 
@@ -23,6 +24,18 @@ use risex_stale::Stale;
 
 use crate::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
 
+/// The command that reads a plugin spec. `run`, `serve` and `replay` share the table, and each names a setting its own
+/// way (or has none), so a row's refusal takes the command it speaks to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// `run --plugin`.
+    Run,
+    /// `serve`'s `PLUGINS__ENABLED`.
+    Serve,
+    /// `replay --plugin`, the one command that takes the replay-only rows.
+    Replay,
+}
+
 /// Makes a plugin's slot for a run. `options` is what followed `name:` in its `--plugin`, as typed, which its
 /// `options` accepted. `risk` is the run's flags that are risk's, `None` when risk is off: only risk reads them.
 pub type Build = fn(
@@ -35,8 +48,9 @@ pub type Build = fn(
 pub struct Entry {
     /// What `--plugin` takes.
     pub name: &'static str,
-    /// Reads what follows `name:` in `--plugin name:key=value,...`; the message that refuses it otherwise.
-    pub options: fn(&str) -> Result<(), String>,
+    /// Reads what follows `name:` in `--plugin name:key=value,...`; the message that refuses it otherwise, which names
+    /// no setting the `Command` that read it lacks.
+    pub options: fn(&str, Command) -> Result<(), String>,
     /// Makes the plugin's slot for a run.
     pub build: Build,
     /// Whether the plugin runs in a replay only: `run` and `serve` refuse it, naming it.
@@ -46,10 +60,20 @@ pub struct Entry {
 /// The liquidatable monitor.
 pub const RISK: Entry = Entry {
     name: <Risk as Plugin<Risex>>::NAME,
-    options: |options| {
+    options: |options, command| {
+        // `serve` has no setting for the batch, the queues, the output or the wake filter: they are `run`'s defaults.
+        let settings = match command {
+            Command::Run => {
+                "its settings are the flags --shards, --monitor-batch, --monitor-queue, --monitor-out, \
+                 --monitor-no-wake and --feed"
+            }
+            Command::Serve => {
+                "its settings are the variables MONITOR__SHARDS, FEED__PATH and FEED__SIZE_MB"
+            }
+            Command::Replay => "a replay runs it with the defaults a run without flags has",
+        };
         Err(format!(
-            "risk takes no options here ({options:?}): its settings are the flags --shards, --monitor-batch, \
-             --monitor-queue, --monitor-out, --monitor-no-wake and --feed"
+            "risk takes no options here ({options:?}): {settings}"
         ))
     },
     build: |_, risk| {
@@ -72,7 +96,7 @@ where
 /// The funding keeper: one worker, which raises a few intents an hour and writes no rows.
 pub const FUNDING: Entry = Entry {
     name: <Funding as Plugin<Risex>>::NAME,
-    options: |options| Err(format!("funding takes no options ({options:?})")),
+    options: |options, _| Err(format!("funding takes no options ({options:?})")),
     build: |_, _| slot(Ok(Funding::default())),
     replay_only: false,
 };
@@ -81,7 +105,7 @@ pub const FUNDING: Entry = Entry {
 /// rows.
 pub const LIMITS: Entry = Entry {
     name: <Limits as Plugin<Risex>>::NAME,
-    options: |options| Limits::from_options(Some(options)).map(drop),
+    options: |options, _| Limits::from_options(Some(options)).map(drop),
     build: |options, _| slot(Limits::from_options(options)),
     replay_only: false,
 };
@@ -89,7 +113,7 @@ pub const LIMITS: Entry = Entry {
 /// The Stork staleness alert: one worker, which raises an alert per feed that has gone stale.
 pub const STALE: Entry = Entry {
     name: <Stale as Plugin<Risex>>::NAME,
-    options: |options| Stale::from_options(Some(options)).map(drop),
+    options: |options, _| Stale::from_options(Some(options)).map(drop),
     build: |options, _| slot(Stale::from_options(options)),
     replay_only: false,
 };
@@ -97,7 +121,7 @@ pub const STALE: Entry = Entry {
 /// The book-drift alert: one worker, which raises an alert per market whose impact mid keeps away from its index.
 pub const DRIFT: Entry = Entry {
     name: <Drift as Plugin<Risex>>::NAME,
-    options: |options| Drift::from_options(Some(options)).map(drop),
+    options: |options, _| Drift::from_options(Some(options)).map(drop),
     build: |options, _| slot(Drift::from_options(options)),
     replay_only: false,
 };
@@ -105,7 +129,7 @@ pub const DRIFT: Entry = Entry {
 /// The delist keeper: one worker, which raises the intents to settle what is left in a delisted market, in batches.
 pub const DELIST: Entry = Entry {
     name: <Delist as Plugin<Risex>>::NAME,
-    options: |options| Delist::from_options(Some(options)).map(drop),
+    options: |options, _| Delist::from_options(Some(options)).map(drop),
     build: |options, _| slot(Delist::from_options(options)),
     replay_only: false,
 };
@@ -114,7 +138,7 @@ pub const DELIST: Entry = Entry {
 /// Merkle tree of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
 pub const AIRDROP: Entry = Entry {
     name: <Airdrop as Plugin<Risex>>::NAME,
-    options: |options| Airdrop::from_options(Some(options)).map(drop),
+    options: |options, _| Airdrop::from_options(Some(options)).map(drop),
     build: |options, _| slot(Airdrop::from_options(options)),
     replay_only: true,
 };
@@ -128,15 +152,20 @@ fn split(spec: &str) -> (&str, Option<&str>) {
         .map_or((spec, None), |(name, options)| (name, Some(options)))
 }
 
-/// `--plugin`'s parser for a replay: a name in [`TABLE`] with options its row accepts, which is returned as typed, for
-/// the row's `build`. A message that says what is wrong otherwise.
+/// `replay --plugin`'s parser: a name in [`TABLE`] with options its row accepts, which is returned as typed, for the
+/// row's `build`. A message that says what is wrong otherwise.
 pub fn parse(spec: &str) -> Result<String, String> {
-    check(spec, false)
+    check(spec, Command::Replay)
 }
 
-/// [`parse`] for a live run (`run`, `serve`): a plugin that runs in a replay only is refused, naming it, before its
-/// options are read, and the message for an unknown name lists the plugins a live run takes, not that one.
+/// [`parse`] for `run --plugin`.
 pub fn parse_live(spec: &str) -> Result<String, String> {
+    live(spec, Command::Run)
+}
+
+/// [`parse`] for a live `command` (`run`, `serve`): a plugin that runs in a replay only is refused, naming it, before
+/// its options are read, and the message for an unknown name lists the plugins a live run takes, not that one.
+fn live(spec: &str, command: Command) -> Result<String, String> {
     let (name, _) = split(spec);
     if TABLE
         .iter()
@@ -146,13 +175,18 @@ pub fn parse_live(spec: &str) -> Result<String, String> {
             "{name} is replay-only: run it with `shred-indexer replay --plugin {name}:...`, not live"
         ));
     }
-    check(spec, true)
+    check(spec, command)
 }
 
-/// [`parse`] and [`parse_live`]: `live` leaves the replay-only rows out of the names a message offers.
-fn check(spec: &str, live: bool) -> Result<String, String> {
+/// [`parse`], [`parse_live`] and `serve`'s: a message that speaks to `command`, and a live one leaves the replay-only
+/// rows out of the names it offers.
+fn check(spec: &str, command: Command) -> Result<String, String> {
     let (name, options) = split(spec);
-    let offered = || TABLE.iter().filter(|entry| !(live && entry.replay_only));
+    let offered = || {
+        TABLE
+            .iter()
+            .filter(|entry| !(command != Command::Replay && entry.replay_only))
+    };
     let Some(entry) = offered().find(|entry| entry.name == name) else {
         // `stale,max_age_s=5`: the options of a plugin follow its name after a `:`, and a comma ends the spec.
         if let Some((head, _)) = name.split_once(',')
@@ -169,7 +203,7 @@ fn check(spec: &str, live: bool) -> Result<String, String> {
         ));
     };
     if let Some(options) = options {
-        (entry.options)(options)?;
+        (entry.options)(options, command)?;
     }
     Ok(spec.to_owned())
 }
@@ -200,12 +234,13 @@ fn split_list(list: &str) -> Result<Vec<String>, String> {
     Ok(specs)
 }
 
-/// `PLUGINS__ENABLED`'s parser: the plugins of a comma-separated list (`split_list`), each as [`parse_live`] takes it.
+/// `PLUGINS__ENABLED`'s parser: the plugins of a comma-separated list (`split_list`), each as `run --plugin` takes it,
+/// with messages that speak to `serve`.
 pub fn parse_list(list: &str) -> Result<Vec<String>, String> {
     let specs = split_list(list)?;
     specs
         .iter()
-        .try_for_each(|spec| parse_live(spec).map(drop))?;
+        .try_for_each(|spec| live(spec, Command::Serve).map(drop))?;
     Ok(specs)
 }
 
@@ -220,7 +255,8 @@ pub fn risk_on(monitor: bool, given: &[String]) -> bool {
 }
 
 /// The slots of the rows of `table` that `given` names, in the table's order. A plugin named twice is refused: which
-/// of the two option strings the run would use is not a thing to leave to the order of the flags.
+/// of the two option strings the run would use is not a thing to leave to the order of the flags. Every command
+/// reaches this check from the glue, which does not know which it is, so the message names no setting.
 fn build_from(
     table: &[Entry],
     given: &[String],
@@ -230,7 +266,7 @@ fn build_from(
         let name = split(spec).0;
         eyre::ensure!(
             given[..at].iter().all(|before| split(before).0 != name),
-            "{name} is given twice: one --plugin {name} carries all its options"
+            "{name} is given twice: name it once, with all its options"
         );
     }
     table
@@ -331,12 +367,6 @@ mod tests {
                 && unknown.contains("airdrop"),
             "{unknown}"
         );
-        // Risk's options are its flags: the message names them.
-        let options = parse("risk:shards=2").unwrap_err();
-        assert!(
-            options.contains("--shards") && options.contains("--monitor-out"),
-            "{options}"
-        );
         assert!(parse("risk:").is_err());
         let comma = parse("stale,max_age_s=5").unwrap_err();
         assert!(
@@ -346,12 +376,32 @@ mod tests {
         assert!(parse("funding:every=1").unwrap_err().contains("funding"));
     }
 
+    /// Risk's settings are not options of its name. Each command's refusal says which they are in its own words (the
+    /// flags of `run`, the variables of `serve`, none for a replay), and `serve_cmd`'s test checks that each exists.
+    #[test]
+    fn a_refusal_of_risks_options_speaks_to_the_command_that_read_them() {
+        assert_eq!(
+            super::parse_live("risk:shards=2").unwrap_err(),
+            "risk takes no options here (\"shards=2\"): its settings are the flags --shards, --monitor-batch, \
+             --monitor-queue, --monitor-out, --monitor-no-wake and --feed"
+        );
+        assert_eq!(
+            parse_list("funding,risk:shards=2").unwrap_err(),
+            "risk takes no options here (\"shards=2\"): its settings are the variables MONITOR__SHARDS, FEED__PATH \
+             and FEED__SIZE_MB"
+        );
+        assert_eq!(
+            parse("risk:shards=2").unwrap_err(),
+            "risk takes no options here (\"shards=2\"): a replay runs it with the defaults a run without flags has"
+        );
+    }
+
     /// A row that takes options is handed them as typed, once, whatever the other rows are given.
     #[test]
     fn a_rows_options_reach_its_constructor() {
         const SETS: Entry = Entry {
             name: "sets",
-            options: |_| Ok(()),
+            options: |_, _| Ok(()),
             build: |options, _| Err(eyre::eyre!("built with {options:?}")),
             replay_only: false,
         };
@@ -369,7 +419,7 @@ mod tests {
         // A plugin named twice is refused; one that is not given is not built.
         assert_eq!(
             built(&["sets:x=1", "sets:y=2"]).as_deref(),
-            Some("sets is given twice: one --plugin sets carries all its options")
+            Some("sets is given twice: name it once, with all its options")
         );
         assert_eq!(built(&["risk"]), None);
         // A spec is returned as typed, so that the row finds its options at build time.

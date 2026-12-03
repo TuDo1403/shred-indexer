@@ -16,7 +16,7 @@ use rise_engine::{
     serve::serve_index_on_thread,
     service::{Service, counted},
 };
-use risex_indexer::builder::{LONGEST_IDLE, passes};
+use risex_indexer::builder::{IDLE, LONGEST_INTERVAL, passes};
 
 use crate::{emit_report, signals};
 
@@ -32,8 +32,8 @@ pub(crate) struct IndexArgs {
     once: bool,
     /// Seconds a standing builder waits between passes, and between looks at a log the writer has not opened yet (it
     /// starts up to this long after the log opens); from 1 to 86,400 (a day).
-    #[arg(long, default_value_t = risex_index::build::IDLE.as_secs())]
-    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_IDLE))]
+    #[arg(long, default_value_t = IDLE.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]

@@ -14,7 +14,7 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use alloy::primitives::{Address, B256};
@@ -127,10 +127,6 @@ impl BuildReport {
         self.anchor_failed = anchor_failed;
     }
 }
-
-/// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
-/// both wait.
-pub const IDLE: Duration = Duration::from_secs(60);
 
 /// Indexes what the store lacks of the log's sealed segments, in one pass: a builder that stands makes one pass at a
 /// time, as `serve`'s and `index` do. It calls `progress` after each range the event pass indexes and after each batch

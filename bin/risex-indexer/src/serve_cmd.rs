@@ -25,7 +25,7 @@ use risex_dapp::{Risex, history::LABELS};
 use risex_index::INDEX_DIR;
 use risex_indexer::{
     api::ApiConfig,
-    builder::spawn_builder,
+    builder::{IDLE, spawn_builder},
     glue::Report,
     history::spawn_history,
     monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
@@ -410,7 +410,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let ctx = Ctx::new(paths, provider, emitters)?;
     let builder = args
         .index_enabled
-        .then(|| spawn_builder(data.log(), risex_index::build::IDLE, Arc::clone(&service)))
+        .then(|| spawn_builder(data.log(), IDLE, Arc::clone(&service)))
         .transpose()
         .wrap_err("starting the index builder")?;
     let history = api.map(|listener| {

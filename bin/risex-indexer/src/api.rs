@@ -30,7 +30,7 @@ use tracing::{error, info, warn};
 
 use rise_engine::serve::{Reply, Target, serve_with};
 
-use crate::builder::{LONGEST_IDLE, wait};
+use crate::builder::{LONGEST_INTERVAL, wait};
 
 /// The routes, as `openapi.json` writes them: every one is a `GET`.
 pub const ROUTES: &[&str] = &[
@@ -112,7 +112,7 @@ pub struct ApiArgs {
     pub timeout_secs: u64,
     /// Seconds between reopening the log, the index and the state engine; from 1 to 86,400 (a day).
     #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
-    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_IDLE))]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     pub refresh_secs: u64,
     /// Connections served at once; at least 1.
     #[arg(long, default_value_t = ApiConfig::default().max_connections)]

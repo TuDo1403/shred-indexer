@@ -223,19 +223,24 @@ where
     result
 }
 
-/// The longest wait a setting may name, in seconds: a day (`index --idle`, `api --refresh-secs`). A builder that
-/// leaves a day between passes is no builder anyone runs, and the defaults are a minute and 2 s. It is input
-/// validation: `wait` refuses by itself an idle that ends past the clock's range (`u64::MAX` seconds does; where the
-/// range ends is the platform's) as its own error, so this bound is not what keeps the process from a panic.
-pub const LONGEST_IDLE: u64 = 86_400;
+/// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
+/// both wait.
+pub const IDLE: Duration = Duration::from_secs(60);
 
-/// Sleeps `idle`, in slices short enough to see `stop`, which it returns at once when it is set. An `idle` that ends
+/// The longest period a setting may name between two runs of its work, in seconds: a day. `index --idle` (between
+/// passes) and `api --refresh-secs` (between reopenings) both end at it: a builder or a refresher that leaves a day
+/// between runs is none anyone means, and their defaults are a minute and 2 s. It is input validation: `wait` refuses
+/// by itself a period that ends past the clock's range (`u64::MAX` seconds does; where the range ends is the
+/// platform's) as its own error, so this bound is not what keeps the process from a panic.
+pub const LONGEST_INTERVAL: u64 = 86_400;
+
+/// Sleeps `period`, in slices short enough to see `stop`, which it returns at once when it is set. A `period` that ends
 /// past what the clock can count is an error, where `Instant + Duration` would panic, even when `stop` is set: the
-/// deadline is computed first. This owns its limit, and a bound on the setting that gives `idle` is input validation.
-pub(crate) fn wait(idle: Duration, stop: &AtomicBool) -> eyre::Result<()> {
+/// deadline is computed first. This owns its limit, and a bound on the setting that gives `period` is input validation.
+pub(crate) fn wait(period: Duration, stop: &AtomicBool) -> eyre::Result<()> {
     let until = Instant::now()
-        .checked_add(idle)
-        .ok_or_else(|| eyre::eyre!("an idle of {idle:?} ends past what the clock can count"))?;
+        .checked_add(period)
+        .ok_or_else(|| eyre::eyre!("a wait of {period:?} ends past what the clock can count"))?;
     while !stop.load(Ordering::Relaxed) {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {

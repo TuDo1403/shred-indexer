@@ -25,6 +25,6 @@ spec:
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container's metrics.
   - name: index-metric
-    port: {{ .Values.indexSidecar.metricsPort | default 9091 }}
+    port: {{ required "indexSidecar.metricsPort is not set: values.mainnet.yaml owns the `index` container's port" .Values.indexSidecar.metricsPort }}
     targetPort: index-metric
   {{- end }}

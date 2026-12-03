@@ -11,7 +11,7 @@ delete an anchor, or start a thread (the cache is behind a `Mutex`). `risex-dapp
 |---|---|
 | `src/apply.rs` | `apply_block_with`, `apply_block`: the one order a block is applied in, shared by `shadow`, the engine and start-up |
 | `src/coverage.rs`, `src/files.rs` | `coverage.rs`: `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange`; `files.rs`: `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock`, the reads of an anchor's or a snapshot's header (`header_of`, `refused_by_header`, `refusal_or_damage`, and `other_reducers_refusal`, the one decision every reader of an anchor shares); `anchor_path`, `anchor_blocks`, `snapshot_path`, `snapshot_blocks` and the parse of an anchor's name: the one place an anchor's or a snapshot's file name is built or read, for this crate and its callers |
-| `src/engine.rs`, `src/fill.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `held_and_set_aside`, `state_at`, `last_state_block`, `latest`; `fill.rs`: `fill_snapshots`, `fill_snapshots_with`, `CheckVerdict`, `FillReport` |
+| `src/engine.rs`, `src/fill.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `held_and_set_aside`, `range_for`, `state_at`, `state_at_in`, `last_state_block`, `latest`; `fill.rs`: `fill_snapshots`, `fill_snapshots_with`, `CheckVerdict`, `FillReport` |
 
 Beside the log: `anchors/<block>.snap` (imported from the chain, or a run's own start snapshot that no state range held,
 read from the file names so `coverage.json` cannot disagree), `snapshots/<block>.snap.zst` (derived by replay, zstd level 3), `snapshots/checked.json` (anchor block to

@@ -29,9 +29,9 @@ at its anchor (`tx = u16::MAX`), so a read takes a `since` position and treats a
 Each pass: `drop_stale` drops tables of another `BUILDER_VERSION`; `seed_from_anchor` reads the newest anchor's registry
 into `addr`, once per anchor and handle; the log is listed once; `index_sealed` writes the segments `acct` lacks, one
 atomic batch per part with its coverage, registrations first so pending entries move with them; `index_inexact` replays
-each state range from `History::state_at(from - 1)`, writing `inex` and the history tables in batches of 1,000 blocks.
-At each batch it refreshes the listing and first indexes the segments sealed since the last indexed, so the event index
-never waits for a long rebuild. After each range and each batch `progress` is called and `stop` looked at.
+each state range from `History::state_at_in(range, from - 1)`, writing `inex` and the history tables in batches of 1,000
+blocks. At each batch it refreshes the listing and first indexes the segments sealed since the last indexed, so the
+event index never waits for a long rebuild. After each range and each batch `progress` is called and `stop` looked at.
 
 ## Invariants
 

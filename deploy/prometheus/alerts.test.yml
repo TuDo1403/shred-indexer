@@ -800,6 +800,7 @@ tests:
     input_series:
       # One job, two instances that publish the builder's series: `failing` counts a failure a minute and `hung` counts
       # nothing, and neither makes a pass. `unless on(job)` would let the failing one's increase silence the hung one.
+      # No deployment has two builders under one job: this pins the label set, and `unless on(instance)` is equivalent.
       - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="failing:9091"}'
         values: '0x150'
       - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="failing:9091"}'
@@ -892,7 +893,7 @@ tests:
         values: '5x150'
       - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
         values: '1000x150'
-      # The indexer seals to minute 80, halts for 21 minutes, then seals again.
+      # The indexer seals to minute 80, halts for 20 minutes, then seals again.
       - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
         values: '0+1x80 80x20 81+1x49'
     alert_rule_test:

@@ -677,8 +677,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "increase(shred_indexer_index_failures_total[5m])",
-     "legendFormat": "last 5 minutes",
+     "expr": "increase(shred_indexer_index_failures_total[2h])",
+     "legendFormat": "last 2 hours",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"

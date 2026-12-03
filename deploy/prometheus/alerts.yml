@@ -85,14 +85,17 @@ groups:
         for: 1m
         annotations:
           summary: "A history snapshot (--history-every, under log/snapshots/) could not be written: check the disk space. The one before it stands; a state query replays from the nearest earlier one, so it is slower, not wrong."
-      # The builder passes once a minute and a cause that lasts (a damaged anchor, a reducer error in a range) fails every
-      # pass, so a window of 5 m is never empty then; `for: 15m` is longer than one failure's 5 m, so a pass that failed once
-      # (a disk hiccup it retries past) does not fire.
+      # A pass failing for good fails every time, and a pass that replays a range first can take 30 minutes or more, so the
+      # window is not a few passes of one minute: two failures within 2 h are two passes that failed at a spacing of up to an
+      # hour, however long each took (1 minute: the second comes 2 minutes after the first; 30 minutes: 31 minutes after).
+      # One failed pass (a disk hiccup it retries past) is one increase and never fires. `for: 15m` is held after the second
+      # failure, so a lasting failure pages about 15 minutes after its second pass. A pass longer than about an hour, or
+      # two transient failures within 2 h, are the limits.
       - alert: IndexFailing
-        expr: increase(shred_indexer_index_failures_total[5m]) > 0
+        expr: increase(shred_indexer_index_failures_total[2h]) >= 2
         for: 15m
         annotations:
-          summary: "The index builder's pass has failed at every pass for 15 minutes: what it was to build stops where it failed, so a state query past that block replays from the nearest anchor, slower, not wrong. The log says why: `the inexact pass failed`, `the newest anchor cannot be read`, `the anchors cannot be listed`, `an index pass failed`; docs/operations.md section 10."
+          summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass of serve's builder) or `the anchors cannot be listed`: the timelines of the accounts that anchor's registry names are missing (they are not found). `an index pass failed` says its error. docs/operations.md section 10."
       - alert: MonitorOverflows
         expr: increase(shred_indexer_monitor_queue_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_resets_total{plugin="risk"}[10m]) > 0
         for: 5m

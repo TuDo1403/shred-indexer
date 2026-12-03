@@ -309,3 +309,27 @@ fn an_offered_state_serves_in_a_range_whose_anchor_another_reducer_wrote() {
     let at = history.state_at(130, None).unwrap();
     assert_eq!((at.from, at.replayed, at.state), (120, 10, 30));
 }
+
+/// A checked fill that goes on past a damaged anchor records the stops of the ranges after it, which no report carries
+/// once it returns the error: the error names them, as `Aborted` does.
+#[test]
+fn a_checked_fill_that_fails_on_an_anchor_names_the_stops_it_recorded_after_it() {
+    let dir = log_dir(100, 250);
+    std::fs::write(dir.path().join("anchors/100.snap"), b"junk").unwrap();
+    anchor(dir.path(), 200);
+    let error = history(dir.path())
+        .fill_snapshots_with(50, &mut |_, block| {
+            if block.number == 230 {
+                CheckVerdict::Stop("the check said so".to_owned())
+            } else {
+                CheckVerdict::Ok
+            }
+        })
+        .unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("anchors/100.snap"), "{text}");
+    assert!(
+        text.contains("stops this fill recorded before it: block 230: the check said so"),
+        "{text}"
+    );
+}

@@ -94,6 +94,15 @@ pub enum HistoryError {
         /// The stops this fill recorded before it, in the order they were met.
         stops: Vec<Stop>,
     },
+    /// A checked fill went on past a range whose anchor cannot be read, and recorded stops in the ranges after it: the
+    /// anchor's error, with those stops, which are on disk and which no report then carries.
+    #[error("{first}{}", recorded(stops))]
+    Incomplete {
+        /// The first error of a range's start.
+        first: Box<Self>,
+        /// The stops the fill recorded, in the order they were met.
+        stops: Vec<Stop>,
+    },
     /// An anchor that cannot be used or kept.
     #[error("{}: {}", path.display(), explained(why, store.as_ref()))]
     Anchor {

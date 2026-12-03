@@ -72,7 +72,8 @@ impl<D: Dapp> History<D> {
     /// `CheckVerdict::Abort` ends the fill with [`HistoryError::Aborted`], which carries the stops recorded so far,
     /// and records nothing for that block; what the fill wrote before stays. A range whose anchor another reducer
     /// wrote is set aside with a warning, as in [`Self::fill_snapshots`]; an anchor that cannot be read for any other
-    /// reason is an error returned after the ranges after it are checked, and the stops they recorded are on disk.
+    /// reason is an error returned after the ranges after it are checked, carrying the stops they recorded
+    /// ([`HistoryError::Incomplete`]).
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
@@ -86,11 +87,19 @@ impl<D: Dapp> History<D> {
         check: &mut Check<'_, D>,
     ) -> Result<FillReport, HistoryError> {
         let (report, errors) = self.fill(every, Some(check))?;
-        // A reducer error is a stop in the report; any other error is the fill's to return.
-        errors
+        // A reducer error is a stop in the report; any other error is the fill's to return, with the stops the report
+        // would have shown, which nothing else then carries.
+        let first = errors
             .into_iter()
-            .find(|error| !matches!(error, HistoryError::Reducer { .. }))
-            .map_or(Ok(report), Err)
+            .find(|error| !matches!(error, HistoryError::Reducer { .. }));
+        match first {
+            None => Ok(report),
+            Some(error) if report.stops.is_empty() => Err(error),
+            Some(error) => Err(HistoryError::Incomplete {
+                first: Box::new(error),
+                stops: report.stops,
+            }),
+        }
     }
 
     /// Where the fill of `range` starts, what it replays to and where it writes; `None` when there is nothing to

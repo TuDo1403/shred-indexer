@@ -1,3 +1,10 @@
+//! The seed of the builder: the registry inside the log's newest anchor, read into `addr` before the segments.
+//!
+//! A log that begins after the registrations names accounts only by address, which events alone cannot resolve. The
+//! registry only grows, so the newest anchor's holds every address an older one does. It is its own module so that the
+//! one decision about an anchor's registry, [`anchor_registry`], is read in one place by the seed and by `index check`
+//! (an anchor another reducer wrote is set aside by its header, whatever reads it).
+
 use std::{collections::HashMap, path::Path};
 
 use alloy::primitives::Address;

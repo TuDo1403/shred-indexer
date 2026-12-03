@@ -209,6 +209,89 @@ tests:
       - eval_time: 20m
         alertname: IndexFailing
         exp_alerts: []
+  - name: IndexStalled a builder whose every pass fails is IndexFailing's alone
+    interval: 1m
+    input_series:
+      # The `index` container restarts into a fault: no pass and no covered block, a failure a minute, while the indexer seals.
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="index:9091"}'
+        values: '0+1x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled an old builder whose every pass fails from minute 60 is IndexFailing's alone
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0+1x60 60x120'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x180'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x60 1+1x120'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x180'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: IndexFailing
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
+      - eval_time: 130m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 175m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled under helm's labels a builder whose every pass fails is IndexFailing's alone
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="index",endpoint="index-metric",instance="10.0.0.5:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="index",endpoint="index-metric",instance="10.0.0.5:9091"}'
+        values: '0x150'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="index",endpoint="index-metric",instance="10.0.0.5:9091"}'
+        values: '0+1x150'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",namespace="rise",service="shred-indexer",pod="shred-indexer-0",container="serve",endpoint="metric",instance="10.0.0.5:9090"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: IndexStalled
+        exp_alerts: []
+  - name: IndexStalled a builder whose passes fail until it hangs pages 1 h 15 m after its last failure, the cost its comment states
+    interval: 1m
+    input_series:
+      # A pass a minute to minute 60, then a failure a minute to minute 91, then nothing: the last failure is at 91.
+      - series: 'shred_indexer_index_passes_total{job="shred-indexer",instance="index:9091"}'
+        values: '0+1x60 60x200'
+      - series: 'shred_indexer_index_covered_block{job="shred-indexer",instance="index:9091"}'
+        values: '1000x260'
+      - series: 'shred_indexer_index_failures_total{job="shred-indexer",instance="index:9091"}'
+        values: '0x60 1+1x31 31x170'
+      - series: 'shred_indexer_log_segments_sealed_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0+1x260'
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: IndexStalled
+        exp_alerts: []
+      - eval_time: 170m
+        alertname: IndexStalled
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "index:9091"}
   - name: IndexStalled a builder that finishes a pass only every 77 minutes pages briefly before each, the limit its comment states
     interval: 1m
     input_series:

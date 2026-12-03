@@ -116,28 +116,40 @@ groups:
         for: 15m
         annotations:
           summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
-      # A builder whose process is up and that has stopped (a pass that hangs, or its thread gone) moves no counter: the
-      # process answers, so IndexerDown is quiet, and no pass fails, so IndexFailing is. A healthy builder finishes a pass
-      # every minute (`index --idle`, 60 s). A rebuild (a builder version change, or `log/index` removed: docs/operations.md
-      # section 17) finishes none for as long as it takes, but both of its passes move the covered block: the event pass
-      # after each range it indexes (a segment, 1,000 blocks, a fraction of a second), the inexact pass, which takes about
-      # an hour for each million sealed blocks, by indexing the segments sealed meanwhile between its batches (about one
-      # every 17 minutes of a live chain). So the rule needs all three: no pass finished (`increase[1h] == 0`), the covered
-      # block not moved (`changes[1h] == 0`), and segments being sealed (`log_segments_sealed_total` rising in the hour,
-      # from the indexer, matched by `job`, which both deployments share), so that a chain halt or a parked indexer, where
-      # a rebuild's replay has nothing to catch up, does not page. A rebuild never fires it while the log is written, and a
-      # pass that hangs does, in a rebuild too. `for: 15m` after the window: about 1 h 15 m after a builder stops. It
-      # resolves at the first evaluation after a pass finishes or the covered block moves, with no window to empty. A series
-      # younger than the window is judged on the samples it has, which the three conditions make safe: its covered block
-      # moves or its passes count within minutes. Limits: `index --idle` above about 4,500 s (the window and the 15 minutes)
-      # pages a healthy builder, since it makes one pass in that time (compose and helm use 60 s); a builder that stops for
-      # less than the window is not seen; a hang while no segment is sealed is not seen until one is. The series is the
-      # process that builds, the only one there is.
+      # A builder whose process is up and that makes no pass moves nothing IndexerDown reads, and is one of three things.
+      # A pass that hangs, or its thread gone: no counter moves and the log says nothing. A standing builder waiting for a
+      # log the writer never opens (helm's sidecar `--log` against the indexer's `DATA__DIR`, or a mistyped path): it makes
+      # no pass and counts no failure, and its one line, the `info` `the index builder is waiting for the writer to open
+      # the log`, names the `--log`, which must be the indexer's DATA__DIR plus `/log`. A builder whose every pass fails:
+      # it counts no pass, its failures page IndexFailing with the right words (the log says why), and so this rule
+      # leaves it to that one, with `unless` an `index_failures_total` increase in the hour, matched on `job` and
+      # `instance`, the builder's own series in compose (one job, two instances) and in helm (one Service). The first two
+      # are this rule's. The cost of the exception: a builder whose passes fail until it hangs pages 1 h 15 m after its
+      # last failure, not after its last pass. A healthy builder finishes a pass every minute (`index --idle`, 60 s). A
+      # rebuild (a builder version change, or `log/index` removed: docs/operations.md section 17) finishes none for as long
+      # as it takes, but both of its passes move the covered block: the event pass after each range it indexes (a segment,
+      # 1,000 blocks, a fraction of a second), the inexact pass, which takes about an hour for each million sealed blocks,
+      # by indexing the segments sealed meanwhile between its batches (about one every 17 minutes of a live chain). So the
+      # rule needs all three: no pass finished (`increase[1h] == 0`), the covered block not moved (`changes[1h] == 0`),
+      # and segments being sealed (`log_segments_sealed_total` rising in the hour, from the indexer, matched by `job`, which
+      # both deployments share), so that a chain halt or a parked indexer, where a rebuild's replay has nothing to catch
+      # up, does not page. A rebuild never fires it while the log is written, and a pass that hangs does, in a rebuild
+      # too. `for: 15m` after the window: about 1 h 15 m after a builder stops. It resolves at the first evaluation after
+      # a pass finishes, the covered block moves or a pass fails, with no window to empty. A series younger than the
+      # window is judged on the samples it has: a hang or a wait from the start of the process pages about 16 minutes
+      # after its first scrape, not after an hour, and a healthy, rebuilding or failing one does not, since its covered
+      # block moves, it counts a pass or it counts a failure within minutes. Limits: `index --idle` above about 4,500 s
+      # (the window and the 15 minutes) pages a healthy builder, since it makes one pass in that time (compose and helm use
+      # 60 s); a builder that stops for less than the window is not seen; a hang while no segment is sealed is not seen
+      # until one is; an event pass over a backfill below the index's coverage moves no gauge (the covered block stays the
+      # live end), so one that runs over an hour, about 10 million blocks, pages with nothing wrong (the shipped stacks
+      # run the builder beside `backfill`, so each pass is short; it takes a builder down for days of one). The series is
+      # the process that builds, the only one there is.
       - alert: IndexStalled
-        expr: increase(shred_indexer_index_passes_total[1h]) == 0 and changes(shred_indexer_index_covered_block[1h]) == 0 and on(job) increase(shred_indexer_log_segments_sealed_total[1h]) > 0
+        expr: increase(shred_indexer_index_passes_total[1h]) == 0 and changes(shred_indexer_index_covered_block[1h]) == 0 and on(job) increase(shred_indexer_log_segments_sealed_total[1h]) > 0 unless on(job, instance) increase(shred_indexer_index_failures_total[1h]) > 0
         for: 15m
         annotations:
-          summary: "The index builder has finished no pass and covered no new block for an hour while segments were being sealed, with its process up: it is hung or its thread is gone (both passes of a rebuild cover new blocks as they go, so a long rebuild is not this). Take a stack of the `index` container (or of the indexer with INDEX__ENABLED=true), then restart it: the index is derived, and the next start resumes what is missing. docs/operations.md section 10."
+          summary: "The index builder has finished no pass and covered no new block for an hour while segments were being sealed, with its process up, and no pass failed in that hour (a builder whose passes fail is IndexFailing's: the log says why). A long rebuild is not this: both its passes cover new blocks as they go. Either the builder is hung or its thread is gone (nothing is in the log: take a stack of the `index` container, or of the indexer with INDEX__ENABLED=true, then restart it: the index is derived, and the next start resumes what is missing), or it is waiting for a log the writer never opens: the `info` line `the index builder is waiting for the writer to open the log` names its `--log`, which must be the indexer's DATA__DIR plus `/log` (a restart repeats the wait). docs/operations.md section 10."
       # The history port answers `503 starting` until the service has opened the log: once the writer has opened it
       # (after the start's import, under four minutes on the public endpoint) and the `index` process has made the
       # store, which it does at its first pass after that (within its `--idle`, 60 s). The open itself took 0.9 s in the

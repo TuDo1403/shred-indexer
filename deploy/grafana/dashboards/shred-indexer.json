@@ -1120,7 +1120,7 @@
    "type": "timeseries",
    "title": "Index passes (rate)",
    "id": 33,
-   "description": "Passes the builder finished, from the process that builds: the `index` process's endpoint, or the indexer's with INDEX__ENABLED=true. At 0 for long: the builder is stopped, or in a rebuild's long pass (the covered block beside it says which); a healthy builder is about one pass a minute. IndexStalled fires when no pass finishes and the covered block does not move for an hour while segments are sealed. One series: the process that builds.",
+   "description": "Passes the builder finished, from the process that builds: the `index` process's endpoint, or the indexer's with INDEX__ENABLED=true. At 0 for long: the builder is stopped, or in a rebuild's long pass (the covered block beside it says which); a healthy builder is about one pass a minute. IndexStalled fires when no pass finishes or fails and the covered block does not move for an hour while segments are sealed (a builder whose passes fail is IndexFailing's). One series: the process that builds.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -1153,7 +1153,7 @@
    "type": "timeseries",
    "title": "Index covered block against the next sealed block",
    "id": 34,
-   "description": "The highest block the account index covers; far behind the sealed block for long: the builder is behind or stopped (a rebuild takes as long as its log: its event pass moves this line after each segment it indexes, its inexact pass, about an hour for each million blocks, as segments are sealed meanwhile). IndexStalled fires when it does not move and no pass finishes for an hour while segments are sealed.",
+   "description": "The highest block the account index covers; far behind the sealed block for long: the builder is behind or stopped (a rebuild takes as long as its log: its event pass moves this line after each segment it indexes, its inexact pass, about an hour for each million blocks, as segments are sealed meanwhile). IndexStalled fires when it does not move and no pass finishes or fails for an hour while segments are sealed.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

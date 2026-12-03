@@ -154,8 +154,8 @@ pub struct Index {
     /// The block of the anchor whose registry the builder has read into `addr` through this handle, or
     /// `u64::MAX` for none: a pass that finds the same newest anchor does not read the snapshot again.
     seeded: AtomicU64,
-    /// The anchors whose ranges the inexact pass has said it sets aside through this handle: a service passes
-    /// every minute on one handle, and says each once.
+    /// The anchors whose ranges the builder has said it sets aside through this handle (the seed for the newest
+    /// anchor, the inexact pass for any): a service passes every minute on one handle, and says each once.
     aside: Mutex<BTreeSet<u64>>,
 }
 

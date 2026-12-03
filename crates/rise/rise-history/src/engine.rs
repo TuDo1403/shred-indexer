@@ -26,7 +26,8 @@ const CACHE: usize = 8;
 struct Stale;
 
 /// The header at the front of `source`, from its first [`rise_store::HEADER_PREFIX`] bytes alone; `None` if it has
-/// none, or the read failed, which loses nothing: what reads the rest says why.
+/// none, or the read failed, which loses nothing: a caller that reads the rest of the file says why it cannot be read,
+/// and the fill rewrites a snapshot whose header it cannot read ([`History::snapshot_is_current`]).
 fn header_of(source: impl Read) -> Option<rise_store::Header> {
     let mut prefix = Vec::new();
     source
@@ -68,7 +69,9 @@ fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
 /// The refusal of the anchor of block `anchor` in `dir` when its header says another reducer wrote it, which no read
 /// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
 /// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
-/// decision of every walker of the state ranges, the start of a state, the API's listing and the index builder's seed.
+/// decision, asked by every reader that must treat such a range alike: the start of a state and the fills (through
+/// [`History`]), the API's listing and the audit's (through [`History::held_and_set_aside`]), the index builder's seed
+/// and `risex-audit index check`.
 pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     refused_by_header::<D>(dir, anchor).filter(|error| error.other_reducer().is_some())
 }
@@ -168,7 +171,9 @@ impl<D: Dapp> History<D> {
         }
     }
 
-    /// The ranges that have state, given what the log holds.
+    /// The ranges the log gives, given what it holds, whatever their anchors: one whose anchor another reducer wrote is
+    /// among them, and a start or a query in it is refused. A lister of the ranges that have state asks
+    /// [`Self::held_and_set_aside`].
     ///
     /// Only segments labelled with a contracts version the reducer reduces carry state: a range ends at
     /// the block before a segment of another label, and an anchor inside one starts no range (unless the block

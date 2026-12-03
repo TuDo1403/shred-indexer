@@ -351,9 +351,9 @@ pub fn locate<D: Dapp>(
         .as_ref()
         .is_some_and(|(header, _)| reached.as_ref().is_none_or(|at| header.block >= at.block));
     let start = if own_wins && let Some((header, state)) = held {
-        // Registered only when the log was listed and no range holds the block: a log that could not be listed may hold
-        // a range that does, and an anchor made inside one cuts it. The run goes on from the snapshot, and the blocks it
-        // writes have no state range until a start that lists the log registers one.
+        // Registered only when the log was listed and no range holds the block: a log that could not be listed may
+        // hold a range that does, and an anchor made inside one cuts it. The run goes on from the snapshot, and the
+        // blocks it writes have no state range until a start that lists the log registers one.
         if let (Some(log), Some(path)) = (log, own)
             && listed
             && !in_a_range(header.block)

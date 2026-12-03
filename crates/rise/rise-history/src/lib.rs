@@ -36,8 +36,8 @@ pub use fill::{CheckVerdict, FillReport};
 /// Blocks between the history snapshots of a log directory unless the caller says otherwise.
 pub const DEFAULT_HISTORY_EVERY: u64 = 3_600;
 
-/// What every walker of the state ranges says of a range whose anchor another reducer wrote, which they set aside:
-/// one text, for an operator to look for (`docs/operations.md`, section 17).
+/// What the builders over the state ranges (the index builder, the fills) say of a range whose anchor another reducer
+/// wrote, which they set aside: one text, for an operator to look for.
 pub const SET_ASIDE: &str = "the range of this anchor is set aside: another reducer wrote it, so nothing is built in \
                              the range until its state is imported again at the same block";
 
@@ -116,7 +116,7 @@ pub enum HistoryError {
         /// What is wrong with it, when the store did not say: the header names another block, or the block has a
         /// different anchor. Empty when `store` has it.
         why: String,
-        /// The store's refusal, when the file was read and the store refused it: what tells another reducer's
+        /// The store's refusal, from the file read whole or from its header alone: what tells another reducer's
         /// anchor from a damaged one ([`HistoryError::other_reducer`]).
         store: Option<StoreError>,
     },

@@ -122,10 +122,11 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 inherits the release settings, and compiles `risex-audit` only as a test harness. It also runs
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh`,
 `scripts/check-file-length.sh`, `scripts/check-metrics.sh` (the dashboard and the alert rules name only metrics the
-service exposes), `scripts/check-alerts.sh` (the rules parse and `deploy/prometheus/alerts.test.yml` passes, with the
-promtool of the image compose pins: it pulls it) and `scripts/check-layers.sh` (the engine knows no dapp and no
-plugin, a plugin does not know the engine). On a pull request it also runs `scripts/check-loc.sh`: source lines may not
-rise against the merge base unless a commit states `Lines-Added: <n> <reason>`; `scripts/check-move.sh` when a commit
+service exposes), `scripts/check-alerts.sh` (the rules and the Prometheus config that loads them parse, and
+`deploy/prometheus/alerts.test.yml` passes, with the promtool of the image compose pins: it pulls it) and
+`scripts/check-layers.sh` (the engine knows no dapp and no plugin, a plugin does not know the engine). On a pull
+request it also runs `scripts/check-loc.sh`: source lines may not rise against the merge base unless a commit states
+`Lines-Added: <n> <reason>`; `scripts/check-move.sh` when a commit
 says `Move: yes`; and the speed gate (`crates/dev/risex-gate`, `scripts/check-gate.sh`, `docs/benchmarking.md`), which counts
 instructions and allocations against the merge base. The documentation builds with warnings as errors. Every check script has
 a `--self-test`.

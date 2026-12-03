@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when the alert rules do not parse or their unit tests do not pass.
+# Fails when the alert rules or the config that loads them do not parse, or the rules' unit tests do not pass.
 #
 #   scripts/check-alerts.sh               check and test deploy/prometheus/alerts.yml, and check its prometheus.yml
 #   scripts/check-alerts.sh --self-test   the script's own cases, on a throwaway tree
@@ -45,7 +45,7 @@ strip_annotations() {
     '
 }
 
-# Checks the tree at $1: both promtool runs always happen, so one failure does not hide the other.
+# Checks the tree at $1: all three promtool runs always happen, so one failure does not hide another.
 check() {
     local root=$1 dir tmp status=0 pinned
     dir=$root/deploy/prometheus
@@ -72,7 +72,7 @@ check() {
     chmod -R a+rX "$tmp"
     promtool "$tmp" test rules /w/alerts.test.yml || { echo "check-alerts: promtool test rules failed" >&2; status=1; }
 
-    [[ $status -eq 0 ]] && echo "check-alerts: the rules parse and every scenario passes ($pinned)"
+    [[ $status -eq 0 ]] && echo "check-alerts: the rules and their config parse and every scenario passes ($pinned)"
     return "$status"
 }
 

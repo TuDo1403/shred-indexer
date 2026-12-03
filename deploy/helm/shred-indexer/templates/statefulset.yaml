@@ -115,7 +115,7 @@ spec:
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
         imagePullPolicy: {{ include "image_pull_policy" . }}
         args: ["index", "--log", "{{ include "data_dir" . }}/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
-        # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
+        # Its counters (shred_indexer_index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
         ports:
         - containerPort: {{ include "index_metrics_port" . }}
           name: {{ include "index_metrics_port_name" . }}

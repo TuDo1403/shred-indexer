@@ -12,7 +12,7 @@ headless Service with the metrics port, the history port and the `index` contain
 and `indexSidecar.metricsPort`), a ServiceMonitor on the metrics port and the `index` container's (path and interval
 from `serviceMonitor.endpoint`), and a second container, `index`, that builds the account index on the same volume
 (`INDEX__ENABLED` is off by default: the in-process builder was not shown to leave the live loop alone). The `index`
-container serves its own counters (`index_*`, which `IndexFailing` and `IndexStalled` read) on
+container serves its own counters (`shred_indexer_index_*`, which `IndexFailing` and `IndexStalled` read) on
 `indexSidecar.metricsPort`; the indexer publishes none while it is the container that builds. The port is the values
 file's alone: the templates have no default for it, and with the sidecar on `helm template` fails with a message when a
 values file leaves it out.

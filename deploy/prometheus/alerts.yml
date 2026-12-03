@@ -138,7 +138,7 @@ groups:
       # minutes of that), are the limits.
       # Where the counter moves: in the builder's own process. Compose and helm run it as the `index` process
       # (INDEX__ENABLED false), whose endpoint (`index --metrics`, port 9091) Prometheus scrapes beside the indexer's; the
-      # indexer publishes no index_* there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so
+      # indexer publishes no index series there. With INDEX__ENABLED=true it is the indexer's. The expression names no job, so
       # it reads the one series there is: the process that builds (there is never both).
       - alert: IndexFailing
         expr: increase(shred_indexer_index_failures_total[2h]) >= 2
@@ -152,7 +152,7 @@ groups:
       # `info` `the index builder is waiting for the writer to open the log`, names the `--log`, which must be the
       # indexer's DATA__DIR plus `/log`. A builder whose every pass fails:
       # it counts no pass, its failures page IndexFailing with the right words (the log says why), and so this rule
-      # leaves it to that one, with `unless` an `index_failures_total` increase in the hour, matched on `job` and
+      # leaves it to that one, with `unless` a `shred_indexer_index_failures_total` increase in the hour, matched on `job` and
       # `instance`, the builder's own series in compose (one job, two instances) and in helm (one Service). The first two
       # are this rule's. The cost of the exception: a builder whose passes fail until it hangs pages 1 h 15 m after its
       # last failure, not after its last pass. A healthy builder finishes a pass every minute (`index --idle`, 60 s). A

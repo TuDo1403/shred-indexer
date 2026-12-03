@@ -103,11 +103,17 @@ what differs; `backfill --replay` and the other `risex-audit` readers of a snaps
 config that changes the tracked list (a token added or removed, a contract moved; not a decimals-only change) also makes the
 writer refuse `log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
 
-An import starts from the state it imported or fails. When the log reaches a block past the import's (the node it read is behind
-the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming both
-blocks and saying the node is behind the log, and `run --import` fails with it. `state.snap` is as it was, and a state refused is
+An import starts from the state it imported or fails. When the log's last state block is past the import's (the node it read is
+behind the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming
+both blocks and saying the node is behind the log, and `run --import` fails with it. `state.snap` is as it was, and a state refused is
 already kept as above. Start again against a node that has caught up: the start finds the same refused state, keeps no second
-copy under the same name, and imports.
+copy under the same name, and imports. A re-import after a stop (`RECOVERY__REIMPORT=true`) is counted in `recovery.json` before its
+import begins, so one a lagging node refuses spends one of the `RECOVERY__REIMPORTS_PER_DAY`: start again once the node has caught
+up, with that setting raised for the start if the budget is spent, or when the oldest unit is 24 hours old. The import is an anchor
+of the log: the start that follows registers it when it is past the log's last block, and the import registers it itself when it is
+at that block (inside the last range, whose anchor is the old config's, which would run on through the run's blocks). A block that
+already has an anchor, another reducer's say, is not written over: the import fails saying so, `state.snap` holds the import, and the
+anchor is moved aside with `serve` stopped (section 17) before the next start.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the

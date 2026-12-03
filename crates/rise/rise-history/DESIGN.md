@@ -10,8 +10,7 @@ delete an anchor, or start a thread (the cache is behind a `Mutex`). `risex-dapp
 | File | Responsibility |
 |---|---|
 | `src/apply.rs` | `apply_block_with`, `apply_block`: the one order a block is applied in, shared by `shadow`, the engine and start-up |
-| `src/coverage.rs` | `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange` |
-| `src/files.rs` | `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock`; `anchor_path`, `anchor_blocks`, `snapshot_path`, `snapshot_blocks` and the parse of an anchor's name: the one place an anchor's or a snapshot's file name is built or read, for this crate and its callers |
+| `src/coverage.rs`, `src/files.rs` | `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange`; `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock`; `anchor_path`, `anchor_blocks`, `snapshot_path`, `snapshot_blocks` and the parse of an anchor's name: the one place an anchor's or a snapshot's file name is built or read, for this crate and its callers |
 | `src/engine.rs`, `src/fill.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `held_and_set_aside`, `state_at`, `last_state_block`, `latest`; `fill.rs`: `fill_snapshots`, `fill_snapshots_with`, `CheckVerdict`, `FillReport` |
 
 Beside the log: `anchors/<block>.snap` (imported from the chain, or a run's own start snapshot that no state range held,
@@ -34,7 +33,8 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
   names (or the anchor) to the range's end, calling `check` after every block, writing its own snapshot at every multiple it
   passes (over one of unknown origin) and moving the marker. A reducer error or a failed check records a stop and writes nothing
   at or past it; the fill goes on to the next range, and past one whose anchor another reducer wrote (a warning; damage is
-  returned after the rest, with the stops in a checked fill's error). `Abort` (a check that could not be made) ends the fill with an error carrying the stops so far, and records nothing.
+  returned after the rest, with the stops in a checked fill's error). `Abort` (a check that could not be made) ends the fill
+  with an error carrying the stops so far, and records nothing.
 
 ## Invariants
 
@@ -50,10 +50,10 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 
 ## Decisions and limits
 
-- **Anchors exist because events are changes and need a starting value**, and are kept for good; derived snapshots
-  are valid for the build that wrote them and rebuilt when it changes (no migration). A release (the crate version
-  leads the string) makes them all stale and queries replay from the anchor until a fill. Anchors are read across crate versions and
-  not revisions (that would serve old state after a change of the reducer's meaning): another revision's range has no state (`held_and_set_aside`).
+- **Anchors exist because events are changes and need a starting value**, and are kept for good; derived snapshots are valid for
+  the build that wrote them and rebuilt when it changes (no migration). A release (the crate version leads the string) makes
+  them all stale and queries replay from the anchor until a fill. Anchors are read across crate versions and not revisions (that
+  would serve old state after a change of the reducer's meaning): another revision's range has no state (`held_and_set_aside`).
 - **A reducer error in a fill records a stop** (the range claimed state it does not have) and does not end the fill
   (`docs/audit/2026-11-backfill.md`, section 11). A short replay costs a segment's decompression, 75 to 80 ms.
 - `History` sees the log, anchors and stops as they were at `open`. A kill between a block's push and the caller's

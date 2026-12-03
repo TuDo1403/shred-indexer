@@ -267,14 +267,14 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 fn the_builder_indexes_a_segment_sealed_while_serving() {
     let dir = tempfile::tempdir().unwrap();
     let service = Arc::new(Service::default());
-    assert!(!service.figures().index_builds);
+    assert!(!service.figures().index_runs);
     let builder = spawn_builder(
         dir.path().to_owned(),
         Duration::from_millis(20),
         Arc::clone(&service),
     )
     .unwrap();
-    assert!(service.figures().index_builds, "its figures are published");
+    assert!(service.figures().index_runs, "its figures are published");
     // Nothing to index yet, and nothing created: the data directory is still empty to a start.
     std::thread::sleep(Duration::from_millis(100));
     assert!(!dir.path().join(INDEX_DIR).exists());

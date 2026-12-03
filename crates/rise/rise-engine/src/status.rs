@@ -213,7 +213,7 @@ pub struct ServiceFigures {
     /// Imports this process made after a stop on a cause.
     pub reimports: u64,
     /// Whether an index builder runs in this process: the `index_*` figures are published only if it does.
-    pub index_builds: bool,
+    pub index_runs: bool,
     /// Passes the index builder finished, and passes that failed.
     pub index_passes: u64,
     /// See [`ServiceFigures::index_passes`].

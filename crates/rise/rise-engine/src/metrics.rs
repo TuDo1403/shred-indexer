@@ -411,7 +411,7 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
             s.history_refresh_failures,
         );
     }
-    if s.index_builds {
+    if s.index_runs {
         index(m, s);
     }
 }

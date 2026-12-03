@@ -107,7 +107,7 @@ const FAMILIES: &[(&str, &str)] = &[
 /// A process with what not every one has: an index builder, and a history service that waits to open what it reads.
 fn with_both() -> ServiceFigures {
     ServiceFigures {
-        index_builds: true,
+        index_runs: true,
         history_serving: Some(0),
         ..ServiceFigures::default()
     }

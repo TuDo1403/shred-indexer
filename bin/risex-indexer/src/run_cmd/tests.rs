@@ -165,6 +165,23 @@ fn run_and_serve_default_the_feed_full_set_to_the_one_constant() {
     );
 }
 
+/// An address in use ends `run`'s start naming the flag and the address, as `serve`'s and `index`'s say theirs
+/// (`serve_metrics` owns the words): `binding --metrics <addr>`.
+#[test]
+fn a_metrics_address_in_use_ends_the_start_naming_the_flag_and_the_address() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap();
+    let stats = Arc::new(StreamStats::default());
+    let Err(error) = start_metrics(Some(addr), &stats, HealthLimits::default()) else {
+        panic!("the address is taken, and the start went on")
+    };
+    let said = format!("{error:#}");
+    assert!(
+        said.starts_with(&format!("binding --metrics {addr}")),
+        "{said}"
+    );
+}
+
 /// A replay runs the monitor as a run with no flags does (`plugins::for_replay`): the shards and the wake filter
 /// `run`'s flags default to are the figures the replay reads from their owners.
 #[test]

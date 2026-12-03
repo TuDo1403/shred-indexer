@@ -120,6 +120,29 @@ mod tests {
         assert!(!log.exists());
     }
 
+    /// An address in use ends `index`'s start naming the flag and the address, as `serve`'s and `run`'s say theirs
+    /// (`serve_metrics` owns the words): `binding --metrics <addr>`. Nothing is built.
+    #[tokio::test]
+    async fn a_metrics_address_in_use_ends_the_start_naming_the_flag_and_the_address() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let log = parent.path().join("nowhere");
+        let words = format!(
+            "shred-indexer index --log {} --metrics {addr}",
+            log.display()
+        );
+        let Command::Index(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not an index")
+        };
+        let said = format!("{:#}", super::index(args).await.unwrap_err());
+        assert!(
+            said.starts_with(&format!("binding --metrics {addr}")),
+            "{said}"
+        );
+        assert!(!log.exists());
+    }
+
     /// A log of one sealed segment, blocks 101 to 110, and an anchor at block 100 that `anchor` writes.
     fn log_with_anchor(anchor: impl FnOnce(&std::path::Path)) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

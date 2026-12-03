@@ -223,6 +223,12 @@ where
     result
 }
 
+/// The longest wait a setting may name, in seconds: a day (`index --idle`, `api --refresh-secs`). A builder that
+/// leaves a day between passes is no builder anyone runs, and the defaults are a minute and 2 s. It is input
+/// validation: `wait` refuses by itself an idle that ends past the clock's range (`u64::MAX` seconds does; where the
+/// range ends is the platform's) as its own error, so this bound is not what keeps the process from a panic.
+pub const LONGEST_IDLE: u64 = 86_400;
+
 /// Sleeps `idle`, in slices short enough to see `stop`, which it returns at once when it is set. An `idle` that ends
 /// past what the clock can count is an error, where `Instant + Duration` would panic, even when `stop` is set: the
 /// deadline is computed first. This owns its limit, and a bound on the setting that gives `idle` is input validation.

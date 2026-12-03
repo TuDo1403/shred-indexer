@@ -575,6 +575,18 @@ fn a_refresh_period_of_zero_is_refused() {
     zero_is_refused("--refresh-secs");
 }
 
+/// `--refresh-secs` runs from 1 to 86,400 (a day), as `index --idle` does: past it the refresher's wait would end
+/// beyond what the clock counts, and it would never reopen anything.
+#[test]
+fn a_refresh_period_past_a_day_is_refused() {
+    let parse = |secs: &str| ApiArgs::try_parse_from(["api", "--log", "x", "--refresh-secs", secs]);
+    for refused in ["86401", "18446744073709551615"] {
+        let kind = parse(refused).unwrap_err().kind();
+        assert_eq!(kind, clap::error::ErrorKind::ValueValidation, "{refused}");
+    }
+    assert!(parse("86400").is_ok());
+}
+
 #[test]
 fn a_connection_cap_of_zero_is_refused() {
     zero_is_refused("--max-connections");

@@ -16,15 +16,9 @@ use rise_engine::{
     serve::serve_index_on_thread,
     service::{Service, counted},
 };
-use risex_indexer::builder::passes;
+use risex_indexer::builder::{LONGEST_IDLE, passes};
 
 use crate::{emit_report, signals};
-
-/// The longest `--idle`, in seconds: a day. A builder that leaves a day between passes is no builder anyone runs, and
-/// the default is a minute. It is input validation: `wait` refuses by itself an idle that ends past the clock's range
-/// (`u64::MAX` seconds does; where the range ends is the platform's) as its own error, so this bound is not what keeps
-/// the process from a panic.
-const LONGEST_IDLE: u64 = 86_400;
 
 #[derive(Debug, Args)]
 pub(crate) struct IndexArgs {

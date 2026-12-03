@@ -21,7 +21,7 @@ services:
       DATA__DIR: /data
       # The feed's ring: memory, shared with the watch service (docs/operations.md section 15). Its directory is the
       # `feed:/feed` mounts' and its path the watch service's `--feed` below: a path that differs makes the watch exit 1
-      # and restart.
+      # and restart. This lists the copies in `deploy/`: docs/operations.md section 15 gives the path in prose too.
       FEED__PATH: /feed/updates.ring
       FEED__SIZE_MB: ${RISEX_FEED_SIZE_MB:-64}
       # The builder is the `index` service below, a process of its own (docs/operations.md section 2).

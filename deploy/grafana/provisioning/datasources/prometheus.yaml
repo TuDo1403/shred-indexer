@@ -1,8 +1,11 @@
 apiVersion: 1
 datasources:
   - name: Prometheus
+    # The datasource uid every panel of grafana/dashboards/shred-indexer.json names: with another, they show no data.
     uid: prometheus
     type: prometheus
     access: proxy
+    # The name of the `prometheus` service in deploy/compose.yaml and the port it listens on (its published port is the
+    # same number): a service renamed or a port moved there leaves Grafana with no datasource that answers.
     url: http://prometheus:9090
     isDefault: true

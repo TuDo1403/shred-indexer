@@ -231,6 +231,55 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
     assert!(report.snapshot_bytes > 0);
 }
 
+/// A log that outlived a state-revision release has a range whose anchor another reducer wrote: this build has no state
+/// there. `status` lists it apart, and not among the ranges that have state.
+#[test]
+fn status_lists_a_range_set_aside_apart_from_the_ranges_that_have_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = rise_log::Meta {
+        chain_id: 4153,
+        contracts: risex_dapp::history::LABELS[0].into(),
+        tracked: Vec::new(),
+    };
+    let blocks = |from: u64, to: u64| -> Vec<_> {
+        (from..=to)
+            .map(|number| rise_log::LoggedBlock {
+                number,
+                hash: B256::repeat_byte(number as u8),
+                timestamp: 1_000 + number,
+                txs: Vec::new(),
+            })
+            .collect()
+    };
+    rise_log::write_segment(dir.path(), &meta, &blocks(101, 110), 3).unwrap();
+    rise_log::write_segment(dir.path(), &meta, &blocks(201, 210), 3).unwrap();
+    let ours = risex_state::reducer_version();
+    for (block, reducer) in [
+        (100, "0.0.1+contracts-v0.1.30+state-3"),
+        (200, ours.as_str()),
+    ] {
+        let path = rise_history::anchor_path(dir.path(), block);
+        let hash = B256::repeat_byte(block as u8);
+        rise_store::write(&path, reducer, 4153, block, hash, 1_000, &0u64).unwrap();
+    }
+    let report = status(&StatusArgs {
+        log: dir.path().into(),
+    })
+    .unwrap();
+    let said = serde_json::to_value(&report).unwrap();
+    assert_eq!(said["anchors"], json!([100, 200]), "{said}");
+    assert_eq!(
+        said["state_ranges"],
+        json!([{"anchor": 200, "last": 210}]),
+        "{said}"
+    );
+    assert_eq!(
+        said["set_aside_ranges"],
+        json!([{"anchor": 100, "last": 110}]),
+        "{said}"
+    );
+}
+
 /// `anchor` and `snapshots` write files the live run writes: with its lock held they are refused, and write nothing.
 #[test]
 fn history_writers_are_refused_while_the_live_run_holds_the_directory() {

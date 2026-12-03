@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
-use rise_history::{Coverage, Stop, snapshot_blocks, snapshot_path};
+use rise_history::{Coverage, StateRange, Stop, snapshot_blocks, snapshot_path};
 use rise_log::Reader;
 use risex_dapp::Risex;
 use serde::Serialize;
@@ -19,8 +19,8 @@ pub enum HistoryCommand {
     Snapshots(SnapshotsArgs),
     /// Write the state at a block, or after a transaction of it, as a snapshot that `diff-snapshots` reads.
     StateAt(StateAtArgs),
-    /// Print the anchors, the stops, the state ranges, what the log holds and its gaps, and the history
-    /// snapshots.
+    /// Print the anchors, the stops, the state ranges and the ranges set aside (another reducer wrote their
+    /// anchors), what the log holds and its gaps, and the history snapshots.
     Status(StatusArgs),
 }
 
@@ -169,8 +169,11 @@ pub struct StatusReport {
     pub anchors: Vec<u64>,
     /// Where state stopped.
     pub stops: Vec<Stop>,
-    /// The ranges that have state.
+    /// The ranges that have state for this build.
     pub state_ranges: Vec<RangeRow>,
+    /// The ranges whose anchors another reducer wrote: this build has no state in them, and sets them aside
+    /// ([`rise_history::SET_ASIDE`]).
+    pub set_aside_ranges: Vec<RangeRow>,
     /// Inclusive ranges the log holds.
     pub log_coverage: Vec<(u64, u64)>,
     /// Ranges missing between the first and the last block the log holds.
@@ -185,8 +188,19 @@ pub struct StatusReport {
 pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
     // A mistyped path is no log, not an empty one: `Reader::open` lists nothing for a directory it does not find.
     rise_log::require_log(&args.log)?;
-    let log_coverage = Reader::open(&args.log)?.coverage();
+    let reader = Reader::open(&args.log)?;
+    let log_coverage = reader.coverage();
     let coverage = Coverage::load(&args.log)?;
+    let (held, set_aside) = risex_dapp::history::open_with(&args.log, reader)?.held_and_set_aside();
+    let rows = |ranges: Vec<StateRange>| -> Vec<RangeRow> {
+        ranges
+            .into_iter()
+            .map(|r| RangeRow {
+                anchor: r.anchor,
+                last: r.last,
+            })
+            .collect()
+    };
     let blocks = snapshot_blocks(&args.log);
     let snapshot_bytes = blocks
         .iter()
@@ -195,14 +209,8 @@ pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
     Ok(StatusReport {
         anchors: coverage.anchors().to_vec(),
         stops: coverage.stops().to_vec(),
-        state_ranges: coverage
-            .state_ranges(&log_coverage)
-            .into_iter()
-            .map(|r| RangeRow {
-                anchor: r.anchor,
-                last: r.last,
-            })
-            .collect(),
+        state_ranges: rows(held),
+        set_aside_ranges: rows(set_aside),
         log_gaps: crate::log::gaps(&log_coverage),
         log_coverage,
         snapshots: blocks.len() as u64,

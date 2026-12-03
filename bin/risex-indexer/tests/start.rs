@@ -1227,3 +1227,31 @@ fn an_io_error_of_the_import_s_anchor_gives_no_advice_about_a_file() {
     );
     assert!(!message.contains("move the file"), "{message}");
 }
+
+/// An anchor of another reducer at the snapshot's own block refuses a snapshot of the same config: the refusal says it
+/// lies in that anchor's range, and says no config changed.
+#[test]
+fn a_snapshot_at_the_block_of_another_reducers_anchor_is_refused_without_a_word_of_after() {
+    let log = history();
+    let b = block(120);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    let anchor = log.path().join("anchors").join("120.snap");
+    rise_store::write(&anchor, other, 4153, 120, b.hash, b.timestamp, &state()).unwrap();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 120, &state());
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    assert!(found.is_none());
+    let Some(Unusable::Config {
+        own: true,
+        block: 120,
+        why,
+    }) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    assert!(
+        why.contains(other) && why.contains("anchor at block 120"),
+        "{why}"
+    );
+    assert!(!why.contains("after the anchor"), "{why}");
+}

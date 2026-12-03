@@ -67,9 +67,10 @@ pub enum Unusable {
         expected: String,
     },
     /// It was imported under another config than the one this run has. Or, for an own snapshot inside a state range of
-    /// the log, the anchor of that range was imported under another config or written by another reducer: the snapshot
-    /// is refused though it is this config's, `why` says which, and `serve` keeps it as `config-changed-<block>` all
-    /// the same (the config changed since the log was recorded).
+    /// the log, the anchor that starts that range was imported under another config or written by another reducer (at
+    /// the snapshot's own block, say): the snapshot is refused for the range it lies in, though it may be this
+    /// config's, and `why` says which anchor and why. `serve` keeps such a file as `config-changed-<block>` as it
+    /// keeps any file refused by the config check: the name labels the check that refused it, not a change of config.
     Config {
         /// Whether it is the indexer's own snapshot; otherwise it is the state the log gives.
         own: bool,
@@ -173,7 +174,7 @@ pub type Located<S> = (Option<Start<S>>, Option<Unusable>);
 /// `why` as the refusal of a state by the app's check, said once where it is made.
 fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
     let refused = Unusable::Config { own, block, why };
-    warn!(own, block, %refused, "a state cannot be used under this run's config");
+    warn!(own, block, %refused, "a state cannot be started from under this run's config and log");
     refused
 }
 
@@ -255,9 +256,9 @@ fn offer_to_history<D: Dapp>(
         }
     };
     let why = format!(
-        "its block {} is inside the log's blocks after the anchor at block {}, which cannot be used ({reason}); the \
-         log reaches block {reach}, and its blocks up to there were recorded under that anchor, so they are not \
-         replayed over this state",
+        "its block {} lies in the range of the log that starts at the anchor at block {}, which cannot be used \
+         ({reason}); the log reaches block {reach}, and its blocks up to there were recorded under that anchor, so \
+         they are not replayed over this state",
         header.block, range.anchor
     );
     Err(refused_by_config(true, header.block, why))

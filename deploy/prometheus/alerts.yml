@@ -6,10 +6,12 @@
 # Every rule has a scenario in alerts.test.yml, beside this file, which scripts/check-alerts.sh runs in CI: the rule
 # fires at the evaluation its `for:` and its window give and not one before, and stops at the first evaluation after its
 # cause is gone or its window empties of it, so a window, a `for:`, a threshold or a clause changed without its scenario
-# fails there. What is pinned is the expression: the words of a `summary` are read, not tested. IndexerDown,
-# PendingThreadStuck, NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog,
-# SealedFetchErrors, EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and
-# MarketWithoutMark state no timing beyond their `for:`: their scenarios pin that, their thresholds and their clauses.
+# fails there. The scenarios evaluate every minute (compose's Prometheus every 15 s), so a change of a minute or more is
+# seen and a finer one is not: it moves a page by under a minute. What is pinned is the expression: the words of a
+# `summary` are read, not tested. IndexerDown, PendingThreadStuck, NoShredWhileBlocksSeal, SealedSideStalled,
+# RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors, EventLogFailed, MonitorDead,
+# PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing beyond their `for:`: their
+# scenarios pin that, their thresholds and their clauses.
 #
 # The edges the scenarios pin are those of the Prometheus that deploy/compose.yaml pins, whose image check-alerts.sh
 # reads from there. Another version can differ by one sample at an edge (from 3.0 a range selector leaves out the sample

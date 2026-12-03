@@ -699,7 +699,7 @@
    "type": "timeseries",
    "title": "Index failures",
    "id": 30,
-   "description": "",
+   "description": "IndexFailing fires on two within 2 h, held for 15 minutes. One series for each process that reports: the `index` process's, where the builder runs in compose and helm, and the indexer's, which is 0 there.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -720,7 +720,7 @@
     {
      "refId": "A",
      "expr": "increase(shred_indexer_index_failures_total[2h])",
-     "legendFormat": "last 2 hours",
+     "legendFormat": "last 2 hours {{instance}}",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -1120,7 +1120,7 @@
    "type": "timeseries",
    "title": "Index passes (rate)",
    "id": 33,
-   "description": "Passes the builder finished, from the process that builds: the `index` process's endpoint, or the indexer's with INDEX__ENABLED=true. A flat line while sealed blocks arrive: the builder is stopped. Each process is a series (`instance`): the indexer's is 0 where the `index` process builds.",
+   "description": "Passes the builder finished, from the process that builds: the `index` process's endpoint, or the indexer's with INDEX__ENABLED=true. At 0 for long: the builder is stopped, or in a rebuild's long inexact pass (the covered block beside it says which); a healthy builder is about one pass a minute. Each process is a series (`instance`): the indexer's is 0 where the `index` process builds.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

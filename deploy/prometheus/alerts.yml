@@ -3,8 +3,13 @@
 # docs/operations.md lists per rule. ReimportedAfterStop is a notice on an event that is over by the time it fires, so a
 # `for:` would filter nothing. The `summary` says what to do first.
 #
-# The timings stated in a rule's comment are tested in alerts.test.yml, beside this file, which scripts/check-alerts.sh
-# runs in CI: a rule changed without its scenario fails there.
+# Every rule has a scenario in alerts.test.yml, beside this file, which scripts/check-alerts.sh runs in CI: the rule
+# fires at the evaluation its `for:` and its window give and not one before, and stops at the first evaluation after its
+# cause is gone or its window empties of it, so a window, a `for:`, a threshold or a clause changed without its scenario
+# fails there. What is pinned is the expression: the words of a `summary` are read, not tested. IndexerDown,
+# PendingThreadStuck, NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog,
+# SealedFetchErrors, EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and
+# MarketWithoutMark state no timing beyond their `for:`: their scenarios pin that, their thresholds and their clauses.
 #
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
 # ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 5 minutes for

@@ -48,10 +48,12 @@ services:
   # The account index builder, as a process of its own: the in-process builder (INDEX__ENABLED) was not shown to leave
   # the live loop alone, and this one cannot take its thread's time. It reads the segments the indexer seals and
   # keeps /data/log/index, which the history service in the indexer reads. Never beside INDEX__ENABLED=true: one
-  # writer of the store.
+  # writer of the store. Its counters (index_passes_total, index_failures_total, index_covered_block) are at its own
+  # /metrics, port 9091 of this network, which Prometheus scrapes beside the indexer's: the indexer's own index_* stay 0
+  # while the builder is not in its process.
   index:
     image: shred-indexer:local
-    command: ["index", "--log=/data/log"]
+    command: ["index", "--log=/data/log", "--metrics=0.0.0.0:9091"]
     environment:
       RUST_LOG: ${RUST_LOG:-info}
     volumes:

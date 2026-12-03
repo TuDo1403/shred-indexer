@@ -6,6 +6,8 @@ rule_files:
   - /etc/prometheus/alerts.yml
 
 scrape_configs:
+  # One job for both processes: `indexer` is `shred-indexer serve`, `index` the account index builder beside it (only its
+  # index_* metrics). IndexerDown covers both, and IndexFailing reads index_failures_total from whichever builds.
   - job_name: shred-indexer
     static_configs:
-      - targets: ["indexer:9090"]
+      - targets: ["indexer:9090", "index:9091"]

@@ -34,6 +34,8 @@ storage:
 # The account index builder as a second container of the pod, on the same volume.
 indexSidecar:
   enabled: true
+  # Where the container serves its counters (`index --metrics`); the Service and the ServiceMonitor name it `index-metric`.
+  metricsPort: 9091
   resources:
     requests:
       cpu: 250m

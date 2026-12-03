@@ -18,4 +18,11 @@ spec:
     interval: {{ quote .Values.serviceMonitor.endpoint.interval | default "10s" }}
     path: {{ .Values.serviceMonitor.endpoint.path | default "/metrics" }}
     honorLabels: true
+  {{- if .Values.indexSidecar.enabled }}
+  # The `index` container: index_passes_total, index_failures_total and index_covered_block, which IndexFailing reads.
+  - port: index-metric
+    interval: {{ quote .Values.serviceMonitor.endpoint.interval | default "10s" }}
+    path: {{ .Values.serviceMonitor.endpoint.path | default "/metrics" }}
+    honorLabels: true
+  {{- end }}
 {{- end }}

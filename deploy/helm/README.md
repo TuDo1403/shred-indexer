@@ -7,9 +7,11 @@ this chart carries its own beside copies of the common chart's `envvar_inject` h
 
 What it deploys: one StatefulSet (one replica, never more: two processes on one `/data` are refused by a lock), one
 500Gi `rise-standard-rwo` volume (gp3, Retain, `ReadWriteOnce`; never EFS), a headless Service with the metric port
-9090 and the history port 8080, a ServiceMonitor on `metric` (path `/metrics`, 10 s), and a second container, `index`, that
-builds the account index on the same volume (`INDEX__ENABLED` is off by default: the in-process builder was not shown
-to leave the live loop alone).
+9090, the history port 8080 and `index-metric` 9091, a ServiceMonitor on `metric` and `index-metric` (path `/metrics`,
+10 s), and a second container, `index`, that builds the account index on the same volume (`INDEX__ENABLED` is off by
+default: the in-process builder was not shown to leave the live loop alone). The `index` container serves its own
+counters (`index_*`, which `IndexFailing` reads) on 9091, `indexSidecar.metricsPort`; the indexer's own are 0 while it is
+the container that builds.
 
 | Probe | Path | Why |
 |---|---|---|

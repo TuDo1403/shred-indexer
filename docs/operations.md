@@ -330,7 +330,7 @@ snapshot, and `/healthz` says `starting`.
 
 | Alert | First thing to check | On a normal start |
 |---|---|---|
-| `IndexerDown` (1 m) | `docker compose ps`; the exit code | the compose start period is 600 s (an import takes up to four minutes on the public endpoint). `serve` binds the metrics port before the lock, the node and any import, so a slow `serve` start never fires it. `run` binds it after the lock and the node and before any import, and Prometheus scrapes every 5 s, so a `run` start whose lock or node takes longer than a minute fires it: check the snapshot is of this chain |
+| `IndexerDown` (1 m) | `docker compose ps`; the exit code; it also fires for the `index` process's endpoint (`instance` `index:9091`, or the pod's `index-metric` port), which is how a builder that is down is seen | the compose start period is 600 s (an import takes up to four minutes on the public endpoint). `serve` binds the metrics port before the lock, the node and any import, so a slow `serve` start never fires it. `run` binds it after the lock and the node and before any import, and Prometheus scrapes every 5 s, so a `run` start whose lock or node takes longer than a minute fires it: check the snapshot is of this chain |
 | `PendingThreadStuck` (1 m) | a stack of the process; CPU | not judged before the first block from shreds |
 | `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | none: shreds arrive during catch-up; fires at once for a `--ws` that never delivers |
 | `SealedSideStalled` (1 m) | the JSON-RPC endpoint: behind or hung | none |

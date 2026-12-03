@@ -22,3 +22,9 @@ spec:
     targetPort: {{ .internalPortName }}
     protocol: {{ .protocol | default "TCP" }}
   {{- end }}
+  {{- if .Values.indexSidecar.enabled }}
+  # The `index` container's metrics.
+  - name: index-metric
+    port: {{ .Values.indexSidecar.metricsPort }}
+    targetPort: index-metric
+  {{- end }}

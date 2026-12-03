@@ -107,7 +107,11 @@ spec:
       - name: index
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
         imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
-        args: ["index", "--log", "/data/log"]
+        args: ["index", "--log", "/data/log", "--metrics", "0.0.0.0:{{ .Values.indexSidecar.metricsPort }}"]
+        # Its counters (index_*), which the ServiceMonitor's second endpoint scrapes: the indexer's own stay 0 here.
+        ports:
+        - containerPort: {{ .Values.indexSidecar.metricsPort }}
+          name: index-metric
         {{- with .Values.indexSidecar.resources }}
         resources:
           {{- toYaml . | nindent 10 }}

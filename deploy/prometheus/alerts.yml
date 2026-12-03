@@ -8,7 +8,7 @@ groups:
         expr: up{job="shred-indexer"} == 0
         for: 1m
         annotations:
-          summary: "The metrics endpoint does not answer: check `docker compose ps` and the exit code (a stop on a cause no longer exits: see ServiceParked)."
+          summary: "A metrics endpoint does not answer (`instance` says whose: the indexer's, or the `index` process's at port 9091): check `docker compose ps` and the exit code (a stop on a cause no longer exits: see ServiceParked)."
       - alert: PendingThreadStuck
         expr: shred_indexer_ticked_age_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0 and shred_indexer_parked == 0 and shred_indexer_importing == 0
         for: 1m

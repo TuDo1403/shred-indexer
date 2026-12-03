@@ -25,7 +25,8 @@ use risex_dapp::{Risex, history::LABELS};
 use risex_index::INDEX_DIR;
 use risex_indexer::{
     api::ApiConfig,
-    companions::{spawn_builder, spawn_history},
+    builder::spawn_builder,
+    companions::spawn_history,
     glue::Report,
     monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
     start::Start,

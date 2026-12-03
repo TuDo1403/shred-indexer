@@ -20,7 +20,7 @@ use rise_log::{LoggedBlock, Meta, write_segment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_index::{INDEX_DIR, Index, build::build_index_with};
-use risex_indexer::companions::spawn_builder;
+use risex_indexer::builder::spawn_builder;
 
 /// Seals blocks `first..=last`, which log nothing, as a segment of `dir`.
 fn seal(dir: &Path, first: u64, last: u64) {

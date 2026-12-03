@@ -18,7 +18,7 @@ use rise_engine::{
 };
 use rise_log::Reader;
 use risex_index::{Index, build::BuildReport};
-use risex_indexer::companions::{counted_pass, say_failed, wait};
+use risex_indexer::builder::{counted_pass, say_failed, wait};
 
 use crate::{emit_report, signals};
 
@@ -133,7 +133,7 @@ mod tests {
     use clap::Parser;
     use std::{sync::atomic::AtomicU32, time::Instant};
 
-    use risex_indexer::companions::catch_and_count;
+    use risex_indexer::builder::catch_and_count;
 
     use super::*;
     use crate::{Cli, Command};

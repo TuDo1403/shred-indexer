@@ -28,10 +28,7 @@ use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_api::Limits;
 use risex_index::{INDEX_DIR, Index, Table};
-use risex_indexer::{
-    api::ApiConfig,
-    companions::{spawn_builder, spawn_history},
-};
+use risex_indexer::{api::ApiConfig, builder::spawn_builder, companions::spawn_history};
 use risex_state::CONTRACTS_TAG;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

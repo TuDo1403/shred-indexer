@@ -7,7 +7,7 @@
 # fires at the evaluation its `for:` and its window give and not one before, and stops at the first evaluation after its
 # cause is gone or its window empties of it, so a window, a `for:`, a threshold or a clause changed without its scenario
 # fails there. The scenarios evaluate every minute (compose's Prometheus every 15 s), so a change of a minute or more is
-# seen and a finer one is not: it moves a page by under a minute. What is pinned is the expression: the words of a
+# seen and a finer one may not be: it moves a page by under a minute. What is pinned is the expression: the words of a
 # `summary` are read, not tested. IndexerDown, PendingThreadStuck, NoShredWhileBlocksSeal, SealedSideStalled,
 # RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors, EventLogFailed, MonitorDead,
 # PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing beyond their `for:`: their

@@ -37,6 +37,14 @@ struct FillStart<S> {
     missing: Vec<u64>,
 }
 
+/// Says the errors of a fill after the first, which the fill returns: a second damaged range would otherwise be named
+/// only after the first is repaired.
+fn say_the_rest(errors: impl Iterator<Item = HistoryError>) {
+    for error in errors {
+        warn!(%error, "another range cannot be filled either; the fill returns the first error");
+    }
+}
+
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FillReport {
@@ -61,7 +69,10 @@ impl<D: Dapp> History<D> {
     /// 0 writes none.
     pub fn fill_snapshots(&self, every: u64) -> Result<u64, HistoryError> {
         let (report, errors) = self.fill(every, None)?;
-        errors.into_iter().next().map_or(Ok(report.written), Err)
+        let mut errors = errors.into_iter();
+        let first = errors.next();
+        say_the_rest(errors);
+        first.map_or(Ok(report.written), Err)
     }
 
     /// Like [`Self::fill_snapshots`], and calls `check` with the reducer after each block applied from the log, the
@@ -89,9 +100,11 @@ impl<D: Dapp> History<D> {
         let (report, errors) = self.fill(every, Some(check))?;
         // A reducer error is a stop in the report; any other error is the fill's to return, with the stops the report
         // would have shown, which nothing else then carries.
-        let first = errors
+        let mut errors = errors
             .into_iter()
-            .find(|error| !matches!(error, HistoryError::Reducer { .. }));
+            .filter(|error| !matches!(error, HistoryError::Reducer { .. }));
+        let first = errors.next();
+        say_the_rest(errors);
         match first {
             None => Ok(report),
             Some(error) if report.stops.is_empty() => Err(error),

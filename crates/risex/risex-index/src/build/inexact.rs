@@ -95,7 +95,8 @@ pub(in crate::build) fn index_inexact(
 
 /// A range whose state could not be had: another reducer's anchor is no damage and nothing here can change it, so
 /// the range is set aside, and said so once through this handle (a service passes every minute); any other error is
-/// kept, the first, to be returned after the ranges that can be built.
+/// kept, the first, to be returned after the ranges that can be built. Each later one is said, with the range's
+/// anchor: the pass returns one error, and a second damaged range would be named only after the first is repaired.
 fn set_aside_or_keep(
     index: &Index,
     anchor: u64,
@@ -103,7 +104,11 @@ fn set_aside_or_keep(
     failed: &mut Option<HistoryError>,
 ) {
     if error.other_reducer().is_none() {
-        failed.get_or_insert(error);
+        if failed.is_none() {
+            *failed = Some(error);
+        } else {
+            tracing::warn!(anchor, %error, "another range cannot be built either; the pass returns the first error");
+        }
     } else if index.first_aside(anchor) {
         tracing::warn!(anchor, %error, "{}", rise_history::SET_ASIDE);
     }

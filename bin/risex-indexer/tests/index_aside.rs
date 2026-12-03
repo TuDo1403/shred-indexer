@@ -284,6 +284,67 @@ fn a_reducer_error_in_the_replay_is_a_failed_pass() {
     assert_eq!(covered, [(101, 102)]);
 }
 
+/// Three ranges: the anchors at 100 and 150 are damaged, the newest, at 200, is this build's (so the seed reads it).
+fn log_with_two_damaged_anchors() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (first, last) in [(101, 110), (151, 160), (201, 210)] {
+        seal(dir.path(), first, last);
+    }
+    damaged(&rise_history::anchor_path(dir.path(), 100));
+    damaged(&rise_history::anchor_path(dir.path(), 150));
+    let (path, reducer) = (
+        rise_history::anchor_path(dir.path(), 200),
+        risex_state::reducer_version(),
+    );
+    rise_store::write(&path, &reducer, 4153, 200, B256::ZERO, 0, &common::state()).unwrap();
+    dir
+}
+
+/// The inexact pass returns the first damaged range's error. A second damaged range is said, with its path, and not
+/// left to be found after the first is repaired.
+#[test]
+fn a_second_damaged_range_is_said_where_the_inexact_pass_returns_the_first() {
+    let log = log_with_two_damaged_anchors();
+    let index = Index::open(&log.path().join(INDEX_DIR)).unwrap();
+    let (said, _guard) = capture();
+    let stop = AtomicBool::new(false);
+    let report = build_index_with(
+        &index,
+        log.path(),
+        true,
+        Duration::ZERO,
+        &stop,
+        &mut None,
+        &mut |_| {},
+    )
+    .unwrap();
+    let first = report.inexact_failed.expect("the inexact pass failed");
+    assert!(
+        first.contains("100.snap") && !first.contains("150.snap"),
+        "{first}"
+    );
+    let said = said.log();
+    assert!(said.contains("150.snap"), "{said}");
+}
+
+/// The snapshot fill returns the first damaged range's error: a second is said, with its path, as in the inexact pass.
+#[test]
+fn a_second_damaged_range_is_said_where_the_fill_returns_the_first() {
+    let log = log_with_two_damaged_anchors();
+    let (said, _guard) = capture();
+    let error = risex_dapp::history::open(log.path())
+        .unwrap()
+        .fill_snapshots(5)
+        .unwrap_err();
+    assert!(error.to_string().contains("100.snap"), "{error}");
+    let said = said.log();
+    assert!(said.contains("150.snap"), "{said}");
+    assert!(
+        !said.contains("100.snap"),
+        "the first is returned, not said: {said}"
+    );
+}
+
 /// While another reducer's anchor is the newest, the builder that serves passes every minute over it: the seed of
 /// the registry is decided from the anchor's header, as the replay's start is, and says the range set aside once
 /// (not "the newest anchor cannot be read" at each pass).

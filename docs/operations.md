@@ -168,9 +168,10 @@ bootstrap` (15 to 25 minutes):
      --rpc https://archive.rpc.risechain.com --block <BLOCK> --out /data/state.snap
    ```
 
-   After a config release `--block` must be after the last block of `log/`: a snapshot inside the range of an anchor of the old config,
-   the log's last block included, is refused (`run` names the block). `bootstrap` exits 1, and writes no snapshot, when a book failed to import. It takes `/data/state.snap.lock` first, so it is
-   refused while a run holds that snapshot: stop the service before bootstrapping into its volume.
+   After a config release `--block` must be after the last block of `log/`: a snapshot inside the range of an anchor of the old
+   config, the log's last block included, is refused (`run` names the block). `bootstrap` exits 1, and writes no snapshot, when a
+   book failed to import. It takes `/data/state.snap.lock` first, so it is refused while a run holds that snapshot: stop the service
+   before bootstrapping into its volume.
 
 A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the start state` (saying where it came from: the snapshot, the log or the import),
 `shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the

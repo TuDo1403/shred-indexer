@@ -1036,3 +1036,41 @@ async fn a_damaged_open_segment_parks_with_the_error_of_the_writers_open() {
     assert_eq!(*second.runs.lock().unwrap(), [START + 3]);
     assert!(second.imports.lock().unwrap().is_empty());
 }
+
+/// An own snapshot that cannot be read is not imported over when the log's state is refused either: `serve` parks
+/// leading with it, imports nothing and leaves the file where it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_snapshot_beside_a_refused_log_parks_and_is_not_imported_over() {
+    const WHY: &str = "token 0x7171 is in the config's [tokens] and the state does not follow it";
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(first.imports.lock().unwrap().len(), 1);
+    let snapshot = dir.path().join("state.snap");
+    std::fs::write(&snapshot, b"junk").unwrap();
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let past = (START + 4, B256::repeat_byte(5));
+    let (code, second) = start_refusing(
+        dir.path(),
+        blocks(6),
+        vec![past],
+        OFF,
+        Some(WHY),
+        move |s| {
+            *slot.lock().unwrap() = Some(s.phase());
+        },
+    )
+    .await;
+    assert_eq!(code, 0);
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked: {:?}", second.service.phase())
+    };
+    let lead = format!(
+        "the start cannot be decided: the indexer's own snapshot {} cannot be read (",
+        snapshot.display()
+    );
+    assert!(why.starts_with(&lead), "{why}");
+    assert!(second.imports.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read(&snapshot).unwrap(), b"junk");
+}

@@ -1083,3 +1083,27 @@ fn an_import_refused_for_an_anchor_at_its_block_is_made_again_once_the_anchor_is
     );
     assert_eq!(refused, None);
 }
+
+/// A snapshot that is there and cannot be read ends the start in its own error whatever the log gives: beside a log
+/// whose state is refused it is not dropped, and `--import` does not import over it.
+#[test]
+fn an_unreadable_snapshot_beside_a_refused_log_state_is_named_and_not_imported_over() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    fs::write(&own, b"junk").unwrap();
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let error = locate(Some(&own), Some(log.path()), &listed).unwrap_err();
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
+    let message = said(&error);
+    let lead = format!(
+        "the indexer's own snapshot {} cannot be read (",
+        own.display()
+    );
+    assert!(message.starts_with(&lead), "{message}");
+    assert!(
+        message.contains("the state the event log reaches cannot be used"),
+        "{message}"
+    );
+    assert_eq!(fs::read(&own).unwrap(), b"junk");
+}

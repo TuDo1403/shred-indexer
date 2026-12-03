@@ -364,7 +364,7 @@ pub fn locate<D: Dapp>(
     } else if let Some(at) = reached {
         if let Err(why) = fits(&at.state) {
             let refused = refused_by_config(false, at.block, why);
-            return Ok((None, other.or(Some(refused))));
+            return without_a_state(other.or(Some(refused)), unreadable, failed, remedy);
         }
         from_history::<D>(at)
     } else {
@@ -382,8 +382,8 @@ pub fn locate<D: Dapp>(
 
 /// What a start that found no state to start from is. A refusal is for the caller to act on (it is no damage, and a
 /// person has nothing to look at); damage, the log that cannot give a state or an own snapshot that does not read, is
-/// an error naming it, leading with the snapshot when it is that: a start must not go on to import over what is only
-/// broken.
+/// an error naming it, leading with the snapshot when it is that, whatever refusal the log gives beside it: a start
+/// must not go on to import over what is only broken.
 fn without_a_state<S>(
     other: Option<Unusable>,
     unreadable: Option<String>,
@@ -392,16 +392,21 @@ fn without_a_state<S>(
 ) -> eyre::Result<Located<S>> {
     let log = failed.map(|why| format!(" (the log: {why})"));
     match (other, unreadable, log) {
-        (Some(refused), _, Some(log)) => bail!(
+        (other, None, None) => Ok((None, other)),
+        (None, None, Some(log)) => bail!(nothing_to_start_from(&log, remedy)),
+        (Some(refused), None, Some(log)) => bail!(
             "{} cannot be used ({refused}) and the event log cannot give a state{log}; {remedy}",
             which(&refused)
         ),
-        (None, Some(lead), Some(log)) => {
-            bail!("{lead} and the event log cannot give a state{log}; {remedy}")
+        (other, Some(lead), log) => {
+            let refused = other.map(|r| format!(" and {} cannot be used ({r})", which(&r)));
+            let log = log.map(|log| format!(" and the event log cannot give a state{log}"));
+            bail!(
+                "{lead}{}{}; {remedy}",
+                refused.unwrap_or_default(),
+                log.unwrap_or_default()
+            )
         }
-        (None, None, Some(log)) => bail!(nothing_to_start_from(&log, remedy)),
-        (None, Some(lead), None) => bail!("{lead}; {remedy}"),
-        (other, _, None) => Ok((None, other)),
     }
 }
 

@@ -31,22 +31,23 @@ use crate::{
 const READ_PAUSE_BLOCKS: u64 = 60;
 
 /// The name and help text of each of the four gauges `figures` and `audit` return, public for the tests, which take
-/// each by its name and not by its place in [`GAUGES`]. This one counts the markets the pending state holds.
+/// each by its name and not by its place in [`GAUGES`]. This one counts the markets the pending state holds
+/// (`figures`).
 pub const MARKETS: (&str, &str) = (
     "shred_indexer_markets",
     "Markets the pending state holds. Up to five seconds old.",
 );
-/// The markets among them that have no mark.
+/// The markets the pending state holds that have no mark: their feeds are too old (`figures`).
 pub const WITHOUT_MARK: (&str, &str) = (
     "shred_indexer_markets_without_mark",
     "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
 );
-/// The accounts whose balance is below zero in the last state the periodic snapshot copied.
+/// The accounts whose balance is below zero in the last state the periodic snapshot copied (`audit`).
 pub const NEGATIVE_EQUITY: (&str, &str) = (
     "shred_indexer_accounts_negative_equity",
     "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.",
 );
-/// The accounts whose risk verdict is unknown in that state.
+/// The accounts whose risk verdict is unknown in the same last copied state (`audit`).
 pub const UNKNOWN: (&str, &str) = (
     "shred_indexer_accounts_unknown",
     "Accounts whose risk verdict is unknown in that same state.",

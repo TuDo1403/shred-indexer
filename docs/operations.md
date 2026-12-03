@@ -552,7 +552,7 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | `--listen` | `127.0.0.1:8080` | where to listen |
 | `--page-default`, `--page-max` | 50, 500 | transactions on a page; `--page-default` may not exceed `--page-max` (the start is refused); a larger limit is clamped and the answer says so (`limit_clamped`) |
 | `--cold-segments` | 4 | sealed segments one request may decompress that the cache lacks, then it answers with a cursor (`partial: true`) |
-| `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
+| `--cache-mb` | 512 | megabytes of decoded segments kept, at most 2^44 - 1 (the largest count of megabytes whose bytes fit in 64 bits). A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
 | `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
 | `--timeout-secs` | 10 | a request over it is `504` |
 | `--refresh-secs` | 2 | how often the log and the state engine are reopened and the index is caught up with its builder, which opens it again only when the builder's files changed (a refresh lists the log once, the history taking a copy of that listing, and reads the open segment by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |

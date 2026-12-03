@@ -8,14 +8,17 @@
 # cause is gone or its window empties of it, so a window, a `for:`, a threshold or a clause changed without its scenario
 # fails there. A threshold is pinned at its edge, zero included: a number moved by one step each way, and a comparison
 # made strict or loose, each fail. The scenarios evaluate every minute (compose's Prometheus every 15 s), so a change of
-# a minute or more is seen and a finer one may not be: it moves a page by under a minute. Two changes pass, since they
-# leave the result as it is: any one of MonitorOverflows' three `{plugin="risk"}` matchers dropped (`+` matches whole
-# label sets, so the others still filter the sum), and IndexStalled's `unless on(job, instance)` made `on(instance)`
-# (no deployment has two builders under one job). What is pinned is the expression: the words of a
-# `summary` are read, not tested. IndexerDown, PendingThreadStuck, NoShredWhileBlocksSeal, SealedSideStalled,
-# RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors, EventLogFailed, MonitorDead,
-# PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing beyond their `for:`: their
-# scenarios pin that, their thresholds and their clauses.
+# a minute or more is seen and a finer one may not be: it moves a page by under a minute, and a threshold moved by less
+# than its last place passes (SealedFetchErrors' `> 0.1` made `> 0.11`). Three kinds of change leave the result as it
+# is, and pass: an `==` made `>=` or `<=` where the series cannot pass the other side (the 0/1 gauges; the `alert`
+# gauge, which emits only 1; `up`, `history_serving`, `changes()` and `increase()`, which are never negative); any one
+# of MonitorOverflows' three `{plugin="risk"}` matchers dropped (`+` matches whole label sets, so the others still
+# filter the sum); and IndexStalled's `unless on(job, instance)` made `on(instance)` (an `instance` is a `host:port`
+# that no two jobs share; `on(job)`, which two builders under one job would tell apart, is killed). What is pinned is
+# the expression: the words of a `summary` are read, not tested. IndexerDown, PendingThreadStuck,
+# NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors,
+# EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing
+# beyond their `for:`: their scenarios pin that, their thresholds and their clauses.
 #
 # The edges the scenarios pin are those of the Prometheus that deploy/compose.yaml pins, whose image check-alerts.sh
 # reads from there. Another version can differ by one sample at an edge (from 3.0 a range selector leaves out the sample

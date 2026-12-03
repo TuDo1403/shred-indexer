@@ -126,10 +126,9 @@ service exposes), `scripts/check-alerts.sh` (the rules and the Prometheus config
 `deploy/prometheus/alerts.test.yml` passes, with the promtool of the image compose pins: it pulls it) and
 `scripts/check-layers.sh` (the engine knows no dapp and no plugin, a plugin does not know the engine). On a pull
 request it also runs `scripts/check-loc.sh`: source lines may not rise against the merge base unless a commit states
-`Lines-Added: <n> <reason>`; `scripts/check-move.sh` when a commit
-says `Move: yes`; and the speed gate (`crates/dev/risex-gate`, `scripts/check-gate.sh`, `docs/benchmarking.md`), which counts
-instructions and allocations against the merge base. The documentation builds with warnings as errors. Every check script has
-a `--self-test`.
+`Lines-Added: <n> <reason>`; `scripts/check-move.sh` when a commit says `Move: yes`; and the speed gate
+(`crates/dev/risex-gate`, `scripts/check-gate.sh`, `docs/benchmarking.md`), which counts instructions and allocations
+against the merge base. The documentation builds with warnings as errors. Every check script has a `--self-test`.
 
 Commit messages follow Conventional Commits (`type(scope): subject`, at most 100 characters, no full stop at
 the end). Check them before they are made:

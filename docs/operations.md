@@ -572,7 +572,9 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
 - **Logs recorded before this release hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
   before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
   `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
-  after the first block of the new list.
+  after the first block of the new list. The start does not mix them for the live run: it refuses an own snapshot of the new config that lies inside
+  a range of an anchor of the old one (a `risex-audit bootstrap --block` below the log's last block), and `run`'s refusal of the log's state says
+  to import after that block.
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
   are configuration, and a state follows only the tokens its import was made with. The release makes the next start import again
   under it (after the first step above: the token is a tracked emitter, so the writer refuses the open segment): `serve` finds the state is not

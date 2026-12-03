@@ -13,6 +13,16 @@
 # annotations removed: the tests pin each rule's expression, window and `for:`, not the words of its summary.
 set -euo pipefail
 
+# The throwaway directories this run made, removed at any exit (a failed copy under `set -e` included).
+scratch=()
+cleanup() { [[ ${#scratch[@]} -eq 0 ]] || rm -rf "${scratch[@]}"; }
+trap cleanup EXIT
+# Makes a throwaway directory and says it in $REPLY (not by output: a subshell would lose the record).
+new_scratch() {
+    REPLY=$(mktemp -d)
+    scratch+=("$REPLY")
+}
+
 # The image compose pins.
 image() {
     local found
@@ -48,13 +58,13 @@ check() {
 
     promtool "$dir" check rules /w/alerts.yml || { echo "check-alerts: promtool check rules failed" >&2; status=1; }
 
-    tmp=$(mktemp -d)
+    new_scratch
+    tmp=$REPLY
     strip_annotations <"$dir/alerts.yml" >"$tmp/alerts.yml"
     cp "$dir/alerts.test.yml" "$tmp/alerts.test.yml"
     # The container's user is not this one.
     chmod -R a+rX "$tmp"
     promtool "$tmp" test rules /w/alerts.test.yml || { echo "check-alerts: promtool test rules failed" >&2; status=1; }
-    rm -rf "$tmp"
 
     [[ $status -eq 0 ]] && echo "check-alerts: the rules parse and every scenario passes ($pinned)"
     return "$status"
@@ -63,8 +73,8 @@ check() {
 self_test() {
     local dir failed=0 got here
     here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-    dir=$(mktemp -d)
-    trap 'rm -rf "$dir"' RETURN
+    new_scratch
+    dir=$REPLY
     mkdir -p "$dir/deploy/prometheus"
     cp "$here/deploy/compose.yaml" "$dir/deploy/compose.yaml"
     local rules=$dir/deploy/prometheus/alerts.yml tests=$dir/deploy/prometheus/alerts.test.yml

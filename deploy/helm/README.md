@@ -16,6 +16,10 @@ for it, and with the sidecar on `helm template` fails with a message when a valu
 The data path is the values file's alone too: `DATA__DIR` in `env` is read by the indexer's volume mount, the `index`
 container's, and its `--log` (`<DATA__DIR>/log`), so that the builder never waits for a log the indexer does not write
 (`IndexStalled` pages that). The template fails with a message when `env` has no `DATA__DIR`.
+The indexer's two ports and the metrics port's name are the values file's alone as well (`ports.metrics`, `ports.api`,
+`ports.metricsName`): the Service, the container's ports and probes, the ServiceMonitor and the process's own
+`LISTEN__METRICS` and `API__LISTEN` are rendered from them, so neither variable is written in `env`, and the template
+fails with a message when one is missing.
 
 | Probe | Path | Why |
 |---|---|---|

@@ -16,12 +16,14 @@ spec:
   selector:
     app: {{ .Values.name }}
   ports:
-  {{- range .Values.services.multiPort }}
-  - name: {{ .portName }}
-    port: {{ .port }}
-    targetPort: {{ .internalPortName }}
-    protocol: {{ .protocol | default "TCP" }}
-  {{- end }}
+  - name: {{ include "metrics_port_name" . }}
+    port: {{ include "metrics_port" . }}
+    targetPort: {{ include "metrics_port_name" . }}
+    protocol: TCP
+  - name: api
+    port: {{ include "api_port" . }}
+    targetPort: api
+    protocol: TCP
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container's metrics.
   - name: index-metric

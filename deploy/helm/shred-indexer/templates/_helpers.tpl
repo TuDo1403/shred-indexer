@@ -34,6 +34,22 @@ values file leaves it out while the sidecar is on.
 {{- end -}}
 
 {{/*
+The ports the indexer serves and the name of the first, which the probes, the Service and the ServiceMonitor use: the values
+file's alone (`ports.metrics`, `ports.metricsName` and `ports.api`, in values.mainnet.yaml, which the owner keeps in
+argocd), with no default here. The process's LISTEN__METRICS and API__LISTEN are rendered from them too, and are not in
+`env`. Rendering fails with these messages when a values file leaves one out.
+*/}}
+{{- define "metrics_port" -}}
+{{- required "ports.metrics is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" (default (dict) .Values.ports).metrics -}}
+{{- end -}}
+{{- define "metrics_port_name" -}}
+{{- required "ports.metricsName is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" (default (dict) .Values.ports).metricsName -}}
+{{- end -}}
+{{- define "api_port" -}}
+{{- required "ports.api is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" (default (dict) .Values.ports).api -}}
+{{- end -}}
+
+{{/*
 Where the indexer keeps its data (`DATA__DIR`), for the three places that must agree with it: the indexer's volume mount,
 the `index` container's volume mount and its `--log`, which is this directory plus `/log`. The `env` entry of that name
 in the values file, which the owner keeps in argocd, is the one place it is written: there is no default and no key of

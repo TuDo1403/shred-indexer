@@ -14,16 +14,14 @@ resources:
     memory: 2Gi
   limits:
     memory: 4Gi
-services:
-  multiPort:
-  - port: 9090
-    portName: metric
-    internalPort: 9090
-    internalPortName: metric
-  - port: 8080
-    portName: api
-    internalPort: 8080
-    internalPortName: api
+# The ports the indexer serves (metrics, health and the history service's API) and the name of the first, which the probes
+# and the ServiceMonitor use. This file owns them: the templates have no default for them, and `helm template` fails with a
+# message without them. The Service, the container's ports and probes, the ServiceMonitor and the process's own
+# LISTEN__METRICS and API__LISTEN are rendered from them, so neither variable is written in `env`.
+ports:
+  metrics: 9090
+  metricsName: metric
+  api: 8080
 storage:
   # gp3, Retain: the data outlives the pod. Never EFS: the event log's open segment and the snapshot's rename need a
   # local file system.
@@ -60,15 +58,11 @@ env:
 # value (`data_dir` in templates/_helpers.tpl): change it here and the three follow.
 - name: DATA__DIR
   value: /data
-- name: LISTEN__METRICS
-  value: "0.0.0.0:9090"
 # Off: the index builder is the `index` container below. The in-process one (true) was not shown to leave the live
 # loop alone (docs/audit/2026-11-one-command-service.md); measure it on the cluster before turning it on, and
 # never with the container.
 - name: INDEX__ENABLED
   value: "false"
-- name: API__LISTEN
-  value: "0.0.0.0:8080"
 # A stop on a cause parks the pod (alive, not ready, /healthz says why). "true" imports the chain's state again
 # instead, at most RECOVERY__REIMPORTS_PER_DAY times in 24 hours.
 - name: RECOVERY__REIMPORT
@@ -81,6 +75,5 @@ serviceMonitor:
   matchLabels:
     app: shred-indexer
   endpoint:
-    portName: metric
     path: /metrics
     interval: 10s

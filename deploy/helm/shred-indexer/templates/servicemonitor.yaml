@@ -14,7 +14,7 @@ spec:
       {{ $key }}: {{ $value }}
       {{- end }}
   endpoints:
-  - port: {{ .Values.serviceMonitor.endpoint.portName | default "metric" }}
+  - port: {{ include "metrics_port_name" . }}
     interval: {{ include "monitor_interval" . | quote }}
     path: {{ include "monitor_path" . }}
     honorLabels: true

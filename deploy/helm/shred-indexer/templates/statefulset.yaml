@@ -66,30 +66,36 @@ spec:
         {{- end }}
         env:
         {{- include "envvar_inject" .Values | indent 8 }}
+        {{- /* Where the process listens, from `ports`: the values file has no entry for either. */}}
+        - name: LISTEN__METRICS
+          value: "0.0.0.0:{{ include "metrics_port" . }}"
+        - name: API__LISTEN
+          value: "0.0.0.0:{{ include "api_port" . }}"
         {{- if .Values.feed.enabled }}
         - name: FEED__PATH
           value: /feed/updates.ring
         {{- end }}
         ports:
-        {{- range .Values.services.multiPort }}
-        - containerPort: {{ .internalPort }}
-          name: {{ .internalPortName }}
-          protocol: {{ .protocol | default "TCP" }}
-        {{- end }}
+        - containerPort: {{ include "metrics_port" . }}
+          name: {{ include "metrics_port_name" . }}
+          protocol: TCP
+        - containerPort: {{ include "api_port" . }}
+          name: api
+          protocol: TCP
         # Liveness is /livez: 200 whenever the process answers, also while importing or parked, so that a pod
         # waiting for a person is not killed into the same state. Readiness is /healthz: 503 while importing,
         # parked or unhealthy.
         startupProbe:
-          httpGet: { path: /livez, port: metric }
+          httpGet: { path: /livez, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 5
           failureThreshold: 60
         livenessProbe:
-          httpGet: { path: /livez, port: metric }
+          httpGet: { path: /livez, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 6
         readinessProbe:
-          httpGet: { path: /healthz, port: metric }
+          httpGet: { path: /healthz, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 3

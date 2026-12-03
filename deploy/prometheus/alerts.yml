@@ -3,10 +3,12 @@
 # docs/operations.md lists per rule. ReimportedAfterStop is a notice on an event that is over by the time it fires, so a
 # `for:` would filter nothing. The `summary` says what to do first.
 #
-# A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it, and says so in its own
-# comment or summary where that is long: 10 minutes for ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the
-# two feed rules; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for
-# HistorySnapshotFailures. AccountsNegativeEquity reads a gauge as old as the last periodic snapshot.
+# A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
+# ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows and the two feed rules; 1 hour for SnapshotFailures and
+# ReimportedAfterStop; 2 hours for IndexFailing; 3 hours for HistorySnapshotFailures. AccountsNegativeEquity reads a gauge
+# as old as the last periodic snapshot. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and
+# MonitorOverflows in their rows of docs/operations.md section 10; the two feed rules and AccountsNegativeEquity in their
+# comments and rows; the others in their comments, their summaries and their rows.
 groups:
   - name: shred-indexer
     rules:
@@ -112,10 +114,11 @@ groups:
         annotations:
           summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
       # The feed's full set (`<ring>.full`) is written every 10 sealed blocks (about 10 s), so one failed write is made up
-      # for by the next and pages nobody, unlike a snapshot that is an hour from its next: the form is IndexFailing's, two
-      # failures within 10 minutes held for 5. A cause that stands (the feed's tmpfs full, the file unwritable) fails every
-      # write, and a reader that starts late or is lapped then has no full set to join from and exits 1. The window keeps it
-      # firing for up to 10 minutes after the cause is fixed, until it empties of failures.
+      # for by the next and pages nobody, unlike a periodic snapshot (about 10 minutes from its next) or a history snapshot
+      # (an hour), whose first failure pages. The form is IndexFailing's, two failures within 10 minutes held for 5. A cause
+      # that stands (the feed's tmpfs full, the file unwritable) fails every write, and a reader that starts late or is
+      # lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10 minutes after the
+      # cause is fixed, until it empties of failures.
       - alert: FeedFullSetFailures
         expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
         for: 5m

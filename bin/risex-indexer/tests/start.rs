@@ -542,6 +542,11 @@ fn run_refuses_a_state_leading_with_the_state_and_names_import() {
         message.starts_with("the state the event log reaches cannot be used"),
         "{message}"
     );
+    // A state to import must not be older than the log's: the block to import at or after is the log's.
+    assert!(
+        message.contains("risex-audit bootstrap` at block 120 or later"),
+        "{message}"
+    );
     let b = block(100);
     let other = "0.1.0+contracts-v0.1.31+state-5";
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();

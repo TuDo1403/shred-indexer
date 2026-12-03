@@ -261,9 +261,10 @@ pub trait Engine {
     /// The contracts labels of the event log's segments that carry state for the dapp.
     fn history_labels(&self) -> &'static [&'static str];
 
-    /// How the dapp's state is imported, for the message of a start with nothing to start from: ` with ...`.
-    fn import_hint(&self) -> &'static str {
-        ""
+    /// What a person does when a start has no state to use and the log cannot give one, as the end of the message
+    /// that says so (it is a reason `serve` parks, so it is worded for the engine's own process).
+    fn remedy(&self) -> &'static str {
+        "import the chain's state"
     }
 
     /// The check of a state a start found on disk: whether it is one this process can run from under its
@@ -296,12 +297,12 @@ async fn decide<E: Engine>(
     policy: Policy,
 ) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
-    let (labels, import) = (engine.history_labels(), engine.import_hint());
+    let (labels, remedy) = (engine.history_labels(), engine.remedy());
     let fits = engine.fits();
     let (found, unusable) = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
-            locate::<E::Dapp>(Some(&own), Some(&log), labels, import, fits)
+            locate::<E::Dapp>(Some(&own), Some(&log), labels, remedy, fits)
         })
         .await
         .wrap_err("choosing the starting state")??

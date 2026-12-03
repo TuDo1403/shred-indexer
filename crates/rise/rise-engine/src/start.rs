@@ -139,8 +139,8 @@ pub fn reach<D: Dapp>(
 /// Nothing replays through a stop.
 ///
 /// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another label is not
-/// replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is
-/// none.
+/// replayed. `remedy` says what a person does when there is no state to start from and the log cannot give one, as the
+/// end of the message that says so.
 ///
 /// No state is refused for the config it was imported under: that is [`locate`]'s check, which a live start passes.
 /// This is for a caller that has made the state itself, or means to take whatever is there.
@@ -148,9 +148,9 @@ pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
-    import: &str,
+    remedy: &str,
 ) -> eyre::Result<Option<Start<D::State>>> {
-    locate::<D>(own, log, labels, import, |_| Ok(())).map(|(start, _)| start)
+    locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|(start, _)| start)
 }
 
 /// What [`locate`] found: the state to start from, or why there is none beyond nothing being there.
@@ -253,7 +253,7 @@ pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
-    import: &str,
+    remedy: &str,
     fits: impl Fn(&D::State) -> Result<(), String>,
 ) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
@@ -340,11 +340,10 @@ pub fn locate<D: Dapp>(
         let why = format!(" (the log: {why})");
         match &other {
             Some(refused) => bail!(
-                "{} cannot be used ({refused}) and the event log cannot give a state{why}; import the chain's \
-                 state{import} and give it as --snapshot",
+                "{} cannot be used ({refused}) and the event log cannot give a state{why}; {remedy}",
                 which(refused)
             ),
-            None => bail!(nothing_to_start_from(&why, import)),
+            None => bail!(nothing_to_start_from(&why, remedy)),
         }
     } else {
         return Ok((None, other));
@@ -396,11 +395,11 @@ pub fn refused_to_start_from(refused: Unusable, remedy: &str) -> eyre::Report {
         .wrap_err(state)
 }
 
-/// Why a run cannot start: `why` is what the log said, when it said anything, and `import` how the dapp's state is
-/// imported (see [`find_start`]).
-pub fn nothing_to_start_from(why: &str, import: &str) -> String {
+/// Why a run cannot start: `why` is what the log said, when it said anything, and `remedy` what a person does (see
+/// [`find_start`]).
+pub fn nothing_to_start_from(why: &str, remedy: &str) -> String {
     format!(
         "nothing to start from: no snapshot of the indexer's own and no state the event log can \
-         reach{why}; import the chain's state{import} and give it as --snapshot"
+         reach{why}; {remedy}"
     )
 }

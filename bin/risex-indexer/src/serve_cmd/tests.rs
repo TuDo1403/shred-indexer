@@ -39,6 +39,34 @@ fn the_engine_of_serve_refuses_a_state_that_is_not_the_configs() {
     assert!(error.contains(&token.to_string()), "{error}");
 }
 
+/// What `serve` says to do for a start with no state is its own: `--snapshot` is a flag of `run`, and the state `serve`
+/// starts from is the data directory's `state.snap`.
+#[test]
+fn the_engine_of_serve_says_its_own_way_to_a_state() {
+    use rise_engine::service::{Engine, Service};
+    let Command::Serve(serve) = Cli::try_parse_from([
+        "x",
+        "serve",
+        "--rpc-http-url=http://127.0.0.1:1",
+        "--rpc-ws-url=ws://127.0.0.1:1",
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("not `serve`")
+    };
+    let args = serve.run_args().unwrap();
+    let (emitters, _) = mainnet();
+    let engine = super::Real {
+        ctx: offline(&args, emitters),
+        args,
+        service: std::sync::Arc::new(Service::new("test")),
+    };
+    let remedy = engine.remedy();
+    assert!(remedy.contains("state.snap"), "{remedy}");
+    assert!(!remedy.contains("--snapshot"), "{remedy}");
+}
+
 /// `serve`'s and `run`'s arguments from these command lines: serve's are flags here, not variables, since
 /// both go through the same argument and a test that set the environment would race the others.
 fn both(serve: &[&str], run: &[&str]) -> (String, String) {

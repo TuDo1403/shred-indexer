@@ -956,3 +956,27 @@ async fn an_import_behind_the_log_parks_with_that_reason_and_the_next_start_impo
     assert_eq!(*third.runs.lock().unwrap(), [START + 4]);
     assert_eq!(read(&kept), START + 3);
 }
+
+/// A log that cannot be read, beside no snapshot of the indexer's own, is a start `serve` cannot decide: it parks with
+/// the reason, and what it says to do is not `run`'s flag (`--snapshot`, which `serve` has not).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_that_cannot_be_read_parks_without_naming_a_flag_serve_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = dir.path().join("log").join("segments");
+    std::fs::create_dir_all(&segments).unwrap();
+    std::fs::write(segments.join("1-10.rxl"), b"damaged").unwrap();
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let (code, run) = start_of(dir.path(), blocks(4), clean_import(), OFF, move |s| {
+        *slot.lock().unwrap() = Some(s.phase())
+    })
+    .await;
+    assert_eq!(code, 0);
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked: {:?}", run.service.phase())
+    };
+    assert!(why.contains("the log:"), "{why}");
+    assert!(!why.contains("--snapshot"), "{why}");
+    assert!(why.ends_with("import the chain's state"), "{why}");
+    assert!(run.imports.lock().unwrap().is_empty());
+}

@@ -28,7 +28,7 @@ use risex_indexer::{
     companions::{spawn_builder, spawn_history},
     glue::Report,
     monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
-    start::{IMPORT, Start},
+    start::Start,
 };
 use risex_state::{CONTRACTS_TAG, state::State};
 use tokio::sync::watch;
@@ -316,8 +316,8 @@ impl Engine for Real {
         LABELS
     }
 
-    fn import_hint(&self) -> &'static str {
-        IMPORT
+    fn remedy(&self) -> &'static str {
+        "repair the log, or import the chain's state with `risex-audit bootstrap` into the data directory's state.snap"
     }
 
     fn derived_dir(&self) -> &str {

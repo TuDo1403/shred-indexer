@@ -587,6 +587,20 @@ fn a_refresh_period_past_a_day_is_refused() {
     assert!(parse("86400").is_ok());
 }
 
+/// `--cache-mb` becomes bytes by a shift of 20 in a `u64`, which drops the high bits from 2^44 megabytes: the parser
+/// stops at 2^44 - 1, the last count the shift keeps whole. No cache at all (0) is a setting.
+#[test]
+fn a_cache_that_does_not_fit_in_bytes_is_refused() {
+    let parse = |mb: &str| ApiArgs::try_parse_from(["api", "--log", "x", "--cache-mb", mb]);
+    for refused in ["17592186044416", "17592186044417", "18446744073709551615"] {
+        let kind = parse(refused).unwrap_err().kind();
+        assert_eq!(kind, clap::error::ErrorKind::ValueValidation, "{refused}");
+    }
+    let largest = parse("17592186044415").unwrap().cache_mb;
+    assert_eq!((largest << 20) >> 20, largest);
+    assert_eq!(parse("0").unwrap().cache_mb, 0);
+}
+
 #[test]
 fn a_connection_cap_of_zero_is_refused() {
     zero_is_refused("--max-connections");

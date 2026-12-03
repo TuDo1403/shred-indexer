@@ -66,6 +66,11 @@ impl Default for ApiConfig {
     }
 }
 
+/// The largest `--cache-mb`: the limit is `cache_mb << 20` bytes in a `u64`, and a shift past 64 bits drops the high
+/// bits without a word (2^44 MB would be a cache of none). Nothing has 2^44 MB (16 EiB); this is only where the
+/// arithmetic stops being right.
+const LARGEST_CACHE_MB: u64 = u64::MAX >> 20;
+
 /// `shred-indexer api`.
 #[derive(Debug, Parser)]
 #[command(name = "api")]
@@ -91,8 +96,10 @@ pub struct ApiArgs {
     #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]
     #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub cold_segments: usize,
-    /// Megabytes of decoded segments kept (an estimate that is never below the data).
+    /// Megabytes of decoded segments kept (an estimate that is never below the data); at most 2^44 - 1 (the largest
+    /// count of bytes a 64-bit size holds).
     #[arg(long, default_value_t = Limits::default().segment_cache_bytes >> 20)]
+    #[arg(value_parser = clap::value_parser!(u64).range(..=LARGEST_CACHE_MB))]
     pub cache_mb: u64,
     /// Requests that may decompress a segment or replay state at once: a state replay over it is `503`, a
     /// decompression waits for a permit within the request's time and is `504` at its timeout; at least 1.

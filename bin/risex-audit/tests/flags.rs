@@ -1,6 +1,8 @@
 //! The commands' flags: a count that does nothing at 0 is refused by the parser, as the page flags of `api` are.
 #![allow(missing_docs)]
 
+use std::time::{Duration, Instant};
+
 use clap::{Args, Command, error::ErrorKind};
 use risex_audit::{
     collect::CollectArgs,
@@ -34,6 +36,29 @@ fn drop_books_refuses_to_drop_no_book() {
 fn shreds_record_refuses_to_record_for_no_time() {
     assert!(refuses::<RecordArgs>("--seconds", "0"));
     assert!(!refuses::<RecordArgs>("--seconds", "1"));
+}
+
+/// The recording's end is an `Instant` plus the seconds, which panics where the clock cannot count it: the parser stops
+/// at 2^62, a value the clock adds.
+#[test]
+fn shreds_record_refuses_a_duration_the_clock_cannot_add() {
+    let longest = 1u64 << 62;
+    assert!(
+        Instant::now()
+            .checked_add(Duration::from_secs(longest))
+            .is_some()
+    );
+    assert!(
+        Instant::now()
+            .checked_add(Duration::from_secs(u64::MAX))
+            .is_none()
+    );
+    assert!(!refuses::<RecordArgs>("--seconds", &longest.to_string()));
+    assert!(refuses::<RecordArgs>(
+        "--seconds",
+        &(longest + 1).to_string()
+    ));
+    assert!(refuses::<RecordArgs>("--seconds", &u64::MAX.to_string()));
 }
 
 #[test]

@@ -34,14 +34,19 @@ pub enum Ended {
     Silent,
 }
 
+/// The longest `--seconds`. The recording's end is `Instant::now() + Duration::from_secs(seconds)`, and an `Instant` is
+/// a count of seconds from boot in an `i64` (Linux and macOS), so the sum panics once it passes `i64::MAX`. 2^62 leaves
+/// the clock as many seconds again, which no uptime reaches, so the sum cannot overflow.
+const LONGEST_RECORDING: u64 = 1 << 62;
+
 /// Arguments of `shreds record`.
 #[derive(Debug, clap::Args)]
 pub struct RecordArgs {
     /// The shred stream, as the indexer's `--ws`.
     #[arg(long)]
     pub ws: url::Url,
-    /// How long to record; at least 1.
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+    /// How long to record; from 1 to 2^62 (past that the end time overflows the clock).
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=LONGEST_RECORDING))]
     pub seconds: u64,
     /// Directory the frames are written to (`frames.jsonl`).
     #[arg(long)]

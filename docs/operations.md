@@ -77,7 +77,8 @@ goes on past it with the state condemned, for verifying a build against a chain 
 
 A state written by another reducer (another state revision) is not damage: `serve` keeps it as
 `state.snap.written-by-<reducer>` and imports again, outside the re-import budget; `run` without `--import` refuses it, naming both
-reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision.
+reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision; an anchor of another revision is
+no damage either, and its range has no state for this build (section 17).
 
 A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
 it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
@@ -232,7 +233,8 @@ cause (a reducer error, an undecodable log of a contract of ours, an upgrade of 
 `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, or a block whose
 parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
-parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`); `api` exits 0 when told to stop and 1 on an error.
+parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`; `index --once` prints its report and exits 1 when the
+inexact pass failed, which a range set aside is not: section 17); `api` exits 0 when told to stop and 1 on an error.
 
 ## 8. The metrics
 
@@ -262,7 +264,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `snapshot_failures_total` | a periodic snapshot write failed (an error or a panic of the write) |
 | `history_snapshot_failures_total` | a history snapshot write (`--history-every`, under `log/snapshots/`) failed (an error or a panic of the write) |
 | `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
-| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`), and the highest block the index covers |
+| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed`, a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, 0 before the first tick |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at; the first two are the RISEx glue's gauges; all three are 0 before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
@@ -528,7 +530,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | Status, `error` | Meaning | What to do |
 |---|---|---|
 | `400 bad_request` | a malformed id, cursor (`block:tx`), range, limit or order, an unknown or repeated parameter, a missing `block` | fix the request |
-| `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop | ask inside `covered`; for state, the ranges are the state ranges |
+| `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop, in the range of an anchor of another state revision (section 17) | ask inside `covered`; for state, the ranges are the state ranges that this build reads |
 | `404 not_found` for a hash (`covered`) | no such transaction **inside** `covered`; a hash outside cannot be told from one that does not exist | compare the ranges with what you expect the log to hold |
 | `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |
@@ -560,7 +562,19 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`), and for a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`).** A history snapshot
-belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).
+belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor, which is slow.
+
+**A release that changes the state revision (this one) leaves the anchors in `log/anchors/` of the old revision, which no build of the new
+one reads: the range of such an anchor has no state for this build, and is not an error.** A state query in it answers `404 not_covered`,
+and `covered` and `/v1/status` do not list the range. The index builder, `risex-audit history snapshots` and `backfill --replay` set it aside
+with one `warn` (`the range of this anchor is set aside`; the builder says it once for each anchor while the process runs), go on to the
+ranges after it and build those as usual (the first start of the release imports the chain's state, which it registers as an anchor of
+the new revision, so the blocks after it have state), and count it as no failure: `index_failures_total` does not move and `index --once`
+exits 0 over it. A damaged anchor is no such range: it is an error, returned after the ranges after it are built. To have state in an
+old range again, import the chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it needs an archive node), move
+`log/anchors/<N>.snap` aside with `serve` stopped (`risex-audit history anchor` refuses a second anchor at a block that has one), keep the
+new snapshot with `risex-audit history anchor`, and run `risex-audit history snapshots`; or leave the range as it is, which costs
+nothing but its queries, and the history tables and `inex` for its blocks.
 `backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It stops a range on all four causes the live run stops on (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation `--versions` (default `config/versions.toml`) does not list, a market grid the node does not store), so blocks behind an anchor added by hand stop at the block a live run would have stopped at (a block with several causes records the live run's choice among the undecodable log and the upgrade, the earliest transaction's; a reducer error is recorded before them, the grid after). It takes the live run's lock on the log directory (`log/LOCK`) as the history files are the live run's too, and is refused while a run holds it; it refuses a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`) before it takes any lock, as the locks would make the directory; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.
 
 **`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),

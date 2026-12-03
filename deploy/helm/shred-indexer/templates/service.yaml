@@ -25,6 +25,6 @@ spec:
   {{- if .Values.indexSidecar.enabled }}
   # The `index` container's metrics.
   - name: index-metric
-    port: {{ .Values.indexSidecar.metricsPort }}
+    port: {{ .Values.indexSidecar.metricsPort | default 9091 }}
     targetPort: index-metric
   {{- end }}

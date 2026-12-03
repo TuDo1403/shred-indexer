@@ -214,9 +214,9 @@ impl Service {
         self.index_failures.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The history service is on and has not yet opened what it reads: `/metrics` publishes `history_serving` at 0
-    /// from the first scrape, so that a service that never opens is seen. A process with no history service
-    /// publishes neither history figure.
+    /// The history service is on and has not yet opened what it reads: `/metrics` publishes
+    /// `shred_indexer_history_serving` at 0 from the first scrape, so that a service that never opens is seen. A
+    /// process with no history service publishes neither history figure.
     pub fn history_waits(&self) {
         self.history_waits.store(true, Ordering::Relaxed);
     }

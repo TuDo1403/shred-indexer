@@ -48,9 +48,10 @@ fn starting() -> Reply {
 /// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
 /// does, every request is `503 starting`. It looks every half second for an index that is a store and a log the writer
 /// has opened, and opens only then (a failed open waits longer each time). What it does is counted in `service`
-/// (`history_serving`, which is 0 until the open succeeds, and `history_refresh_failures_total`). `serve` says
-/// [`Service::history_waits`] itself where it binds the port, so that the 0 is there through the node's wait and the
-/// import; saying it again here is harmless, and a caller that did not has the figure from here.
+/// (`shred_indexer_history_serving`, which is 0 until the open succeeds, and
+/// `shred_indexer_history_refresh_failures_total`). `serve` says [`Service::history_waits`] itself where it binds the
+/// port, so that the 0 is there through the node's wait and the import; saying it again here is harmless, and a caller
+/// that did not has the figure from here.
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,

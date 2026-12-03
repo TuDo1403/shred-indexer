@@ -576,7 +576,7 @@ fn a_refresh_period_of_zero_is_refused() {
 }
 
 /// `--refresh-secs` runs from 1 to 86,400 (a day), as `index --idle` does: a refresher that waits longer is a setting
-/// no one means. It is input validation, not what keeps the refresher from a panic: `builder::wait` refuses by itself a
+/// no one means. It is input validation, not what keeps the refresher from a panic: `waiting::wait` refuses by itself a
 /// period past what the clock counts (`u64::MAX` seconds), as its own error.
 #[test]
 fn a_refresh_period_past_a_day_is_refused() {

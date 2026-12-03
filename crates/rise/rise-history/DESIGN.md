@@ -26,15 +26,15 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 - **`state_at(block, tx)`**: `range_of` picks the last range with an anchor at or before the block (else `NoState`
   saying why). `start_for` takes the newest cached state in `[anchor, target]`, then a newer readable snapshot
   (one missing, damaged, of another block or of another build, which its header says, is skipped; the other builds'
-  count is one warning), else the anchor (`read_compatible`). `reach` replays to
+  count is one warning), else the anchor (`read_compatible`, its header's block checked first). `reach` replays to
   the end of the target block in one pass and caches it (8 states, tens of MB each; why 8 is not recorded). With a
   transaction index it applies the last block up to `upto` in that pass and caches the state of `block - 1`.
 - **Filling snapshots**: for each range, the multiples of `every` past the anchor with no snapshot whose header names this build
   and block. The plain fill replays from `start_for` to the last missing one; the checked fill from the snapshot `checked.json`
   names (or the anchor) to the range's end, calling `check` after every block, writing its own snapshot at every multiple it
   passes (over one of unknown origin) and moving the marker. A reducer error or a failed check records a stop and writes nothing
-  at or past it; the fill goes on to the next range. A check that could not be made (`Abort`) ends the fill with an error that
-  carries the stops recorded so far, and records nothing: the next checked fill checks that block again.
+  at or past it; the fill goes on to the next range, and past one whose anchor another reducer wrote (a warning; damage is returned
+  after the rest). `Abort` (a check that could not be made) ends the fill with an error carrying the stops so far, and records nothing.
 
 ## Invariants
 
@@ -52,8 +52,8 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 
 - **Anchors exist because events are changes and need a starting value**, and are kept for good; derived snapshots
   are valid for the build that wrote them and rebuilt when it changes (no migration). A release (the crate version
-  leads the string) makes them all stale and queries replay from the anchor until a fill: reading across versions as
-  anchors are would fix that, but would serve old state after a release that changes the reducer and not its revision.
+  leads the string) makes them all stale and queries replay from the anchor until a fill. Anchors are read across crate versions and
+  not revisions (that would serve old state after a change of the reducer's meaning): another revision's range has no state (`reads_anchor`).
 - **A reducer error in a fill records a stop** (the range claimed state it does not have) and does not end the fill
   (`docs/audit/2026-11-backfill.md`, section 11). A short replay costs a segment's decompression, 75 to 80 ms.
 - `History` sees the log, anchors and stops as they were at `open`. A kill between a block's push and the caller's

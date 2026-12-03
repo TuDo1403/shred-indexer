@@ -347,7 +347,7 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+    use std::{path::Path, sync::atomic::AtomicBool};
 
     use alloy::primitives::{Address, B256, I256};
     use alloy::sol_types::SolEvent;
@@ -366,7 +366,7 @@ mod tests {
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::copy(fixture.join(file), to).unwrap();
         }
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         dir
     }
 
@@ -487,7 +487,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let meta = empty_anchor(dir.path());
         write_segment(dir.path(), &meta, &[block(101, Vec::new())], 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
         // Refused at once, not after the draws: an account is never removed, so the last state says it for the range.
         assert!(error.contains("none of the ranges has one"), "{error}");
@@ -503,7 +503,7 @@ mod tests {
         let mut blocks: Vec<_> = (101..110).map(|n| block(n, Vec::new())).collect();
         blocks.push(block(110, vec![registration()]));
         write_segment(dir.path(), &meta, &blocks, 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         let report = history(&args(dir.path(), 5)).unwrap();
         assert_eq!(report.samples, 5, "{report:?}");
         assert_eq!(report.different, 0, "{:?}", report.differences);
@@ -531,7 +531,7 @@ mod tests {
         write_segment(dir.path(), &meta, &blocks, 3).unwrap();
         anchor(dir.path(), 200, &empty_state());
         write_segment(dir.path(), &meta, &empty_blocks(201, 210), 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 200)).unwrap();
         let args = HistoryArgs {
             users_per_point: 1,
@@ -565,7 +565,7 @@ mod tests {
         state.register(Address::repeat_byte(5), 5);
         anchor(dir.path(), 200, &state);
         write_segment(dir.path(), &meta, &empty_blocks(201, 210), 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
         anchor_of_another_revision(dir.path(), 100);
         let args = HistoryArgs {
@@ -598,7 +598,7 @@ mod tests {
         state.register(Address::repeat_byte(5), 5);
         anchor(dir.path(), 30_000, &state);
         write_segment(dir.path(), &meta, &empty_blocks(30_001, 30_001), 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
         anchor_of_another_revision(dir.path(), 100);
         let args = HistoryArgs {
@@ -622,7 +622,7 @@ mod tests {
         write_segment(dir.path(), &meta, &empty_blocks(101, 105), 3).unwrap();
         anchor(dir.path(), 300, &empty_state());
         write_segment(dir.path(), &meta, &empty_blocks(301, 305), 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 300)).unwrap();
         anchor_of_another_revision(dir.path(), 300);
@@ -647,7 +647,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let meta = empty_anchor(dir.path());
         write_segment(dir.path(), &meta, &empty_blocks(101, 105), 3).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
         let mut state = empty_state();
         state.register(Address::repeat_byte(5), 5);

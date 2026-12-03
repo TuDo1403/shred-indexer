@@ -3,7 +3,7 @@
 //! of every fifth.
 #![allow(dead_code, missing_docs, unreachable_pub, clippy::unwrap_used)]
 
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData, U256},
@@ -202,7 +202,7 @@ pub fn anchor(dir: &Path) {
 }
 
 pub fn build_index(dir: &Path) {
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    build(dir, &AtomicBool::new(false)).unwrap();
 }
 
 impl Fixture {

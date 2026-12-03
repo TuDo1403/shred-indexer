@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::primitives::{Address, B256, Bytes, U256, aliases::U56};
 use common::{addr, block, dump, log_of, meta, open, registered, seal, tracked, tx};
@@ -52,7 +52,7 @@ fn order_with_builder(account: Address, owner: u32, log_index: u32) -> LoggedLog
 }
 
 fn run(dir: &Path) -> BuildReport {
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).expect("build")
+    build(dir, &AtomicBool::new(false)).expect("build")
 }
 
 /// Blocks 10 to 12: the registration of `addr(5)` as user 5 comes first.
@@ -179,7 +179,7 @@ fn a_failed_segment_leaves_the_rest_exactly_covered_and_a_rerun_completes() {
     let second = write_segment(dir.path(), &meta(), &newer(), 3).expect("segment");
     let good = std::fs::read(&second).expect("read");
     std::fs::write(&second, &good[..good.len() / 2]).expect("truncate");
-    assert!(build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).is_err());
+    assert!(build(dir.path(), &AtomicBool::new(false)).is_err());
     let index = open(dir.path());
     assert_eq!(
         index.coverage(Table::Acct).expect("coverage"),
@@ -227,7 +227,7 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
         "no stale entries survive"
     );
 
-    build_index(&newer_builder, dir.path(), true, Duration::ZERO, &stop).expect("rebuild");
+    build_index(&newer_builder, dir.path(), &stop).expect("rebuild");
     reader.refresh().expect("refresh");
     // The rebuilt tables are the newer version's: a reader of the old version does not trust them, and the
     // newer one does.

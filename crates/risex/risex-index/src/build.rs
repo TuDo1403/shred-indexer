@@ -130,27 +130,20 @@ impl BuildReport {
 /// both wait.
 pub const IDLE: Duration = Duration::from_secs(60);
 
-/// Indexes what the store in `<log>/index` lacks of the log's sealed segments. With `once` it returns when
-/// that is done; otherwise it waits `idle` and looks again until `stop` is set.
-pub fn build(
-    log: &Path,
-    once: bool,
-    idle: Duration,
-    stop: &AtomicBool,
-) -> Result<BuildReport, IndexError> {
+/// Indexes what the store in `<log>/index` lacks of the log's sealed segments, in one pass: a builder that stands
+/// makes one pass at a time, as `serve`'s and `index` do.
+pub fn build(log: &Path, stop: &AtomicBool) -> Result<BuildReport, IndexError> {
     let index = Index::open(&log.join(crate::INDEX_DIR))?;
-    build_index(&index, log, once, idle, stop)
+    build_index(&index, log, stop)
 }
 
 /// [`build`] on a store already open.
 pub fn build_index(
     index: &Index,
     log: &Path,
-    once: bool,
-    idle: Duration,
     stop: &AtomicBool,
 ) -> Result<BuildReport, IndexError> {
-    build_index_with(index, log, once, idle, stop, &mut None, &mut |_| {})
+    build_index_with(index, log, stop, &mut None, &mut |_| {})
 }
 
 /// [`build_index`] that calls `progress` after each batch the inexact pass writes, once the event pass has
@@ -165,8 +158,6 @@ pub fn build_index(
 pub fn build_index_with(
     index: &Index,
     log: &Path,
-    once: bool,
-    idle: Duration,
     stop: &AtomicBool,
     kept: &mut Option<Reader>,
     progress: &mut dyn FnMut(&Index),
@@ -178,45 +169,33 @@ pub fn build_index_with(
             "dropped the tables of another builder version; they are rebuilt from the log"
         );
     }
-    // The newest anchor that could not be read, so that its failure is said once however many passes try it.
-    let mut unreadable = None;
-    loop {
-        seed_from_anchor(index, log, &mut report, &mut unreadable)?;
-        let reader = listed(log, kept)?;
-        let sealed = index_sealed(index, reader, stop, &mut report)?;
-        if stop.load(Ordering::Relaxed) {
-            return Ok(finish(index, &sealed, report, started));
-        }
-        let mut pass = Pass {
-            stop,
-            seen: sealed,
-            reader,
-            latest: None,
-            progress: &mut *progress,
-        };
-        // A failure here (a damaged anchor, a reducer error on the way to a block) must not stop the other
-        // tables from following the log: the pass is tried again at the next one. It is in the report, which is
-        // what a caller counts, or exits with.
-        match index_inexact(index, log, &mut pass, &mut report) {
-            Err(InexactError::Index(e @ IndexError::Engine(_)) | InexactError::EventPass(e)) => {
-                return Err(e);
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "the inexact pass failed; the other tables go on");
-                report.inexact_failed = Some(e.to_string());
-            }
-            Ok(()) => report.inexact_failed = None,
-        }
-        if once || stop.load(Ordering::Relaxed) {
-            return Ok(finish(index, &pass.seen, report, started));
-        }
-        let mut waited = Duration::ZERO;
-        while waited < idle && !stop.load(Ordering::Relaxed) {
-            let step = (idle - waited).min(Duration::from_millis(100));
-            std::thread::sleep(step);
-            waited += step;
-        }
+    seed_from_anchor(index, log, &mut report)?;
+    let reader = listed(log, kept)?;
+    let sealed = index_sealed(index, reader, stop, &mut report)?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(finish(index, &sealed, report, started));
     }
+    let mut pass = Pass {
+        stop,
+        seen: sealed,
+        reader,
+        latest: None,
+        progress,
+    };
+    // A failure here (a damaged anchor, a reducer error on the way to a block) must not stop the other
+    // tables from following the log: the pass is tried again at the next one. It is in the report, which is
+    // what a caller counts, or exits with.
+    match index_inexact(index, log, &mut pass, &mut report) {
+        Err(InexactError::Index(e @ IndexError::Engine(_)) | InexactError::EventPass(e)) => {
+            return Err(e);
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "the inexact pass failed; the other tables go on");
+            report.inexact_failed = Some(e.to_string());
+        }
+        Ok(()) => report.inexact_failed = None,
+    }
+    Ok(finish(index, &pass.seen, report, started))
 }
 
 /// What the inexact pass shares with the event pass it makes way for.
@@ -500,16 +479,10 @@ fn read_registry(path: &Path) -> Result<Vec<(Address, u32)>, StoreError> {
 /// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after the
 /// registrations, which events alone then never show. One batch writes the addresses and moves the entries that were
 /// pending under them. An anchor that cannot be read costs the timelines those addresses and nothing else: every pass
-/// tries it again, and says so once per call (`unreadable`): at every pass of a builder that makes one pass per
-/// call, as `serve`'s and `index`'s do. The handle remembers the anchor it has read, so the passes of a service that
-/// keeps it do not read the snapshot again.
+/// tries it again, and says so each time, at every pass of a builder (`serve`'s and `index`'s alike). The handle
+/// remembers the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
 /// An anchor another reducer wrote is set aside by its header, said once per handle, and no failure.
-fn seed_from_anchor(
-    index: &Index,
-    log: &Path,
-    report: &mut BuildReport,
-    unreadable: &mut Option<u64>,
-) -> Result<(), IndexError> {
+fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Result<(), IndexError> {
     report.anchor_failed = None;
     let newest = match newest_anchor(log) {
         Ok(Some(block)) => block,
@@ -542,15 +515,11 @@ fn seed_from_anchor(
     let registry = match read_registry(&path) {
         Ok(registry) => registry,
         Err(e) => {
-            // Tried again at every pass, of this call and of the next, because the failure may be a moment's;
-            // the cost is one snapshot read per pass while the anchor stays unreadable. Said once by this
-            // call. A conflict or a failed write below is not remembered either. A damaged anchor is counted, as
-            // the inexact pass's failure is.
+            // Tried again at every pass, because the failure may be a moment's; the cost is one snapshot read per
+            // pass while the anchor stays unreadable, and one line. A conflict or a failed write below is not
+            // remembered either. A damaged anchor is counted, as the inexact pass's failure is.
             report.anchor_failed = Some(format!("{}: {e}", path.display()));
-            if *unreadable != Some(newest) {
-                tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
-                *unreadable = Some(newest);
-            }
+            tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
             return Ok(());
         }
     };

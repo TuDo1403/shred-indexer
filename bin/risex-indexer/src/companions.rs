@@ -54,7 +54,7 @@ pub fn spawn_builder(
             let (mut index, mut listing) = (None, None);
             while !flag.load(Ordering::Relaxed) {
                 if openable(&log) {
-                    pass(&log, &mut index, &mut listing, idle, &flag, &service);
+                    pass(&log, &mut index, &mut listing, &flag, &service);
                 }
                 wait(idle, &flag);
             }
@@ -81,7 +81,6 @@ pub fn build_pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
-    idle: Duration,
     stop: &AtomicBool,
     service: &Service,
 ) -> Result<BuildReport, IndexError> {
@@ -101,7 +100,7 @@ pub fn build_pass(
             service.index_progressed(last);
         }
     };
-    let report = build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
+    let report = build_index_with(index, log, stop, listing, &mut progress)?;
     let covered = index
         .coverage(Table::Txh)?
         .last()
@@ -148,12 +147,11 @@ pub fn counted_pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
-    idle: Duration,
     stop: &AtomicBool,
     service: &Service,
 ) -> eyre::Result<BuildReport> {
     counted(index, listing, service, |index, listing| {
-        build_pass(log, index, listing, idle, stop, service)
+        build_pass(log, index, listing, stop, service)
     })
 }
 
@@ -162,11 +160,10 @@ fn pass(
     log: &Path,
     index: &mut Option<Index>,
     listing: &mut Option<Reader>,
-    idle: Duration,
     stop: &AtomicBool,
     service: &Service,
 ) {
-    if let Err(error) = counted_pass(log, index, listing, idle, stop, service) {
+    if let Err(error) = counted_pass(log, index, listing, stop, service) {
         warn!(%error, "an index pass failed; trying again at the next one");
     }
 }

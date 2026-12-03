@@ -284,7 +284,6 @@ mod stored {
     use std::{
         path::{Path, PathBuf},
         sync::atomic::AtomicBool,
-        time::Duration,
     };
 
     use alloy::primitives::Address;
@@ -328,7 +327,7 @@ mod stored {
     }
 
     pub(crate) fn run(dir: &Path) {
-        build(dir, true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir, &AtomicBool::new(false)).unwrap();
     }
 
     /// The fixture's blocks `from..=to` as one sealed segment of `dir`.
@@ -563,7 +562,7 @@ fn a_build_in_two_parts_stores_the_same_changes() {
 
 /// A small log whose oracle goes stale between two blocks: the time move alone changes a mark.
 mod synthetic {
-    use std::{sync::atomic::AtomicBool, time::Duration};
+    use std::sync::atomic::AtomicBool;
 
     use alloy::{
         primitives::{Address, B256, I256, Log, U256, address},
@@ -695,7 +694,7 @@ mod synthetic {
         )
         .unwrap();
         add_anchor::<Risex>(dir.path(), &path).unwrap();
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        build(dir.path(), &AtomicBool::new(false)).unwrap();
 
         let index = Index::open(&dir.path().join("index")).unwrap();
         let history = risex_dapp::history::open(dir.path()).unwrap();

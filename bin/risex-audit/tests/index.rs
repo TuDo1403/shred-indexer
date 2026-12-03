@@ -1,7 +1,7 @@
 //! `risex-audit index`: stat, an account, a transaction, and the comparison with a scan.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::{
     primitives::{Address, B256, Bytes, aliases::U56},
@@ -107,7 +107,7 @@ fn blocks() -> Vec<LoggedBlock> {
 
 fn built(dir: &Path) {
     write_segment(dir, &meta(), &blocks(), 3).unwrap();
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    build(dir, &AtomicBool::new(false)).unwrap();
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn check_sets_aside_a_newest_anchor_another_reducer_wrote_as_the_builder_does() 
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let old = "0.0.1+contracts-v0.1.30+state-3";
     rise_store::write(&path, old, 4153, 9, B256::repeat_byte(9), 1_009, &0u64).unwrap();
-    let built = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let built = build(dir.path(), &AtomicBool::new(false)).unwrap();
     assert!(built.anchor_failed.is_none(), "{:?}", built.anchor_failed);
     let args = CheckArgs {
         log: dir.path().into(),
@@ -299,7 +299,7 @@ fn check_says_a_set_aside_newest_anchor_over_an_index_seeded_from_it() {
     let dir = tempfile::tempdir().unwrap();
     write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
     anchor_with_user_six(dir.path());
-    let built = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let built = build(dir.path(), &AtomicBool::new(false)).unwrap();
     assert_eq!(built.seeded, 1);
     let path = rise_history::anchor_path(dir.path(), 9);
     std::fs::remove_file(&path).unwrap();
@@ -328,7 +328,7 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
     let dir = tempfile::tempdir().unwrap();
     write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
     anchor_with_user_six(dir.path());
-    build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    build(dir.path(), &AtomicBool::new(false)).unwrap();
     let args = CheckArgs {
         log: dir.path().into(),
         accounts: 10,

@@ -106,7 +106,7 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
     let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
     let report = tokio::task::spawn_blocking(move || {
         passes(once, idle, &stop, |index, listing| {
-            counted_pass(&log, index, listing, idle, &stop, &service)
+            counted_pass(&log, index, listing, &stop, &service)
         })
     })
     .await??;
@@ -230,12 +230,11 @@ mod tests {
     /// The pass the process makes over `log`, counted through `service`.
     fn made<'a>(
         log: &'a std::path::Path,
-        idle: Duration,
         still: &'a AtomicBool,
         service: &'a Service,
     ) -> impl FnMut(&mut Option<Index>, &mut Option<Reader>) -> eyre::Result<BuildReport> + Send + 'a
     {
-        move |index, listing| counted_pass(log, index, listing, idle, still, service)
+        move |index, listing| counted_pass(log, index, listing, still, service)
     }
 
     /// Runs `passes` standing on a thread, each pass made by `pass`, until `done` is true; then stops it and returns
@@ -273,11 +272,11 @@ mod tests {
         std::fs::write(log.path().join("index"), b"a file").unwrap();
         let (idle, still) = (Duration::from_millis(10), AtomicBool::new(false));
         let once = Service::default();
-        assert!(passes(true, idle, &still, made(log.path(), idle, &still, &once)).is_err());
+        assert!(passes(true, idle, &still, made(log.path(), &still, &once)).is_err());
         assert_eq!(once.figures().index_failures, 1);
 
         let service = Service::default();
-        let report = standing(idle, made(log.path(), idle, &still, &service), || {
+        let report = standing(idle, made(log.path(), &still, &service), || {
             service.figures().index_failures >= 2
         });
         assert!(report.is_ok());

@@ -361,13 +361,7 @@ async fn the_history_port_says_starting_until_the_index_exists() {
     .unwrap();
     let _ = b;
     rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &snap).unwrap();
-    risex_index::build::build(
-        dir.path(),
-        true,
-        Duration::ZERO,
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .unwrap();
+    risex_index::build::build(dir.path(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let (status, body) = get(addr, "/v1/status").await;

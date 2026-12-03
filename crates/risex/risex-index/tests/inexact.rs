@@ -3,7 +3,6 @@
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
 use alloy::{
@@ -135,7 +134,7 @@ fn anchor(dir: &Path, at: u64) {
 }
 
 fn run(dir: &Path) -> BuildReport {
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).expect("build")
+    build(dir, &AtomicBool::new(false)).expect("build")
 }
 
 fn reader(dir: &Path) -> Index {
@@ -344,8 +343,7 @@ fn an_unreadable_anchor_does_not_stop_the_other_tables() {
         b"not a snapshot",
     )
     .expect("write");
-    let report = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false))
-        .expect("the build goes on");
+    let report = build(dir.path(), &AtomicBool::new(false)).expect("the build goes on");
     assert_eq!(report.blocks, 5);
     let index = reader(dir.path());
     assert_eq!(
@@ -518,7 +516,7 @@ fn run_with(
     stop: &AtomicBool,
     progress: &mut dyn FnMut(&Index),
 ) -> BuildReport {
-    build_index_with(index, dir, true, Duration::ZERO, stop, &mut None, progress).expect("build")
+    build_index_with(index, dir, stop, &mut None, progress).expect("build")
 }
 
 fn open_index(dir: &Path) -> Index {
@@ -670,8 +668,6 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
     let result = build_index_with(
         &index,
         dir.path(),
-        true,
-        Duration::ZERO,
         &AtomicBool::new(false),
         &mut None,
         &mut progress,
@@ -698,7 +694,7 @@ fn try_pass(
     kept: &mut Option<Reader>,
 ) -> Result<BuildReport, IndexError> {
     let stop = AtomicBool::new(false);
-    build_index_with(index, dir, true, Duration::ZERO, &stop, kept, &mut |_| {})
+    build_index_with(index, dir, &stop, kept, &mut |_| {})
 }
 
 /// Two sealed segments (101-105 with a placement, 106-110), the anchor at 100, and an open segment of 111-113.

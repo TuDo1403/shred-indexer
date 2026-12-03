@@ -3,11 +3,7 @@
 
 mod common;
 
-use std::{
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::primitives::{Address, B256};
 use common::{addr, block, dump, log_of, open, registered, seal, tx};
@@ -102,7 +98,7 @@ fn snapshot(path: &Path, at: u64, accounts: &[(Address, u32)]) {
 }
 
 fn try_run(dir: &Path) -> Result<BuildReport, IndexError> {
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false))
+    build(dir, &AtomicBool::new(false))
 }
 
 fn run(dir: &Path) -> BuildReport {
@@ -244,56 +240,20 @@ fn no_anchor_means_events_only() {
     assert!(index.coverage(Table::Acct).expect("coverage").len() == 1);
 }
 
-/// Stops the builder when the test ends by a failed assertion too, or the scope would wait for it for ever.
-struct StopOnDrop<'a>(&'a AtomicBool);
-
-impl Drop for StopOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
+/// An anchor that arrives after a build is seen by the next build on the same handle, which is how a standing builder
+/// (one pass per call) learns it: the address that was pending under no user moves to its timeline.
 #[test]
-fn a_running_builder_sees_an_anchor_that_arrives_while_it_idles() {
+fn a_build_on_a_kept_handle_sees_an_anchor_that_arrived_since_the_last() {
     let dir = tempfile::tempdir().expect("tempdir");
     seal(dir.path(), &unregistered());
+    let index = Index::open(&dir.path().join("index")).expect("open");
     let stop = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let builder = scope.spawn(|| build(dir.path(), false, Duration::from_millis(20), &stop));
-        let _guard = StopOnDrop(&stop);
-        // Wait for the first pass: the segment is indexed and the address is pending.
-        let started = Instant::now();
-        loop {
-            let ready = Index::open_read_only(&dir.path().join("index"))
-                .ok()
-                .is_some_and(|i| !i.pending(addr(5)).unwrap_or_default().is_empty());
-            if ready {
-                break;
-            }
-            assert!(started.elapsed() < Duration::from_secs(20), "first pass");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        anchor(dir.path(), 19, &[(addr(5), 5)]);
-        let started = Instant::now();
-        loop {
-            let done = Index::open_read_only(&dir.path().join("index"))
-                .ok()
-                .is_some_and(|i| i.user_of(addr(5)).ok().flatten() == Some(5));
-            if done {
-                break;
-            }
-            assert!(started.elapsed() < Duration::from_secs(20), "anchor seen");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        drop(_guard);
-        builder.join().expect("join").expect("build");
-    });
-    assert!(
-        open(dir.path())
-            .pending(addr(5))
-            .expect("pending")
-            .is_empty()
-    );
+    let again = || build_index(&index, dir.path(), &stop).expect("build");
+    assert_eq!(again().seeded, 0);
+    assert!(!index.pending(addr(5)).expect("pending").is_empty());
+    anchor(dir.path(), 19, &[(addr(5), 5)]);
+    assert_eq!(again().seeded, 1);
+    assert!(index.pending(addr(5)).expect("pending").is_empty());
 }
 
 /// An anchor is never rewritten, so a handle that has read the newest one does not read it again: the passes of
@@ -305,7 +265,7 @@ fn a_handle_that_builds_again_does_not_read_the_same_anchor_again() {
     anchor(dir.path(), 19, &[(addr(5), 5)]);
     let index = Index::open(&dir.path().join("index")).expect("open");
     let stop = AtomicBool::new(false);
-    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop).expect("build");
+    let again = || build_index(&index, dir.path(), &stop).expect("build");
     assert_eq!(again().seeded, 1);
     // The kept anchor now names another id for the address: a pass that read it would refuse it.
     snapshot(
@@ -329,7 +289,7 @@ fn a_seeding_that_fails_is_tried_again_by_the_next_build_on_the_handle() {
     seal(dir.path(), &older());
     let index = Index::open(&dir.path().join("index")).expect("open");
     let stop = AtomicBool::new(false);
-    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop);
+    let again = || build_index(&index, dir.path(), &stop);
     again().expect("the events register addr(5) as user 5");
     // An anchor that arrives later and disagrees with the stored registration.
     anchor(dir.path(), 11, &[(addr(5), 6)]);
@@ -349,7 +309,7 @@ fn an_unreadable_anchor_is_read_again_by_the_next_build_on_the_handle() {
     std::fs::write(&path, b"not a snapshot").expect("damage");
     let index = Index::open(&dir.path().join("index")).expect("open");
     let stop = AtomicBool::new(false);
-    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop).expect("build");
+    let again = || build_index(&index, dir.path(), &stop).expect("build");
     assert_eq!(again().seeded, 0, "events only while the anchor is damaged");
     snapshot(&path, 19, &[(addr(5), 5)]);
     assert_eq!(again().seeded, 1, "the anchor is read again once it can be");
@@ -370,49 +330,4 @@ fn a_coverage_file_that_does_not_parse_does_not_stop_the_seed() {
         report.inexact_failed.is_some(),
         "the inexact pass needs the stops"
     );
-}
-
-/// The `index` process makes one build call for its life: an anchor that cannot be read at its first pass is
-/// read again at a later pass of the same call, when the failure was a moment's.
-#[test]
-fn a_running_builder_reads_an_anchor_again_that_it_could_not_read_at_an_earlier_pass() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    seal(dir.path(), &unregistered());
-    anchor(dir.path(), 19, &[(addr(5), 5)]);
-    let path = rise_history::anchors_dir(dir.path()).join("19.snap");
-    std::fs::write(&path, b"not a snapshot").expect("damage");
-    let stop = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let builder = scope.spawn(|| build(dir.path(), false, Duration::from_millis(20), &stop));
-        let _guard = StopOnDrop(&stop);
-        // Wait for the first pass: the segment is indexed, the anchor was refused, and the address is pending.
-        let started = Instant::now();
-        loop {
-            let ready = Index::open_read_only(&dir.path().join("index"))
-                .ok()
-                .is_some_and(|i| !i.pending(addr(5)).unwrap_or_default().is_empty());
-            if ready {
-                break;
-            }
-            assert!(started.elapsed() < Duration::from_secs(20), "first pass");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        snapshot(&path, 19, &[(addr(5), 5)]);
-        let started = Instant::now();
-        loop {
-            let done = Index::open_read_only(&dir.path().join("index"))
-                .ok()
-                .is_some_and(|i| i.user_of(addr(5)).ok().flatten() == Some(5));
-            if done {
-                break;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "anchor read again"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        drop(_guard);
-        builder.join().expect("join").expect("build");
-    });
 }

@@ -344,9 +344,10 @@ pub(crate) fn refused_by_header<D: Dapp>(dir: &Path, anchor: u64) -> Option<Hist
 /// changes: its range has no state for this build, and nothing is looked into to find out (not the range's history
 /// snapshots, and not the anchor's whole file). `None` for any other state of the anchor, damage included. The one
 /// decision, asked on every route that reads a range's state, which is named by the route and not by its readers:
-/// [`crate::History`]'s queries (the start of a state, the fills, the inexact pass, and the state queries of the API
-/// and of the audit tool), its listing ([`crate::History::held_and_set_aside`]), the `replay` command, and
-/// `risex_index::anchor_registry` (the index builder's seed and an audit of the index's address table).
+/// [`crate::History`]'s queries (the start of a state, the fills, the inexact pass, the state queries of the API and
+/// of the audit tool, and the `replay` command, which opens a `History`), its listing
+/// ([`crate::History::held_and_set_aside`]), and `risex_index::anchor_registry` (the index builder's seed and an audit
+/// of the index's address table).
 pub fn other_reducers_refusal<D: Dapp>(dir: &Path, anchor: u64) -> Option<HistoryError> {
     refusal_or_damage(refused_by_header::<D>(dir, anchor)).ok()
 }

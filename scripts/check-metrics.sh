@@ -5,9 +5,11 @@
 #   scripts/check-metrics.sh --self-test   the script's own cases, on a throwaway tree
 #
 # The metrics the service exposes are the table in bin/risex-indexer/tests/metrics.rs (a test keeps it equal
-# to what `render` writes). Every `shred_indexer_*` name in deploy/ must be one of them, or a histogram's
-# `_bucket`, `_sum` or `_count`. Metrics of Prometheus itself (`up`) are not the service's and are not checked.
-# No name found in deploy/ is an error too: the files moved, or the check reads nothing.
+# to what `render` writes, the dapp's four gauges by the names the glue lists). Every `shred_indexer_*` name in
+# deploy/prometheus/alerts.yml and in deploy/grafana/dashboards must be one of them, or a histogram's `_bucket`, `_sum`
+# or `_count`. Other files that name a metric are not read (alerts.test.yml, deploy/helm/README.md). Metrics of
+# Prometheus itself (`up`) are not the service's and are not checked. No name found in those two is an error too: the
+# files moved, or the check reads nothing.
 set -euo pipefail
 
 # Checks the tree at $1.
@@ -20,7 +22,7 @@ check() {
     # Both inputs: grep still prints the names of the one it can read when the other is gone.
     [[ -f $root/deploy/prometheus/alerts.yml && -d $root/deploy/grafana/dashboards ]] || { echo "check-metrics: deploy/prometheus/alerts.yml or deploy/grafana/dashboards is missing" >&2; return 1; }
     used=$(grep -rhoE 'shred_indexer_[a-z_]+' "$root/deploy/prometheus/alerts.yml" "$root/deploy/grafana/dashboards" | sort -u) || true
-    [[ -n $used ]] || { echo "check-metrics: deploy/ names no shred_indexer_ metric: the alert rules or the dashboards moved" >&2; return 1; }
+    [[ -n $used ]] || { echo "check-metrics: the alert rules and the dashboards name no shred_indexer_ metric: they moved" >&2; return 1; }
 
     while IFS= read -r name; do
         local base=${name%_bucket}
@@ -28,10 +30,10 @@ check() {
         base=${base%_count}
         if grep -q "^\"$name\"," <<<"$known"; then continue; fi
         if [[ $base != "$name" ]] && grep -q "^\"$base\",\"histogram\"" <<<"$known"; then continue; fi
-        echo "check-metrics: deploy/ names $name, which the service does not expose" >&2
+        echo "check-metrics: the alert rules or the dashboards name $name, which the service does not expose" >&2
         status=1
     done <<<"$used"
-    [[ $status -eq 0 ]] && echo "check-metrics: every metric named in deploy/ exists"
+    [[ $status -eq 0 ]] && echo "check-metrics: every metric the alert rules and the dashboards name exists"
     return "$status"
 }
 

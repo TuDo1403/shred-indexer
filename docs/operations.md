@@ -83,12 +83,19 @@ no damage either, and its range has no state for this build (section 17).
 A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
 it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
 since, an address that moved) is refused like another reducer's, but not at the same point. Another reducer's snapshot and
-anchor are set aside when they are read, and an older snapshot of this build that fits is then taken. A snapshot of another
-config is set aside when it is read; the log's state is checked when it is chosen, and no older snapshot takes its place (an
-import refuses a node behind the log, so none is written): the start refuses, and `serve` imports at the tip. So beside a log
-that cannot give a state either kind fails the start naming the snapshot set aside and the log, and beside a log whose state
-fits the snapshot is not used, whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's
-is. When the refusal leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
+anchor are set aside (ignored, and left where they are) when they are read, and an older snapshot of this build that fits, outside
+every range of the log, is then taken. A snapshot of another config is set aside when it is read; the log's state is checked when it
+is chosen, and no older snapshot takes its place: a run from one re-applies blocks the log already holds, recorded under the config
+the log's state is refused for, and the writer keeps the log's copy of them. A snapshot inside a range of the log (below its last
+block, such as one `risex-audit bootstrap --block` wrote) is the log's state only if the anchor of that range is this config's
+too, which the start reads once and checks: if it is not (another config's, or another reducer's) the snapshot is set aside, and
+the start refuses it naming its block, the log's last block and the anchor, so a bootstrap for a config release is made after the
+log's last block (`run` says which). The start refuses, and `serve` imports at the tip. So beside a log that cannot give a state
+either kind fails the start naming the snapshot set aside and the log, and beside a log whose state fits the snapshot is not used,
+whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's is. A snapshot that is there and
+cannot be read (another `SCHEMA_VERSION`, a checksum, a cut file, a permission) is damage, not a refusal: with no state to start from
+instead the start fails leading with its path and why (`serve` parks with it as the reason), and `run --import` does not import over
+it, as it does not over a damaged log; with the log's state to start from it is set aside with a warning. When the refusal leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
 differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import`
 refuses it, naming the state refused and what differs. `risex-audit views` checks a snapshot against the config and fails naming
 what differs; `backfill --replay` and the other `risex-audit` readers of a snapshot (`shadow`, `shreds check`, `diff-snapshots`,

@@ -44,6 +44,7 @@ pub fn spawn_builder(
     idle: Duration,
     service: Arc<Service>,
 ) -> std::io::Result<Builder> {
+    service.index_runs();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
     let thread = std::thread::Builder::new()

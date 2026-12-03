@@ -178,6 +178,14 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
         "shred_indexer_parked",
         "shred_indexer_importing",
         "shred_indexer_reimports_total",
+    ] {
+        assert_eq!(value(&text, name), 0, "{name}");
+    }
+    // No builder runs in this process: it publishes none of the index's figures.
+    assert!(!text.contains("shred_indexer_index_"), "{text}");
+    service.index_runs();
+    let (_, text) = get(addr, "/metrics").await;
+    for name in [
         "shred_indexer_index_passes_total",
         "shred_indexer_index_failures_total",
         "shred_indexer_index_covered_block",
@@ -262,12 +270,14 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 fn the_builder_indexes_a_segment_sealed_while_serving() {
     let dir = tempfile::tempdir().unwrap();
     let service = Arc::new(Service::default());
+    assert!(!service.figures().index_builds);
     let builder = spawn_builder(
         dir.path().to_owned(),
         Duration::from_millis(20),
         Arc::clone(&service),
     )
     .unwrap();
+    assert!(service.figures().index_builds, "its figures are published");
     // Nothing to index yet, and nothing created: the data directory is still empty to a start.
     std::thread::sleep(Duration::from_millis(100));
     assert!(!dir.path().join(INDEX_DIR).exists());

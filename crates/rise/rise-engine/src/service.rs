@@ -143,6 +143,7 @@ pub struct Service {
     phase: Mutex<ServicePhase>,
     status: Mutex<Option<Arc<Status>>>,
     reimports: AtomicU64,
+    index_builds: AtomicBool,
     index_passes: AtomicU64,
     index_failures: AtomicU64,
     index_covered: AtomicU64,
@@ -187,6 +188,13 @@ impl Service {
         self.status.lock().ok().and_then(|slot| slot.clone())
     }
 
+    /// An index builder runs in this process: `/metrics` publishes the `index_*` figures, from the first scrape. A
+    /// process with no builder publishes none, so that the process that builds is their only source (a permanent 0
+    /// beside it would read as a builder that does nothing).
+    pub fn index_runs(&self) {
+        self.index_builds.store(true, Ordering::Relaxed);
+    }
+
     /// The index builder finished a pass: the index covers up to `covered`.
     pub fn index_passed(&self, covered: u64) {
         self.index_passes.fetch_add(1, Ordering::Relaxed);
@@ -229,6 +237,7 @@ impl Service {
             importing: u64::from(matches!(phase, ServicePhase::Importing { .. })),
             parked: u64::from(matches!(phase, ServicePhase::Parked(_))),
             reimports: self.reimports(),
+            index_builds: self.index_builds.load(Ordering::Relaxed),
             index_passes: self.index_passes.load(Ordering::Relaxed),
             index_failures: self.index_failures.load(Ordering::Relaxed),
             index_covered_block: self.index_covered.load(Ordering::Relaxed),

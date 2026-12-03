@@ -411,7 +411,9 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
             s.history_refresh_failures,
         );
     }
-    index(m, s);
+    if s.index_builds {
+        index(m, s);
+    }
 }
 
 /// The index builder's figures: what `serve` and the `index` process both say of it, from this one function.

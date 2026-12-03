@@ -104,9 +104,10 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_shred_to_applied_seconds", "histogram"),
 ];
 
-/// A process with a history service, which waits to open what it reads: the figures only such a process publishes.
-fn with_history() -> ServiceFigures {
+/// A process with what not every one has: an index builder, and a history service that waits to open what it reads.
+fn with_both() -> ServiceFigures {
     ServiceFigures {
+        index_builds: true,
         history_serving: Some(0),
         ..ServiceFigures::default()
     }
@@ -205,7 +206,7 @@ fn every_metric_is_listed_with_its_type() {
             ("shred_indexer_accounts_negative_equity", "Accounts.", 1),
             ("shred_indexer_accounts_unknown", "Accounts.", 2),
         ],
-        service: with_history(),
+        service: with_both(),
         ..Snapshot::default()
     };
     let got = parse(&render(&snapshot)).types;
@@ -228,7 +229,7 @@ fn a_snapshot_of_zeros_renders_every_metric() {
     ];
     let snapshot = Snapshot {
         silent: silent.clone(),
-        service: with_history(),
+        service: with_both(),
         ..Snapshot::default()
     };
     let parsed = parse(&render(&snapshot));
@@ -277,13 +278,34 @@ fn the_history_figures_are_published_only_where_there_is_a_history_service() {
         )
     };
     assert_eq!(figures(ServiceFigures::default()), (None, None));
-    assert_eq!(figures(with_history()), (Some(0.0), Some(0.0)));
+    assert_eq!(figures(with_both()), (Some(0.0), Some(0.0)));
     let serving = ServiceFigures {
         history_serving: Some(1),
         history_refresh_failures: 3,
         ..ServiceFigures::default()
     };
     assert_eq!(figures(serving), (Some(1.0), Some(3.0)));
+}
+
+/// The index builder's three figures are published by a process that has a builder, from its first scrape, and by no
+/// other: the indexer beside an `index` process would otherwise show a series that is 0 for ever beside the builder's.
+#[test]
+fn the_index_figures_are_published_only_where_an_index_builder_runs() {
+    let published = |service| {
+        let types = parse(&render(&Snapshot {
+            service,
+            ..Snapshot::default()
+        }))
+        .types;
+        [
+            "shred_indexer_index_passes_total",
+            "shred_indexer_index_failures_total",
+            "shred_indexer_index_covered_block",
+        ]
+        .map(|name| types.contains_key(name))
+    };
+    assert_eq!(published(ServiceFigures::default()), [false; 3]);
+    assert_eq!(published(with_both()), [true; 3]);
 }
 
 /// What a plugin dropped is labelled with the plugin, all three of its counters from the start, at 0: a rule that

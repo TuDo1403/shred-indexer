@@ -143,7 +143,11 @@ fn registry(
 ) -> eyre::Result<(HashMap<Address, u32>, Vec<String>)> {
     let mut users: HashMap<Address, u32> = HashMap::new();
     let mut conflicts = Vec::new();
-    if let Some(block) = newest_anchor(log)? {
+    // The builder's seed sets another reducer's anchor aside from its header, with no registry and no failure, and so
+    // does this: the table the index holds has the addresses of events alone. A damaged anchor is a failure here too.
+    if let Some(block) = newest_anchor(log)?
+        && rise_history::other_reducers_refusal::<risex_dapp::Risex>(log, block).is_none()
+    {
         users.extend(anchor_registry(log, block)?);
     }
     for &(from, to) in ranges {

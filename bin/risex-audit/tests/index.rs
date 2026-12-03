@@ -259,6 +259,34 @@ fn anchor_with_user_six(dir: &Path) {
     rise_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
 }
 
+/// The newest anchor is another reducer's: the builder sets it aside, as no failure, and the addresses of its registry
+/// come from events alone. The check expects the same and finds no difference, where it used to end in the error of
+/// reading that anchor. A damaged newest anchor is a failure still.
+#[test]
+fn check_sets_aside_a_newest_anchor_another_reducer_wrote_as_the_builder_does() {
+    let dir = tempfile::tempdir().unwrap();
+    write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
+    let path = rise_history::anchor_path(dir.path(), 9);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    rise_store::write(&path, old, 4153, 9, B256::repeat_byte(9), 1_009, &0u64).unwrap();
+    let built = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    assert!(built.anchor_failed.is_none(), "{:?}", built.anchor_failed);
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+
+    std::fs::write(&path, b"junk").unwrap();
+    let error = check(&args).unwrap_err();
+    assert!(format!("{error:#}").contains("9.snap"), "{error:#}");
+}
+
 #[test]
 fn check_expects_the_addresses_of_the_newest_anchor() {
     let dir = tempfile::tempdir().unwrap();

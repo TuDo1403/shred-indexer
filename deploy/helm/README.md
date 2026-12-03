@@ -3,7 +3,8 @@
 A chart and the mainnet values for the indexer, prepared here and **not applied anywhere**: nothing was written to
 the argocd repository. It follows the bridge (`apps/rise-bridge`, `helm-common-chart` v0.1.7) in how values and
 `env` are written, and `apps/rise-replica` for the StatefulSet. The common chart has no StatefulSet template, so
-this chart carries its own beside a copy of the common chart's `envvar_inject` helper and a ServiceMonitor modelled on the common chart's.
+this chart carries its own beside a copy of the common chart's `envvar_inject` helper and a ServiceMonitor modelled on
+the common chart's.
 
 What it deploys: one StatefulSet (one replica, never more: two processes on one `/data` are refused by a lock), one
 volume of the class and size `storage.className` and `storage.size` give (gp3, Retain, `ReadWriteOnce`; never EFS), a

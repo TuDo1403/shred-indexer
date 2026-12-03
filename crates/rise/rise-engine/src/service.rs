@@ -20,7 +20,7 @@ use std::{
 
 use crate::{
     glue::Sound,
-    start::{Start, Unusable, locate},
+    start::{Located, Start, Unusable, locate},
     stopped::Stopped,
 };
 use eyre::WrapErr;
@@ -314,7 +314,7 @@ async fn decide<E: Engine>(
     let (own, log) = (data.snapshot(), data.log());
     let (labels, remedy) = (engine.history_labels(), engine.remedy());
     let fits = engine.fits();
-    let (found, unusable, _) = {
+    let Located { found, refused, .. } = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
             locate::<E::Dapp>(Some(&own), Some(&log), labels, |_| remedy.to_owned(), fits)
@@ -337,7 +337,7 @@ async fn decide<E: Engine>(
     );
     // Whole files this run cannot use (another reducer's, or imported under another config) and nothing else wrong,
     // so what `begin` would refuse to import over is imported again.
-    let how = match (how, unusable) {
+    let how = match (how, refused) {
         (Begin::Refuse, Some(why)) => Begin::Reimport { why },
         (how, _) => how,
     };

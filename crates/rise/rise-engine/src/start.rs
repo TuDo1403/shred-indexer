@@ -155,13 +155,20 @@ pub fn find_start<D: Dapp>(
     labels: &'static [&'static str],
     remedy: impl Fn(Option<u64>) -> String,
 ) -> eyre::Result<Option<Start<D::State>>> {
-    locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|(start, ..)| start)
+    locate::<D>(own, log, labels, remedy, |_| Ok(())).map(|located| located.found)
 }
 
-/// What [`locate`] found: the state to start from, or why there is none beyond nothing being there; and the last block
-/// the log gives a state at ([`History::last_state_block`]) when it was read, which a refusal names as the block to
-/// import after, so that nothing lists the log again for it.
-pub type Located<S> = (Option<Start<S>>, Option<Unusable>, Option<u64>);
+/// What [`locate`] found.
+#[derive(Debug)]
+pub struct Located<S> {
+    /// The state to start from.
+    pub found: Option<Start<S>>,
+    /// Why there is none beyond nothing being there: a state that was refused.
+    pub refused: Option<Unusable>,
+    /// The last block the log gives a state at ([`History::last_state_block`]) when it was read, which a refusal names
+    /// as the block to import after, so that nothing lists the log again for it.
+    pub reach: Option<u64>,
+}
 
 /// `why` as the refusal of a state by the app's check, said once where it is made.
 fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
@@ -388,7 +395,11 @@ pub fn locate<D: Dapp>(
         millis = began.elapsed().as_millis(),
         "starting state chosen"
     );
-    Ok((Some(start), None, reach))
+    Ok(Located {
+        found: Some(start),
+        refused: None,
+        reach,
+    })
 }
 
 /// What a start that found no state to start from is. A refusal is for the caller to act on (it is no damage, and a
@@ -405,7 +416,11 @@ fn without_a_state<S>(
     let log = failed.map(|why| format!(" (the log: {why})"));
     let remedy = remedy(reach);
     match (other, unreadable, log) {
-        (other, None, None) => Ok((None, other, reach)),
+        (other, None, None) => Ok(Located {
+            found: None,
+            refused: other,
+            reach,
+        }),
         (None, None, Some(log)) => bail!(nothing_to_start_from(&log, &remedy)),
         (Some(refused), None, Some(log)) => bail!(
             "{} cannot be used ({refused}) and the event log cannot give a state{log}; {remedy}",

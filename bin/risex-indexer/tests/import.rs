@@ -12,10 +12,17 @@ use risex_import::{
 };
 use risex_indexer::{
     import::{ImportAt, Next, refuse_failed_books, save_and_start, start_or_import},
-    start::{Start, StartFrom, Unusable, find_start},
+    start::{Located, Start, StartFrom, Unusable, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
+
+/// A start that found no state and no refusal.
+const NOTHING: Located = Located {
+    found: None,
+    refused: None,
+    reach: None,
+};
 
 const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
 const ROOTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit/roots.toml");
@@ -158,15 +165,19 @@ fn import_is_not_reached_when_a_start_is_found() {
     let found = || find_start(Some(&own), None).unwrap().unwrap();
     for flag in [true, false] {
         assert!(matches!(
-            start_or_import((Some(found()), None, None), flag),
+            start_or_import(
+                Located {
+                    found: Some(found()),
+                    refused: None,
+                    reach: None
+                },
+                flag
+            ),
             Next::Start(_)
         ));
     }
-    assert!(matches!(
-        start_or_import((None, None, None), true),
-        Next::Import
-    ));
-    let Next::Fail(error) = start_or_import((None, None, None), false) else {
+    assert!(matches!(start_or_import(NOTHING, true), Next::Import));
+    let Next::Fail(error) = start_or_import(NOTHING, false) else {
         panic!("nothing on disk and no --import must fail");
     };
     let message = format!("{error:#}");
@@ -181,7 +192,14 @@ fn a_refusal_names_the_block_the_start_read() {
         found: "an older build".to_owned(),
         expected: "this build".to_owned(),
     };
-    let Next::Fail(error) = start_or_import((None, Some(refused), Some(120)), false) else {
+    let Next::Fail(error) = start_or_import(
+        Located {
+            found: None,
+            refused: Some(refused),
+            reach: Some(120),
+        },
+        false,
+    ) else {
         panic!("a refusal with no --import must fail");
     };
     let message = format!("{error:#}");

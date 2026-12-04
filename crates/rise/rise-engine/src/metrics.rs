@@ -395,8 +395,8 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         "Imports of the chain's state this process made after a stop on a cause (RECOVERY__REIMPORT). Each is also logged at error.",
         s.reimports,
     );
-    // Neither is published where there is no history service: a series that is 0 for ever there would read as a service
-    // that never opens.
+    // None of the three is published where there is no history service: a series that is 0 for ever there would read as
+    // a service that never opens.
     if let Some(serving) = s.history_serving {
         m.gauge(
             "shred_indexer_history_serving",
@@ -413,8 +413,8 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         m.counter(
             "shred_indexer_history_internal_errors_total",
             "Reads of the account history service that failed internally: its own failure, not the caller's (a sealed \
-             segment that does not read, a read that panicked). The count of errors.internal in /v1/status; an answer \
-             of 500 is also logged at warn.",
+             segment that does not read, an index that cannot be read, a read that panicked). The count of \
+             errors.internal in /v1/status; an answer of 500 is also logged at warn.",
             s.history_internal_errors,
         );
     }

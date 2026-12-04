@@ -1274,7 +1274,7 @@
    "type": "timeseries",
    "title": "History internal errors (10 m)",
    "id": 41,
-   "description": "Requests the history service answered `500 internal` in the last 10 minutes: its own failure, not the caller's (a sealed segment that no longer reads, a read that panicked; the `warn` line `internal error` has the path and the cause). Serving stays 1 and refreshes succeed while a damaged segment stands, so this is the one place it shows. HistoryInternalErrors fires when errors span 6 minutes and it has held for 15, with no two more than 10 minutes apart. No series: the process has no history service (API__LISTEN is unset).",
+   "description": "Requests the history service answered `500 internal` in the last 10 minutes: its own failure, not the caller's (a sealed segment that no longer reads, an index that cannot be read, a read that panicked; the `warn` line `internal error` has the path and the cause). Serving stays 1 and refreshes succeed while a damaged segment stands, so this is the one place it shows. HistoryInternalErrors fires when errors span 6 minutes and it has held for 15, with no two more than 10 minutes apart. No series: the process has no history service (API__LISTEN is unset).",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

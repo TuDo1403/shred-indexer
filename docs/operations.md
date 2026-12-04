@@ -385,6 +385,7 @@ the same value as `serve`, so a bad value is refused by `serve` there.
 | `an index pass failed` (`warn`; `error` for a panic: `the index builder panicked`), `the inexact pass failed`, `the newest anchor cannot be read`, `the anchors cannot be listed` | the index builder's, in the `index` container's log or the indexer's with `INDEX__ENABLED=true`: each is counted in `shred_indexer_index_failures_total` and tried again at the next pass; section 10, `IndexFailing` |
 | `feed full set write failed`, `the feed could not carry a record` | the feed's: a full set that could not be written (disk), a frame too large for the ring (once per run); section 10, `FeedFullSetFailures` and `FeedFrameLost` |
 | `the history service cannot open the log yet; retrying`, `the handles could not be reopened; the last set stays in use`, `the history service's refresher thread did not start: it stays down` | the history service's open and its refresh (`warn`; the last is `error`, once: the port stays `503` until the process restarts): sections 10 and 16, `HistoryNotServing` and `HistoryRefreshFailing` |
+| `internal error` (`warn`, with `path` and `error`) | the history service answered a request `500 internal`: a sealed segment that does not read, or a read that panicked. One line for each such request, counted in `shred_indexer_history_internal_errors_total`: sections 10 and 16, `HistoryInternalErrors` |
 | `the drain ended with blocks unsealed` | exit 3 |
 | `following` | the status line, once a minute: counters, p50 and p99 of shred to applied |
 
@@ -545,6 +546,8 @@ at `warn` (`the handles could not be reopened; the last set stays in use`) and c
 the service answers from the set of the last good one until a reopen succeeds: `head` stops and blocks sealed since are
 `not_covered`. `HistoryRefreshFailing` fires when the failures last 5 minutes.
 
+A request the service itself fails is answered `500 internal`, logged at `warn` (`internal error`, with the path and the cause) and counted (`shred_indexer_history_internal_errors_total`). The one the design names is a sealed segment whose body is damaged after the index was built: the open, every refresh and a restart read only the head of a segment, so `shred_indexer_history_serving` stays 1, `/healthz` says 200 and the refresh succeeds, while every request that reads that segment (a page of transactions that reaches into it, a transaction in it, a state replay that crosses it) fails the same way, for good. `HistoryInternalErrors` fires when they keep coming for 15 minutes.
+
 ```
 shred-indexer api --log /data/log --listen 127.0.0.1:8080
 ```
@@ -604,6 +607,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |
 | `503 busy` + `Retry-After` | every permit for state replays is out | retry |
+| `500 internal` | the service's own failure, not the request's: the message says what failed. The usual one is a sealed segment that does not read (`the checksum does not match`): its body changed on disk, or a copy of the volume cut it short, after it was indexed. A read that panicked is the other | retrying gives the same answer. Remove the segment's file from `log/segments/`: the next refresh (2 s) takes its range out of `covered`, so requests stop failing on it (a page has no items for that range, a state there is `404 not_covered`), and `shred-indexer backfill` fills the range again. A panic is a defect: keep the `warn` line `internal error` and restart the process |
 | `504 timeout` | the request ran past `--timeout-secs` | retry with a narrower page, or raise the limit |
 
 `/v1/status` shows the log, the open segment, the state ranges and stops, each index table's coverage and builder

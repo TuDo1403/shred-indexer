@@ -2,7 +2,7 @@
 //!
 //! A row is how a plugin's options are checked and how it is built. Risk's settings are not options of its name but
 //! settings of the command (`run`'s flags, `serve`'s variables), so a `risk:key=value` is refused and says which, in
-//! the words of the command that read it ([`Command`]); a plugin with `key=value` options checks them in its row's
+//! the words of the command that read it ([`SpecReader`]); a plugin with `key=value` options checks them in its row's
 //! `options` and is handed them, as typed, by its `build`. What each row builds is the plugin's slot, which the host
 //! runs.
 
@@ -27,7 +27,7 @@ use crate::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE, MonitorOptions
 /// The command that reads a plugin spec. `run`, `serve` and `replay` share the table, and each names a setting its own
 /// way (or has none), so a row's refusal takes the command it speaks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
+pub enum SpecReader {
     /// `run --plugin`.
     Run,
     /// `serve`'s `PLUGINS__ENABLED`.
@@ -49,8 +49,8 @@ pub struct Entry {
     /// What `--plugin` takes.
     pub name: &'static str,
     /// Reads what follows `name:` in `--plugin name:key=value,...`; the message that refuses it otherwise, which names
-    /// no setting the `Command` that read it lacks.
-    pub options: fn(&str, Command) -> Result<(), String>,
+    /// no setting the `SpecReader` that read it lacks.
+    pub options: fn(&str, SpecReader) -> Result<(), String>,
     /// Makes the plugin's slot for a run.
     pub build: Build,
     /// Whether the plugin runs in a replay only: `run` and `serve` refuse it, naming it.
@@ -63,14 +63,14 @@ pub const RISK: Entry = Entry {
     options: |options, command| {
         // `serve` has no setting for the batch, the queues, the output or the wake filter: they are `run`'s defaults.
         let settings = match command {
-            Command::Run => {
+            SpecReader::Run => {
                 "its settings are the flags --shards, --monitor-batch, --monitor-queue, --monitor-out, \
                  --monitor-no-wake, --feed and --feed-size"
             }
-            Command::Serve => {
+            SpecReader::Serve => {
                 "its settings are the variables MONITOR__SHARDS, FEED__PATH and FEED__SIZE_MB"
             }
-            Command::Replay => "a replay runs it with the defaults a run without flags has",
+            SpecReader::Replay => "a replay runs it with the defaults a run without flags has",
         };
         Err(format!(
             "risk takes no options here ({options:?}): {settings}"
@@ -155,17 +155,17 @@ fn split(spec: &str) -> (&str, Option<&str>) {
 /// `replay --plugin`'s parser: a name in [`TABLE`] with options its row accepts, which is returned as typed, for the
 /// row's `build`. A message that says what is wrong otherwise.
 pub fn parse(spec: &str) -> Result<String, String> {
-    check(spec, Command::Replay)
+    check(spec, SpecReader::Replay)
 }
 
 /// [`parse`] for `run --plugin`.
 pub fn parse_live(spec: &str) -> Result<String, String> {
-    live(spec, Command::Run)
+    live(spec, SpecReader::Run)
 }
 
 /// [`parse`] for a live `command` (`run`, `serve`): a plugin that runs in a replay only is refused, naming it, before
 /// its options are read, and the message for an unknown name lists the plugins a live run takes, not that one.
-fn live(spec: &str, command: Command) -> Result<String, String> {
+fn live(spec: &str, command: SpecReader) -> Result<String, String> {
     let (name, _) = split(spec);
     if TABLE
         .iter()
@@ -180,12 +180,12 @@ fn live(spec: &str, command: Command) -> Result<String, String> {
 
 /// [`parse`], [`parse_live`] and `serve`'s: a message that speaks to `command`, and a live one leaves the replay-only
 /// rows out of the names it offers.
-fn check(spec: &str, command: Command) -> Result<String, String> {
+fn check(spec: &str, command: SpecReader) -> Result<String, String> {
     let (name, options) = split(spec);
     let offered = || {
         TABLE
             .iter()
-            .filter(|entry| !(command != Command::Replay && entry.replay_only))
+            .filter(|entry| !(command != SpecReader::Replay && entry.replay_only))
     };
     let Some(entry) = offered().find(|entry| entry.name == name) else {
         // `stale,max_age_s=5`: the options of a plugin follow its name after a `:`, and a comma ends the spec.
@@ -240,7 +240,7 @@ pub fn parse_list(list: &str) -> Result<Vec<String>, String> {
     let specs = split_list(list)?;
     specs
         .iter()
-        .try_for_each(|spec| live(spec, Command::Serve).map(drop))?;
+        .try_for_each(|spec| live(spec, SpecReader::Serve).map(drop))?;
     Ok(specs)
 }
 

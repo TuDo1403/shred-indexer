@@ -233,6 +233,11 @@ where
 /// Accepts connections on `listener` until `stop` resolves, serving each as above with `handler`. At most
 /// `max_connections` at once: one more is closed as it is accepted. The request line, its size and time, the
 /// close after every answer and the cap are the same for every endpoint that uses this.
+///
+/// # Panics
+/// If `max_connections` is above [`Semaphore::MAX_PERMITS`], the most permits tokio's semaphore, which counts the
+/// connections, can hold (`usize::MAX >> 3`). No caller has a reason to name that many: the one that takes the number
+/// from an operator refuses it at its start.
 pub async fn serve_with<H, Fut>(
     listener: TcpListener,
     max_connections: usize,

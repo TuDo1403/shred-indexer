@@ -25,7 +25,7 @@ use eyre::{WrapErr, bail};
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
 use serde::Serialize;
 use serde_json::json;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Semaphore};
 use tracing::{error, info, warn};
 
 use rise_engine::{
@@ -51,7 +51,8 @@ pub const OPENAPI: &str = include_str!("openapi.json");
 /// What the listener adds to the read layer's [`Limits`].
 #[derive(Debug, Clone, Copy)]
 pub struct ApiConfig {
-    /// Connections served at once; one more is closed as it is accepted.
+    /// Connections served at once; one more is closed as it is accepted. At most [`Semaphore::MAX_PERMITS`], which
+    /// [`serve_with`] panics above: `shred-indexer api` refuses a larger `--max-connections` at its start.
     pub max_connections: usize,
     /// A request slower than this is logged at `warn` with what it touched.
     pub slow: Duration,
@@ -479,6 +480,15 @@ pub(crate) fn refresher(
 /// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
 /// `--refresh-secs`.
 pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
+    // `serve_with` counts connections with a tokio semaphore, which panics above this: refused here, before anything
+    // is opened, as the flag it came from.
+    if args.max_connections > Semaphore::MAX_PERMITS {
+        bail!(
+            "--max-connections {} is above {}, the most connections a semaphore counts",
+            args.max_connections,
+            Semaphore::MAX_PERMITS
+        );
+    }
     if args.page_default > args.page_max {
         bail!(
             "--page-default {} is above --page-max {}",

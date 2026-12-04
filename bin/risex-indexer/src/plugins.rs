@@ -65,7 +65,7 @@ pub const RISK: Entry = Entry {
         let settings = match command {
             Command::Run => {
                 "its settings are the flags --shards, --monitor-batch, --monitor-queue, --monitor-out, \
-                 --monitor-no-wake and --feed"
+                 --monitor-no-wake, --feed and --feed-size"
             }
             Command::Serve => {
                 "its settings are the variables MONITOR__SHARDS, FEED__PATH and FEED__SIZE_MB"
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(
             super::parse_live("risk:shards=2").unwrap_err(),
             "risk takes no options here (\"shards=2\"): its settings are the flags --shards, --monitor-batch, \
-             --monitor-queue, --monitor-out, --monitor-no-wake and --feed"
+             --monitor-queue, --monitor-out, --monitor-no-wake, --feed and --feed-size"
         );
         assert_eq!(
             parse_list("funding,risk:shards=2").unwrap_err(),

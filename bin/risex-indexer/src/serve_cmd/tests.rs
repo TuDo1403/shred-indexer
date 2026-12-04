@@ -393,7 +393,7 @@ fn risks_refusal_names_settings_its_command_has() {
     let serve = named(&risex_indexer::plugins::parse_list("risk:shards=2").unwrap_err());
     let replay = named(&risex_indexer::plugins::parse("risk:shards=2").unwrap_err());
     // The words that name a setting are found (a text that lost them would pass an empty list), and each exists.
-    assert_eq!(run.len(), 6, "{run:?}");
+    assert_eq!(run.len(), 7, "{run:?}");
     assert!(
         run.iter()
             .all(|flag| flag.starts_with("--") && has("run", flag)),

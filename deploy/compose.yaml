@@ -62,9 +62,10 @@ services:
   # writer of the store. Its counters (shred_indexer_index_passes_total, shred_indexer_index_failures_total,
   # shred_indexer_index_covered_block) are at its own /metrics, port 9091 of this network, which Prometheus scrapes
   # beside the indexer's: the indexer publishes no shred_indexer_index_* while the builder is not in its process. This
-  # service starts whatever INDEX__ENABLED says, so with INDEX__ENABLED=true start with `up -d --scale index=0`
-  # (a `stop index` lasts only until the next `up -d`) and remove the `index:9091` target from prometheus.yml, or
-  # IndexerDown fires for it and does not resolve.
+  # service starts whatever INDEX__ENABLED says, so with INDEX__ENABLED=true give `up -d --scale index=0` on every
+  # `up -d`: it removes a running `index`, and a plain `up -d` creates it again (a `stop index` lasts only until the
+  # next `up -d`). Remove the `index:9091` target from prometheus.yml too, or IndexerDown fires for it and does not
+  # resolve.
   index:
     image: shred-indexer:local
     command: ["index", "--log=/data/log", "--metrics=0.0.0.0:9091"]

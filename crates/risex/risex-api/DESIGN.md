@@ -25,8 +25,7 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
 
 - **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it covers. A
   range outside them is `NotCovered` with the ranges that are; a block from the log's first to its head that the answer
-  does not cover (the builder is behind, or the log lacks it) is listed in the answer as a gap. Every answer says which
-  block it is as of.
+  does not cover (the builder is behind, or the log lacks it) is a gap. Every answer says which block it is as of.
 - **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader to reopen opens under
   the shared read lock, and the write lock only swaps it in or catches it up in place, all a request waits for (a retried one,
   `Source::retrying`, may run or await a reopen). A read guard holds the reader still (no catch-up, no swap), so `stored::read`
@@ -41,9 +40,8 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
 ## Decisions and limits
 
 - **The plan of a timeline.** Covered = the index's `acct` coverage intersected with the sealed segments the
-  reader lists; the tail = the open segment; gaps = the blocks from the log's first to its head that neither covers,
-  so a hole in the log is a gap as the writer's and `risex-audit log stat`'s gaps are. A page walks the pieces newest (or
-  oldest) first, and the gaps say which blocks it skipped.
+  reader lists; the tail = the open segment; gaps = the blocks from the log's first to its head that neither covers, a
+  hole in the log among them. A page walks the pieces newest (or oldest) first.
 - **The tail is read from the log with the builder's naming rule** (`risex_index::tx_accounts`, registrations first),
   because the index covers sealed segments only, and when a request needs it: a piece of the timeline in the open
   segment, an address the index lacks, a hash it misses. It is read (up to 1,000 blocks, in no cache), on from where it

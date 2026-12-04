@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Non-test source files (`src/` of every crate and binary) stay under LIMIT lines; over WARN prints a warning.
-# A file that must stay longer is listed in ALLOW with its reason.
+# A file that must stay longer is listed in ALLOW with its reason. Every `DESIGN.md` stays within DESIGN_LIMIT lines,
+# with no exception.
 #
 #   scripts/check-file-length.sh               exit 1 and name each file over the limit (CI)
 #   scripts/check-file-length.sh --self-test   the script's own cases, in a throwaway repository
@@ -8,6 +9,7 @@ set -euo pipefail
 
 readonly WARN=500
 readonly LIMIT=800
+readonly DESIGN_LIMIT=60
 
 # path:reason, one per line. None now.
 readonly ALLOW=""
@@ -26,6 +28,13 @@ check() {
             echo "warning, over ${WARN}: ${path} (${lines})"
         fi
     done < <(xargs wc -l <<<"$files" | grep -v ' total$')
+    # A repository with no `DESIGN.md` has nothing to check here: the source files above are what must exist.
+    while read -r lines path; do
+        if ((lines > DESIGN_LIMIT)); then
+            echo "over ${DESIGN_LIMIT}: ${path} (${lines})"
+            failed=1
+        fi
+    done < <(git ls-files '*DESIGN.md' | xargs -r wc -l | grep -v ' total$')
     return "$failed"
 }
 
@@ -64,6 +73,13 @@ self_test() {
     sed 's|^readonly ALLOW=.*|readonly ALLOW="crates/g/c/src/big.rs: a reason"|' "$script" >"$dir/allowing.sh"
     script=$dir/allowing.sh
     expect ok "an allow-listed file"
+    lines crates/g/c/DESIGN.md 60
+    git add . && git commit -qm design60
+    expect ok "a DESIGN.md at its limit"
+    lines crates/g/c/DESIGN.md 61
+    git add . && git commit -qm design61
+    expect bad "a DESIGN.md over its limit"
+    grep -q 'crates/g/c/DESIGN.md (61)' "$dir/out.txt" || { echo "self-test: the DESIGN.md is not named" >&2; failed=1; }
     if ((failed)); then exit 1; fi
     echo "self-test: ok"
 }

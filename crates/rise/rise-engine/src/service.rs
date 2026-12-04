@@ -12,7 +12,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::SystemTime,
@@ -150,7 +150,17 @@ pub struct Service {
     history_waits: AtomicBool,
     history_serving: AtomicBool,
     history_refresh_failures: AtomicU64,
-    history_internal_errors: AtomicU64,
+    history_internal_errors: OnceLock<CountRead>,
+}
+
+/// A count read where it is kept, at each scrape: what a higher crate hands the engine for a figure that the engine
+/// cannot name the owner of.
+struct CountRead(Box<dyn Fn() -> u64 + Send + Sync>);
+
+impl fmt::Debug for CountRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CountRead")
+    }
 }
 
 impl Service {
@@ -233,9 +243,10 @@ impl Service {
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The history service answered a request `500 internal`: its own failure, not the caller's.
-    pub fn history_internal_error(&self) {
-        self.history_internal_errors.fetch_add(1, Ordering::Relaxed);
+    /// The history service's internal errors are counted by its read layer, which `/v1/status` also reports: `/metrics`
+    /// publishes `read()` at each scrape and counts nothing itself, so the two are one figure. 0 before this is said.
+    pub fn history_counts_internal_errors(&self, read: impl Fn() -> u64 + Send + Sync + 'static) {
+        let _ = self.history_internal_errors.set(CountRead(Box::new(read)));
     }
 
     /// What `/metrics` adds to the run's figures.
@@ -254,7 +265,10 @@ impl Service {
                 .load(Ordering::Relaxed)
                 .then(|| u64::from(self.history_serving.load(Ordering::Relaxed))),
             history_refresh_failures: self.history_refresh_failures.load(Ordering::Relaxed),
-            history_internal_errors: self.history_internal_errors.load(Ordering::Relaxed),
+            history_internal_errors: self
+                .history_internal_errors
+                .get()
+                .map_or(0, |count| (count.0)()),
         }
     }
 

@@ -225,7 +225,7 @@ pub struct ServiceFigures {
     pub history_serving: Option<u64>,
     /// Refreshes of what the history service reads that failed.
     pub history_refresh_failures: u64,
-    /// Requests the history service answered `500 internal`.
+    /// Reads of the history service that failed internally: its read layer's `errors.internal`.
     pub history_internal_errors: u64,
 }
 

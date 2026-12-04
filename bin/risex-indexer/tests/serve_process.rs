@@ -435,7 +435,7 @@ async fn a_failed_refresh_is_counted_and_the_last_set_goes_on_answering() {
 
 /// A sealed segment whose body is damaged after it was indexed: the service goes on serving (a refresh reads the
 /// segment's head only, so nothing else notices), and each request that reads the segment is `500 internal` and is
-/// counted, once. A request the caller got wrong, which reads nothing, is not.
+/// counted, once, in the series and in `/v1/status`. A request the caller got wrong, which reads nothing, is not.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_over_a_damaged_segment_is_a_counted_internal_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -465,6 +465,9 @@ async fn a_request_over_a_damaged_segment_is_a_counted_internal_error() {
         assert_eq!(service.figures().history_internal_errors, counted);
     }
     assert_eq!(service.figures().history_serving, Some(1));
+    // The series and `/v1/status` are one figure: the read layer's own count.
+    let (_, status) = get(addr, "/v1/status").await;
+    assert!(status.contains("\"errors.internal\":2"), "{status}");
     history.stop(Duration::from_secs(10)).await;
 }
 

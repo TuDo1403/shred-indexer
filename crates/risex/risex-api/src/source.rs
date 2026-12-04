@@ -215,11 +215,20 @@ impl Source {
         result
     }
 
-    /// Counts a `Timeout`, which `count` leaves out: the answering caller counts it, as a read may outlive it.
+    /// Counts an error that `count` cannot see, which the answering caller counts: a `Timeout` (a read may outlive its
+    /// request) and an `Internal` of a read that panicked (the panic skips the `count` of the read's own method).
     pub fn count_error(&self, code: &str) {
         if let Ok(mut counts) = self.shared.counts.lock() {
             *counts.entry(format!("errors.{code}")).or_default() += 1;
         }
+    }
+
+    /// How many answers `errors.<code>` of [`Source::status`] counts: the one figure of that error, which `/metrics`
+    /// publishes by reading it here.
+    pub fn error_count(&self, code: &str) -> u64 {
+        self.shared.counts.lock().map_or(0, |counts| {
+            counts.get(&format!("errors.{code}")).copied().unwrap_or(0)
+        })
     }
 
     /// Sealed segments decompressed since the start.

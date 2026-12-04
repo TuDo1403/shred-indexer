@@ -28,10 +28,7 @@ use serde_json::json;
 use tokio::{net::TcpListener, sync::Semaphore};
 use tracing::{error, info, warn};
 
-use rise_engine::{
-    serve::{Reply, Target, serve_with},
-    service::Service,
-};
+use rise_engine::serve::{Reply, Target, serve_with};
 
 use crate::waiting::{LONGEST_INTERVAL, wait};
 
@@ -316,7 +313,11 @@ async fn read<T: Send + 'static>(
     let task = tokio::task::spawn_blocking(move || work(&runner));
     let result = match tokio::time::timeout(timeout, task).await {
         Ok(Ok(result)) => result,
-        Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
+        Ok(Err(joined)) => {
+            // The panic skipped `Source::counted`, which counts every other internal error.
+            source.count_error("internal");
+            Err(ApiError::Internal(format!("a read panicked: {joined}")))
+        }
         Err(_) => Err(ApiError::Timeout),
     };
     if matches!(result, Err(ApiError::Timeout)) {
@@ -325,14 +326,8 @@ async fn read<T: Send + 'static>(
     result
 }
 
-/// The answer to one request line. An answer that is `500 internal` is the service's own failure: it is logged and,
-/// when `service` is given (`serve` has one, the standalone `api` has no `/metrics`), counted in it.
-pub(crate) async fn handle(
-    source: Arc<Source>,
-    config: ApiConfig,
-    service: Option<Arc<Service>>,
-    target: Target,
-) -> Reply {
+/// The answer to one request line.
+pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Target) -> Reply {
     let began = Instant::now();
     let timeout = source.limits().request_timeout;
     let segments_before = source.cold_loads();
@@ -419,9 +414,6 @@ pub(crate) async fn handle(
     }
     if let Err(ApiError::Internal(why)) = &reply {
         warn!(path = %target, error = %why, "internal error");
-        if let Some(service) = &service {
-            service.history_internal_error();
-        }
     }
     reply.unwrap_or_else(|error| error_reply(&error))
 }
@@ -443,7 +435,7 @@ pub async fn serve_api(
     stop: impl std::future::Future<Output = ()>,
 ) {
     serve_with(listener, config.max_connections, stop, move |target| {
-        handle(Arc::clone(&source), config, None, target)
+        handle(Arc::clone(&source), config, target)
     })
     .await;
 }
@@ -549,6 +541,30 @@ mod tests {
             said.starts_with(&format!("binding --listen {addr}")),
             "{said}"
         );
+    }
+
+    /// A read that panics is answered `500 internal` and is one internal error in the read layer's count, which
+    /// `/v1/status` reports and `/metrics` reads: the panic skips the count of the read's own method, so `read`
+    /// counts it.
+    #[tokio::test]
+    async fn a_read_that_panics_is_one_internal_error_in_the_one_count() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(risex_index::Index::open(&dir.path().join(risex_index::INDEX_DIR)).unwrap());
+        std::fs::create_dir_all(dir.path().join(rise_log::SEGMENTS_DIR)).unwrap();
+        let source = Arc::new(Source::open(dir.path(), Limits::default()).unwrap());
+        assert_eq!(source.error_count("internal"), 0);
+        let said = read(
+            &source,
+            Duration::from_secs(10),
+            |_| -> Result<(), ApiError> { panic!("a read that fails") },
+        )
+        .await;
+        assert!(matches!(said, Err(ApiError::Internal(why)) if why.contains("a read panicked")));
+        assert_eq!(source.error_count("internal"), 1);
+        let status = read(&source, Duration::from_secs(10), Source::status)
+            .await
+            .unwrap();
+        assert_eq!(status.counts["errors.internal"], 1);
     }
 
     #[test]

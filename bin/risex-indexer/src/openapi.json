@@ -29,7 +29,7 @@
     },
     "/v1/accounts/{id}/txs": {
       "get": {
-        "summary": "An account's transactions, a page, newest first by default. The open segment's newest blocks are included; blocks the log holds that neither the index nor the open segment answers for are listed in gaps",
+        "summary": "An account's transactions, a page, newest first by default. The open segment's newest blocks are included; the blocks from the log's first to its head that the page does not cover (the index builder is behind, or the log lacks them) are listed in gaps",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "description": "a user id (decimal, from 1) or an address (0x and 40 hex digits)", "schema": { "type": "string" } },
           { "name": "cursor", "in": "query", "description": "block:tx; the page starts strictly after it in the order asked for", "schema": { "type": "string" } },

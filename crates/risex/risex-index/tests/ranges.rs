@@ -1,6 +1,6 @@
 //! The arithmetic on coverage.
 
-use risex_index::ranges::{first_outside, intersect, merge, subtract};
+use risex_index::ranges::{first_outside, intersect, merge, span, subtract};
 
 #[test]
 fn merge_joins_what_overlaps_or_touches_and_sorts() {
@@ -51,4 +51,13 @@ fn first_outside_names_the_first_block_a_range_does_not_hold() {
     assert_eq!(first_outside(&covered, 5, 12), Some(5));
     assert_eq!(first_outside(&covered, 25, 26), Some(25));
     assert_eq!(first_outside(&[], 1, 1), Some(1));
+}
+
+#[test]
+fn span_less_the_ranges_lists_the_holes_between_them() {
+    let held = [(1, 3), (7, 9), (20, 20)];
+    assert_eq!(span(&held), vec![(1, 20)]);
+    assert_eq!(subtract(&span(&held), &held), vec![(4, 6), (10, 19)]);
+    assert_eq!(subtract(&span(&[(5, 8)]), &[(5, 8)]), vec![]);
+    assert_eq!(span(&[]), vec![]);
 }

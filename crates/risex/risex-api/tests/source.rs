@@ -151,6 +151,48 @@ fn a_segment_sealed_and_not_indexed_is_a_stated_gap_not_a_hole() {
     assert_eq!(ids(&page.items), vec![(125, 2), (125, 0)]);
 }
 
+#[test]
+fn a_hole_in_the_log_is_a_gap_on_every_page_and_a_log_without_one_has_none() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    for query in [newest(4), oldest(4)] {
+        assert!(
+            source
+                .account_txs(ALICE_USER, query)
+                .unwrap()
+                .gaps
+                .is_empty(),
+            "a log with no hole has no gap"
+        );
+    }
+
+    // A sealed segment is moved out of the log (the repair of the operator's docs), which leaves a hole in it.
+    std::fs::remove_file(rise_log::sealed_path(f.path(), S2.0, S2.1)).unwrap();
+    source.refresh().unwrap();
+    for first in [newest(4), oldest(4)] {
+        let mut got = Vec::new();
+        let mut query = first;
+        loop {
+            let page = source.account_txs(ALICE_USER, query).unwrap();
+            assert_eq!(page.gaps, vec![S2], "the page that skips the hole says so");
+            assert!(!page.partial, "partial is the cold-segment cap alone");
+            got.extend(ids(&page.items));
+            match page.next {
+                Some(c) => query.cursor = Some(parse_cursor(&c).unwrap()),
+                None => break,
+            }
+        }
+        let mut whole: Vec<_> = alice_all()
+            .into_iter()
+            .filter(|&(block, _)| !(S2.0..=S2.1).contains(&block))
+            .collect();
+        if !first.newest_first {
+            whole.reverse();
+        }
+        assert_eq!(got, whole, "the walk holds what the log holds, and no more");
+    }
+}
+
 /// What a set says of the log: the log, the open segment, the state ranges and the stops.
 type Held = (
     Vec<(u64, u64)>,

@@ -8,6 +8,7 @@ use rise_log::{
 };
 use rise_source::{BlockSource, FileSource};
 use risex_config::{DEFAULT_VERSIONS, Emitters, Versions};
+use risex_index::ranges::{span, subtract};
 use serde::Serialize;
 
 /// The `log` subcommands.
@@ -149,12 +150,10 @@ pub struct StatReport {
     pub read_millis: u64,
 }
 
-/// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`.
+/// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`: its span less what it holds,
+/// which is how the read layer's `gaps` lists a hole in the log too.
 pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    coverage
-        .windows(2)
-        .map(|w| (w[0].1 + 1, w[1].0 - 1))
-        .collect()
+    subtract(&span(coverage), coverage)
 }
 
 /// Runs `log stat`.

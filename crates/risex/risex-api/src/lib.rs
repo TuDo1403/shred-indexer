@@ -10,8 +10,9 @@
 //!
 //! **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it
 //! covers. A question about a range outside them is [`ApiError::NotCovered`] with the ranges that are covered;
-//! a part of the log that neither the index nor the open segment answers for (the builder is catching up) is
-//! listed in the answer as a gap, not hidden. Every answer says which block it is as of.
+//! a block from the log's first to its head that the answer does not cover, because the builder is catching up or
+//! because the log lacks it, is listed in the answer as a gap, not hidden. Every answer says which block it is as
+//! of.
 //!
 //! **The tail.** The index covers sealed segments only. The newest blocks, in the open segment, are in no table,
 //! so they are read from the log with the naming rule the builder uses, and a page that goes from the tail into
@@ -198,8 +199,9 @@ pub struct Page<T> {
     pub partial: bool,
     /// The block ranges this answer is exact for.
     pub covered: Vec<(u64, u64)>,
-    /// Blocks the log holds that neither the index nor the open segment answers for yet: transactions in them
-    /// are missing from the timeline.
+    /// The blocks from the log's first to its head that this answer does not cover, so that transactions in them
+    /// are missing from the timeline: the builder is behind, or the log lacks them (a hole in it, as the
+    /// writer's and `risex-audit log stat`'s gaps are) until a backfill fills them.
     pub gaps: Vec<(u64, u64)>,
 }
 

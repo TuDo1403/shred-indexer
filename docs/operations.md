@@ -592,9 +592,10 @@ curl -s localhost:8080/openapi.json
 ```
 
 A page of an account's transactions carries `as_of.block`, the newest block the log holds (the open segment included),
-and lists `covered` (the block ranges it is exact for) and `gaps` (blocks the log holds that neither the index nor the
-open segment answers for: the index builder is catching up, and transactions in them are missing from the timeline
-until it has). A state answer's `as_of` is the point it is of, `{"block", "tx"}`, with `tx` null for the end of a block:
+and lists `covered` (the block ranges it is exact for) and `gaps` (the blocks from the log's first to its head that the
+answer does not cover, and transactions in them are missing from the timeline: the index builder is catching up, which
+ends by itself, or the log lacks them, as after a re-import, a dropped block or a moved-out segment, until a backfill
+fills them). `gaps: []` means `covered` is the whole of that span. A state answer's `as_of` is the point it is of, `{"block", "tx"}`, with `tx` null for the end of a block:
 not the head. A transaction answer (`/v1/txs/<hash>`) has no `as_of`. `/v1/status` gives the head as `head`.
 
 What each refusal means (every body is `{"error", "message", …}`):
@@ -607,7 +608,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |
 | `503 busy` + `Retry-After` | every permit for state replays is out | retry |
-| `500 internal` | the service's own failure, not the request's: the message says what failed. The usual one is a sealed segment that does not read (`the checksum does not match`): its body changed on disk, or a copy of the volume cut it short, after it was indexed. A read that panicked is the other | retrying gives the same answer. Move the segment's file out of `log/segments/` (keep it: it is the evidence): the next refresh (2 s) takes its range out of `covered`, so requests stop failing on it. A default page then answers `200` from the blocks that remain, with `covered` leaving the range out and no `gaps` for it; a request with `from_block` or `to_block` inside the range, and a state there, is `404 not_covered`. Fill the range again with `shred-indexer backfill` (section 6: it fills a gap in the log) or by putting a good copy of the file back: that step has not been run on a live stack. A panic is a defect: keep the `warn` line `internal error` and restart the process |
+| `500 internal` | the service's own failure, not the request's: the message says what failed. The usual one is a sealed segment that does not read (`the checksum does not match`): its body changed on disk, or a copy of the volume cut it short, after it was indexed. A read that panicked is the other | retrying gives the same answer. Move the segment's file out of `log/segments/` (keep it: it is the evidence): the next refresh (2 s) takes its range out of `covered`, so requests stop failing on it. A default page then answers `200` from the blocks that remain, with `covered` leaving the range out and the range in `gaps`; a request with `from_block` or `to_block` inside the range, and a state there, is `404 not_covered`. Fill the range again with `shred-indexer backfill` (section 6: it fills a gap in the log) or by putting a good copy of the file back: that step has not been run on a live stack. A panic is a defect: keep the `warn` line `internal error` and restart the process |
 | `504 timeout` | the request ran past `--timeout-secs` | retry with a narrower page, or raise the limit |
 
 `/v1/status` shows the log, the open segment, the state ranges and stops, each index table's coverage and builder

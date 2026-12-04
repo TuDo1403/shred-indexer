@@ -14,7 +14,7 @@ use alloy::primitives::{Address, B256};
 use rise_log::{LogError, LoggedBlock};
 use risex_index::{
     INDEX_DIR, Index, IndexError, Pos, Table,
-    ranges::{first_outside, intersect, merge, subtract},
+    ranges::{first_outside, intersect, merge, span, subtract},
 };
 
 use crate::{
@@ -65,8 +65,8 @@ pub(crate) struct Shared {
 /// addresses it resolves change when the builder runs).
 type TailKey = ((u64, u64), Vec<(u64, u64)>);
 
-/// What a request may answer for: the indexed ranges, the open segment, and what the log holds that neither
-/// covers.
+/// What a request may answer for: the indexed ranges, the open segment, and the gaps: the blocks from the log's
+/// first to its head that neither covers, whether the builder is behind or the log lacks them.
 struct Plan {
     indexed: Vec<(u64, u64)>,
     tail: Option<(u64, u64)>,
@@ -315,7 +315,8 @@ impl View {
         let indexed = intersect(&coverage, &self.set.sealed_ranges);
         let tail = self.set.open;
         let covered = merge(indexed.iter().copied().chain(tail).collect());
-        let gaps = subtract(&self.set.log, &covered);
+        // From the span, not the listing: a block the log lacks is in no listed range, and is a gap all the same.
+        let gaps = subtract(&span(&self.set.log), &covered);
         Ok(Plan {
             indexed,
             tail,
@@ -488,8 +489,9 @@ impl View {
 
     /// A page of an account's transactions.
     ///
-    /// The answer holds the covered part of the timeline and the open segment; the parts of the log neither
-    /// covers are in `gaps`. A cursor, or a requested range, outside what is covered is
+    /// The answer holds the covered part of the timeline and the open segment; the blocks from the log's first to
+    /// its head that it does not cover, a hole in the log among them, are in `gaps`. A cursor, or a requested
+    /// range, outside what is covered is
     /// [`ApiError::NotCovered`]; an address no registration resolves is [`ApiError::NotFound`] with the entries
     /// waiting under it.
     ///

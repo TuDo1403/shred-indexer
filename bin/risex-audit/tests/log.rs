@@ -208,3 +208,32 @@ fn log_stat_of_a_log_without_a_segments_directory_counts_the_open_file() {
     );
     assert!(report.misnamed.is_empty());
 }
+
+/// A hole between two sealed segments is the one gap `log stat` lists, which is how the read layer's `gaps` lists it.
+#[test]
+fn log_stat_lists_the_hole_between_two_segments_as_its_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = rise_log::Meta {
+        chain_id: 1,
+        contracts: "v".into(),
+        tracked: Vec::new(),
+    };
+    let blocks = |from, to| -> Vec<rise_log::LoggedBlock> {
+        (from..=to)
+            .map(|number| rise_log::LoggedBlock {
+                number,
+                hash: B256::ZERO,
+                timestamp: 0,
+                txs: Vec::new(),
+            })
+            .collect()
+    };
+    rise_log::write_segment(dir.path(), &meta, &blocks(101, 103), 3).unwrap();
+    rise_log::write_segment(dir.path(), &meta, &blocks(201, 203), 3).unwrap();
+    let report = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    assert_eq!(report.coverage, [(101, 103), (201, 203)]);
+    assert_eq!(report.gaps, [(104, 200)]);
+}

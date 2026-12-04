@@ -31,6 +31,18 @@ pub fn merge(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
+/// The one range from the first block of `ranges` to its last, or none when `ranges` is empty. A list taken from this
+/// span lists the holes between its ranges (`subtract(&span(r), r)`), the one meaning a gap of the log has everywhere.
+#[must_use]
+pub fn span(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    ranges
+        .first()
+        .zip(ranges.last())
+        .map(|(first, last)| (first.0, last.1))
+        .into_iter()
+        .collect()
+}
+
 /// The parts of `a` that `b` lacks.
 #[must_use]
 pub fn subtract(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {

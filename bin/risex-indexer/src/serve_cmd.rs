@@ -150,8 +150,10 @@ pub(crate) struct ServeArgs {
     #[arg(default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
     pub(crate) feed_size_mb: u64,
     /// Keep the index store under `log/index` current on a thread of this process. Off by default: it was not
-    /// shown to leave the live loop alone, so the builder runs as a
-    /// second container (`shred-indexer index --log <DATA__DIR>/log`) unless this is turned on.
+    /// shown to leave the live loop alone, so the builder runs as a second process (`shred-indexer index --log
+    /// <DATA__DIR>/log`), which the deployment starts whatever this says. Never both: with this on, keep that one
+    /// off (compose: `up -d --scale index=0` on every `up -d`, which removes a running `index` and is undone by a
+    /// plain `up -d`; helm: `indexSidecar.enabled=false`).
     #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED")]
     #[arg(default_value_t = false, action = ArgAction::Set)]
     pub(crate) index_enabled: bool,

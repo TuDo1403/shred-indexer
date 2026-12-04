@@ -557,7 +557,7 @@ shred-indexer api --log /data/log --listen 127.0.0.1:8080
 
 It listens on loopback and has no authentication, quotas, TLS or CORS: put a reverse proxy in front of it. The
 listener is the metrics listener's code: a request line of at most 4,096 bytes within 2 s, a close after every
-answer, at most `--max-connections` (128; 1 to 2^61 - 1) at once, `GET` only (any other method is `405`, any other
+answer, at most `--max-connections` (128; 1 to `usize::MAX >> 3`, which is 2^61 - 1 on a 64-bit target) at once, `GET` only (any other method is `405`, any other
 path `404`). It stops on SIGTERM or Ctrl-C and exits 0.
 
 | Flag | Default | Meaning |
@@ -616,7 +616,8 @@ What each refusal means (every body is `{"error", "message", …}`):
 
 `/v1/status` shows the log, the open segment, the state ranges and stops, each index table's coverage and builder
 version, the pending address entries, the cache, the segments decompressed so far, and `requests.<endpoint>` and
-`errors.<code>` counts. A request slower than a second is logged at `warn` (`slow request`) with its path, the
+`errors.<code>` counts (a read that panicked is in `errors.internal` and not in `requests.<endpoint>`, which counts the
+reads that ended). A request slower than a second is logged at `warn` (`slow request`) with its path, the
 segments opened and, for a state, the blocks replayed. When the indexer and the builder have stopped, `head` stops
 moving and the service goes on answering from what is on disk.
 

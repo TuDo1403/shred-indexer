@@ -244,7 +244,11 @@ impl Service {
     }
 
     /// The history service's internal errors are counted by its read layer, which `/v1/status` also reports: `/metrics`
-    /// publishes `read()` at each scrape and counts nothing itself, so the two are one figure. 0 before this is said.
+    /// publishes `read()` at each scrape and counts nothing itself, so the two are one figure. 0 before this is said,
+    /// and the first call stands: a second is dropped (a process has one history service).
+    ///
+    /// The figure it publishes is whatever `read` answers at the time: a `read` that holds its source weakly answers 0
+    /// once the service has stopped and dropped it, while `history_serving` stays 1. That is at shutdown only.
     pub fn history_counts_internal_errors(&self, read: impl Fn() -> u64 + Send + Sync + 'static) {
         let _ = self.history_internal_errors.set(CountRead(Box::new(read)));
     }

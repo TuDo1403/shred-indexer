@@ -115,7 +115,7 @@ pub struct ApiArgs {
     #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
     #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     pub refresh_secs: u64,
-    /// Connections served at once; from 1 to 2^61 - 1 (the most a semaphore counts).
+    /// Connections served at once; from 1 to `usize::MAX >> 3`, the most a semaphore counts (2^61 - 1 on 64 bits).
     #[arg(long, default_value_t = ApiConfig::default().max_connections)]
     #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..=Semaphore::MAX_PERMITS as u64))]
     pub max_connections: usize,

@@ -153,7 +153,7 @@ pub struct StatReport {
 /// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`: its span less what it holds,
 /// which is how the read layer's `gaps` lists a hole in the log too.
 pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    subtract(&span(coverage), coverage)
+    subtract(span(coverage).as_slice(), coverage)
 }
 
 /// Runs `log stat`.

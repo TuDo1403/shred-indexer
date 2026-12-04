@@ -316,7 +316,7 @@ impl View {
         let tail = self.set.open;
         let covered = merge(indexed.iter().copied().chain(tail).collect());
         // From the span, not the listing: a block the log lacks is in no listed range, and is a gap all the same.
-        let gaps = subtract(&span(&self.set.log), &covered);
+        let gaps = subtract(span(&self.set.log).as_slice(), &covered);
         Ok(Plan {
             indexed,
             tail,
@@ -490,10 +490,9 @@ impl View {
     /// A page of an account's transactions.
     ///
     /// The answer holds the covered part of the timeline and the open segment; the blocks from the log's first to
-    /// its head that it does not cover, a hole in the log among them, are in `gaps`. A cursor, or a requested
-    /// range, outside what is covered is
-    /// [`ApiError::NotCovered`]; an address no registration resolves is [`ApiError::NotFound`] with the entries
-    /// waiting under it.
+    /// its head that it does not cover, a hole in the log among them, are in `gaps`. A cursor, or a requested range,
+    /// outside what is covered is [`ApiError::NotCovered`]; an address no registration resolves is
+    /// [`ApiError::NotFound`] with the entries waiting under it.
     ///
     /// # Errors
     /// [`ApiError::BadRequest`], `NotCovered`, `NotFound`, `Timeout` or `Internal`.

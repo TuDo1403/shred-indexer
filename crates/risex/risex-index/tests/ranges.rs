@@ -56,8 +56,11 @@ fn first_outside_names_the_first_block_a_range_does_not_hold() {
 #[test]
 fn span_less_the_ranges_lists_the_holes_between_them() {
     let held = [(1, 3), (7, 9), (20, 20)];
-    assert_eq!(span(&held), vec![(1, 20)]);
-    assert_eq!(subtract(&span(&held), &held), vec![(4, 6), (10, 19)]);
-    assert_eq!(subtract(&span(&[(5, 8)]), &[(5, 8)]), vec![]);
-    assert_eq!(span(&[]), vec![]);
+    assert_eq!(span(&held), Some((1, 20)));
+    assert_eq!(
+        subtract(span(&held).as_slice(), &held),
+        vec![(4, 6), (10, 19)]
+    );
+    assert_eq!(subtract(span(&[(5, 8)]).as_slice(), &[(5, 8)]), vec![]);
+    assert_eq!(span(&[]), None);
 }

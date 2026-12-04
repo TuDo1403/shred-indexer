@@ -15,8 +15,8 @@ scrape_configs:
   # one job: the shred_indexer_index_* of `index:9091` and the indexer's shred_indexer_log_segments_sealed_total,
   # matched by `job` (`on(job)`), so the two stay in one job: with `index:9091` in a job of its own the rule never
   # matches, and never fires, with no error. The `index:9091` target goes with the `index` service, which compose starts
-  # whatever INDEX__ENABLED says: with INDEX__ENABLED=true keep it off (`up -d --scale index=0` on every `up -d`, as
-  # compose.yaml says) and remove the target, or IndexerDown fires for it and does not resolve.
+  # whatever INDEX__ENABLED says: with INDEX__ENABLED=true remove it, as the INDEX__ENABLED row of docs/operations.md
+  # section 2 says, or IndexerDown fires for it and does not resolve.
   # IndexerDown (alerts.yml) matches `job="shred-indexer"`, this name, and so does the helm chart's `name`: rename them
   # together, or that rule never fires. The matcher stays, since a cluster's Prometheus scrapes every job.
   - job_name: shred-indexer

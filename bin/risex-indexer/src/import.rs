@@ -20,7 +20,7 @@ use risex_dapp::Risex;
 use risex_import::state::{ImportReport, Patient, check_and_import_state, read_relayers};
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
-use tracing::{info, warn};
+use tracing::info;
 use url::Url;
 
 use crate::start::{
@@ -179,7 +179,8 @@ pub struct ImportFiles<'a> {
     pub roots: &'a Path,
     /// The storage layout (`audit/layout/layout.json`).
     pub layout: &'a Path,
-    /// Addresses, one per line, that may hold a relayer fee tier.
+    /// Addresses, one per line, that may hold a relayer fee tier. Without them the import has none: the command that
+    /// has a setting for them says so (`run`), since this does not know the name of any.
     pub relayers: Option<&'a Path>,
     /// The contract versions file: a proxy of ours running an implementation it does not list is refused.
     pub versions: &'a Path,
@@ -209,10 +210,7 @@ pub async fn import_at_tip(
     let (roots, layout) = (Roots::load(files.roots)?, Layout::load(files.layout)?);
     let relayers = match files.relayers {
         Some(path) => read_relayers(path)?,
-        None => {
-            warn!("no --relayers: relayer fee tiers are not imported");
-            Vec::new()
-        }
+        None => Vec::new(),
     };
     let started = Instant::now();
     let mut storage = Patient::new(rpc.clone(), BlockId::hash_canonical(header.hash));

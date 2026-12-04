@@ -861,6 +861,8 @@ fn a_log_directory_that_cannot_be_looked_at_is_an_error_and_not_a_new_log() {
     );
 }
 
+/// `find_start` reads back what an import has just written, for `run` and for `serve` alike: what it says to do is
+/// about that file, and names no setting of either command (`--snapshot` is `run`'s, which `serve` has not).
 #[test]
 fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
     let dir = history();
@@ -870,6 +872,11 @@ fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
         .to_string();
     assert!(error.contains("nothing to start from"), "{error}");
     assert!(error.contains("the log:"), "{error}");
+    assert!(
+        error.ends_with("look at its file and the disk it is on"),
+        "{error}"
+    );
+    assert!(!error.contains("--snapshot"), "{error}");
 }
 
 /// What the read-back's error says of where a start came from is in the words of the docs: the snapshot, the log, the

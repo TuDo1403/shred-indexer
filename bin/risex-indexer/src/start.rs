@@ -27,6 +27,13 @@ fn remedy(reach: Option<u64>) -> String {
     )
 }
 
+/// What [`find_start`] says to do when it cannot read back the snapshot an import has just written. That file is the
+/// process's own and a moment old, so the cause is its disk or its path, and importing again or handing in another
+/// snapshot would not mend it; and `serve` imports too, where `run`'s `--snapshot` is no setting, so none is named.
+fn read_back_remedy(_reach: Option<u64>) -> String {
+    "the import wrote that snapshot a moment ago: look at its file and the disk it is on".to_owned()
+}
+
 /// [`rise_engine::start::nothing_to_start_from`] for RISEx.
 pub(crate) fn nothing_to_start_from(why: &str) -> String {
     rise_engine::start::nothing_to_start_from(why, &remedy(None))
@@ -44,9 +51,10 @@ pub(crate) fn refused_to_start_from(refused: Unusable, reach: Option<u64>) -> ey
 
 /// [`rise_engine::start::find_start`] for RISEx. It applies no config check: a live start goes through [`locate`]
 /// beside it. Its one caller outside the tests is [`crate::import::save_and_start`], which reads back the snapshot it
-/// has just written from the state the import made under the config, and requires that it is the start.
+/// has just written from the state the import made under the config, and requires that it is the start; what an error
+/// of it says to do is `read_back_remedy`, the same for `run` and `serve`.
 pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
-    rise_engine::start::find_start::<Risex>(own, log, LABELS, remedy)
+    rise_engine::start::find_start::<Risex>(own, log, LABELS, read_back_remedy)
 }
 
 /// [`rise_engine::start::reach`] for RISEx: the last block the log in `log` gives a state at.

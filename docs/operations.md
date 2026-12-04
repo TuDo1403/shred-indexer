@@ -32,7 +32,10 @@ docker compose -f deploy/compose.yaml restart indexer                           
 ```
 
 Nothing has to be in the volume. An empty `/data` imports the chain's state at its newest block from `RPC__HTTP_URL`
-(about 70 s on an archive node, under four minutes on the public endpoint), then catches up and follows.
+(about 70 s on an archive node, under four minutes on the public endpoint), then catches up and follows. That import has
+no relayer fee tiers: storage cannot list them, and `serve` has no setting for a list of relayers. Nothing the service
+computes reads them (only the audit's `statediff` compares them), and `risex-audit bootstrap --relayers` writes a
+snapshot that has them.
 
 | Variable | Default | Meaning |
 |---|---|---|

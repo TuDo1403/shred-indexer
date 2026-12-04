@@ -33,7 +33,7 @@ use risex_indexer::{
     start::{Start, locate},
 };
 use tokio::sync::watch;
-use tracing::info;
+use tracing::{info, warn};
 use url::Url;
 
 use crate::{SEALED_POLL, live_with, on_error::OnErrorArg, provider_of, signals};
@@ -215,7 +215,13 @@ async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
     match start_or_import(located, args.import) {
         Next::Start(start) => Ok(*start),
         Next::Fail(error) => Err(error),
-        Next::Import => import(args, ctx).await,
+        Next::Import => {
+            // Said here and not in `import`, which `serve` shares: it has no setting to name, and says nothing.
+            if args.relayers.is_none() {
+                warn!("no --relayers: relayer fee tiers are not imported");
+            }
+            import(args, ctx).await
+        }
     }
 }
 

@@ -1128,6 +1128,99 @@ tests:
           - exp_labels: {job: shred-indexer, instance: gap4}
           - exp_labels: {job: shred-indexer, instance: gap5}
 
+  # HistoryInternalErrors: an error is a request the service answered `500 internal`. `increase[10m] > 0` is true from
+  # the first error until 10 minutes after the last (the increase is seen from the sample of the first and not after
+  # the window passes the last), and `for: 15m` needs errors whose first and last are 6 minutes apart or more, no two 10
+  # minutes or more apart.
+  - name: HistoryInternalErrors one error never pages
+    interval: 1m
+    input_series:
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x10 1x200'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+  - name: HistoryInternalErrors errors at 6 minutes never page and at 7 minutes page 15 minutes after the first
+    interval: 1m
+    input_series:
+      # Errors at minutes 10 to 15: true from 10 to 24, one minute short of the 15 the `for:` needs.
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="six"}'
+        values: '0x9 1+1x5 6x100'
+      # Errors at minutes 10 to 16: true from 10 to 25.
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="seven"}'
+        values: '0x9 1+1x6 7x100'
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: seven}
+      - eval_time: 26m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+  - name: HistoryInternalErrors a standing cause pages 15 minutes after its first error and resolves 10 minutes after its last
+    interval: 1m
+    input_series:
+      # Errors at minutes 11 to 41, 30 a minute.
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x10 30+30x30 930x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 50m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 51m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+
+  # Errors 10 minutes apart page as soon as they span 6 minutes, 11 minutes apart never do (the comment's limit): a
+  # window of 10 minutes holds one error, or two in turn, so `> 0` holds through the gaps where `> 1` would not. The
+  # first is at minute 10, so the page is at 25 and not at 24.
+  - name: HistoryInternalErrors errors 10 minutes apart page 15 minutes after the first and 11 minutes apart never do
+    interval: 1m
+    input_series:
+      # Errors at minutes 10, 20, 30, ... (to minute 70).
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="gap10"}'
+        values: '0x9 1x9 2x9 3x9 4x9 5x9 6x9 7x80'
+      # Errors at minutes 10, 21, 32, ... (to minute 76).
+      - series: 'shred_indexer_history_internal_errors_total{job="shred-indexer",instance="gap11"}'
+        values: '0x9 1x10 2x10 3x10 4x10 5x10 6x10 7x80'
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: HistoryInternalErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap10}
+      - eval_time: 45m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap10}
+      - eval_time: 60m
+        alertname: HistoryInternalErrors
+        exp_alerts:
+          - exp_labels: {job: shred-indexer, instance: gap10}
+
   # FeedFullSetFailures: two failures within 10 minutes, held 5; one is made up for by the next write.
   - name: FeedFullSetFailures one failed write never pages
     interval: 1m

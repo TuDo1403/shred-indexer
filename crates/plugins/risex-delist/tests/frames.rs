@@ -1,6 +1,8 @@
 //! The worker over hand-built frames: which batches it raises for a delisted market's users, when, and what each says.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+use std::num::NonZeroUsize;
+
 use alloy::{
     primitives::{Address, B256, keccak256},
     sol_types::SolValue,
@@ -9,6 +11,11 @@ use rise_plugin::{At, Effects, Frame, Intent, Worker};
 use risex_delist::{DelistRecord, DelistWorker};
 
 const PERPS: Address = Address::repeat_byte(0xa1);
+
+/// A batch size, which is never 0.
+const fn size(users: usize) -> NonZeroUsize {
+    NonZeroUsize::new(users).unwrap()
+}
 
 fn record(market: u16, users: &[u32]) -> Frame<DelistRecord> {
     record_split(market, users, &[])
@@ -67,7 +74,7 @@ fn batches(intents: &[Intent], market: u16) -> Vec<Vec<u32>> {
 
 #[test]
 fn n_users_are_one_batch_and_one_more_makes_a_second() {
-    let mut worker = DelistWorker::new(3);
+    let mut worker = DelistWorker::new(size(3));
     let got = raised(&mut worker, [record(21, &[4, 5, 6]), time(10)]);
     assert_eq!(got.len(), 1);
     let intent = &got[0];
@@ -78,7 +85,7 @@ fn n_users_are_one_batch_and_one_more_makes_a_second() {
     assert_eq!(intent.priority, 0);
 
     // One user over the batch size: the first n, then the one left.
-    let mut worker = DelistWorker::new(3);
+    let mut worker = DelistWorker::new(size(3));
     let got = raised(&mut worker, [record(21, &[4, 5, 6, 7]), time(10)]);
     assert_eq!(got.len(), 2);
     assert_eq!(got[0].key, key(21, &[4, 5, 6]));
@@ -89,19 +96,19 @@ fn n_users_are_one_batch_and_one_more_makes_a_second() {
 
 #[test]
 fn users_come_out_in_batches_of_at_most_n_in_ascending_order() {
-    let mut worker = DelistWorker::new(3);
+    let mut worker = DelistWorker::new(size(3));
     let users: Vec<u32> = (1..=7).collect();
     let got = raised(&mut worker, [record(21, &users), time(10)]);
     assert_eq!(batches(&got, 21), [vec![1, 2, 3], vec![4, 5, 6], vec![7]]);
     // A batch of one is a batch: the size is a ceiling.
-    let mut worker = DelistWorker::new(1);
+    let mut worker = DelistWorker::new(size(1));
     let got = raised(&mut worker, [record(21, &[8, 9]), time(10)]);
     assert_eq!(batches(&got, 21), [vec![8], vec![9]]);
 }
 
 #[test]
 fn a_batch_is_raised_once_until_its_deadline_passes_and_then_again() {
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     assert_eq!(raised(&mut worker, [record(21, &[4]), time(10)]).len(), 1);
     // In flight: the executor drops the key until block 610 has passed.
     for block in [11, 300, 610] {
@@ -117,7 +124,7 @@ fn a_batch_is_raised_once_until_its_deadline_passes_and_then_again() {
 
 #[test]
 fn the_same_users_said_again_are_not_raised_again_and_other_users_are_a_new_wish() {
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     raised(&mut worker, [record(21, &[4, 5]), time(10)]);
     // The state said the same: nothing new.
     assert!(raised(&mut worker, [record(21, &[4, 5]), time(11)]).is_empty());
@@ -130,7 +137,7 @@ fn the_same_users_said_again_are_not_raised_again_and_other_users_are_a_new_wish
 
 #[test]
 fn nothing_is_raised_for_a_market_with_no_users_or_one_that_was_settled_or_relisted() {
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     assert!(raised(&mut worker, [record(21, &[]), time(10)]).is_empty());
     raised(&mut worker, [record(21, &[4]), time(11)]);
     // The market's users are gone (settled, or the market was relisted): it is forgotten, however late the time is.
@@ -143,7 +150,7 @@ fn nothing_is_raised_for_a_market_with_no_users_or_one_that_was_settled_or_relis
 
 #[test]
 fn nothing_is_raised_before_the_first_time_and_markets_come_in_ascending_order() {
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     let mut fx = Effects::default();
     worker.on(record(30, &[1]), &mut fx);
     worker.on(record(21, &[2]), &mut fx);
@@ -157,7 +164,7 @@ fn nothing_is_raised_before_the_first_time_and_markets_come_in_ascending_order()
 
 #[test]
 fn a_reset_forgets_every_market_and_keeps_the_batch_size() {
-    let mut worker = DelistWorker::new(2);
+    let mut worker = DelistWorker::new(size(2));
     raised(&mut worker, [record(21, &[1, 2, 3]), time(10)]);
     let mut fx = Effects::default();
     worker.on(Frame::Reset, &mut fx);
@@ -171,7 +178,7 @@ fn a_reset_forgets_every_market_and_keeps_the_batch_size() {
 
 #[test]
 fn the_full_output_raises_everything_held_at_the_last_time() {
-    let mut worker = DelistWorker::new(2);
+    let mut worker = DelistWorker::new(size(2));
     raised(&mut worker, [record(21, &[1, 2, 3]), time(10)]);
     let mut fx = Effects::default();
     // An intent dropped on the way is raised again, in flight or not: the executor's dedup makes that safe.
@@ -186,7 +193,7 @@ fn the_full_output_raises_everything_held_at_the_last_time() {
 /// costs only the user who needs a takeover.
 #[test]
 fn each_isolated_user_is_a_batch_of_his_own_and_the_cross_users_are_cut_by_n() {
-    let mut worker = DelistWorker::new(3);
+    let mut worker = DelistWorker::new(size(3));
     let got = raised(
         &mut worker,
         [record_split(21, &[1, 2, 3, 4], &[5, 6]), time(10)],
@@ -198,7 +205,7 @@ fn each_isolated_user_is_a_batch_of_his_own_and_the_cross_users_are_cut_by_n() {
     assert_eq!(got[2].key, key(21, &[5]));
     assert_eq!(got[3].data.to_vec(), calldata(21, &[6]));
     // Only isolated users: a batch each, whatever n is. Only cross users: as before.
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     let got = raised(&mut worker, [record_split(21, &[], &[8, 9]), time(10)]);
     assert_eq!(batches(&got, 21), [vec![8], vec![9]]);
 }
@@ -206,7 +213,7 @@ fn each_isolated_user_is_a_batch_of_his_own_and_the_cross_users_are_cut_by_n() {
 /// A user who moves between the lists (a position changed margin mode) is a new wish, as any other change of the set.
 #[test]
 fn a_change_in_who_is_isolated_is_a_new_wish_and_isolated_users_alone_keep_the_market() {
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     raised(&mut worker, [record_split(21, &[4, 5], &[]), time(10)]);
     let again = raised(&mut worker, [record_split(21, &[4], &[5]), time(11)]);
     assert_eq!(batches(&again, 21), [vec![4], vec![5]]);

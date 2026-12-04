@@ -1,6 +1,6 @@
 //! The off-thread half: the users left in each delisted market, and the intents to settle them in batches.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use alloy::{
     primitives::{Address, B256, Bytes, keccak256},
@@ -49,7 +49,7 @@ struct Window {
 #[derive(Debug)]
 pub struct DelistWorker {
     /// How many users a batch holds at most.
-    batch: usize,
+    batch: NonZeroUsize,
     /// The contract to call, as the records say.
     to: Address,
     /// The latest block. 0 until the first `Time`: no deadline is known before then.
@@ -59,8 +59,8 @@ pub struct DelistWorker {
 }
 
 impl DelistWorker {
-    /// A worker that has seen nothing, naming at most `batch` users (1 or more) in an intent.
-    pub const fn new(batch: usize) -> Self {
+    /// A worker that has seen nothing, naming at most `batch` users in an intent.
+    pub const fn new(batch: NonZeroUsize) -> Self {
         Self {
             batch,
             to: Address::ZERO,
@@ -75,13 +75,16 @@ impl DelistWorker {
 /// call that holds an isolated user in deficit (`PositionMustBeTakenOverByRLP`) and checks no cross-margin one.
 fn raise(
     to: Address,
-    batch: usize,
+    batch: NonZeroUsize,
     market: u16,
     window: &Window,
     block: u64,
     out: &mut Vec<Intent>,
 ) {
-    let batches = window.users.chunks(batch).chain(window.isolated.chunks(1));
+    let batches = window
+        .users
+        .chunks(batch.get())
+        .chain(window.isolated.chunks(1));
     out.extend(batches.map(|users| {
         Intent {
             key: batch_key(market, users),

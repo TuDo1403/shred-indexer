@@ -2,6 +2,8 @@
 //! what the options say.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+use std::num::NonZeroUsize;
+
 use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData},
     sol_types::{SolEvent, SolValue},
@@ -18,6 +20,11 @@ use risex_state::{
     state::State,
     touched::Touched,
 };
+
+/// A batch size, which is never 0.
+const fn size(users: usize) -> NonZeroUsize {
+    NonZeroUsize::new(users).unwrap()
+}
 
 /// A log of two indexed topics (`SetMarketLock`) or three (`DelistedPositionSettled`): the market is the first.
 fn log(address: Address, topic0: B256, market: u16, topics: usize) -> Log {
@@ -156,7 +163,7 @@ fn a_takeover_notes_its_markets_and_the_next_batch_names_the_rlp_and_not_the_old
     delist(&mut state, market);
     let (deficit, rlp, other) = (4, 9, 6);
     hold(&mut state, market, &[deficit, other]);
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     let mut fx = Effects::default();
     for record in extracted(&mut plugin, &state, vec![lock(perps, market)]) {
         worker.on(Frame::Record(record), &mut fx);
@@ -318,7 +325,7 @@ fn a_relisted_market_is_extracted_with_no_users_and_the_worker_drops_it() {
         }]
     );
     // A worker that held the delisted market raises nothing once it hears this, however late the time is.
-    let mut worker = DelistWorker::new(50);
+    let mut worker = DelistWorker::new(size(50));
     let mut fx = Effects::default();
     for record in got.into_iter().chain(relisted) {
         worker.on(Frame::Record(record), &mut fx);

@@ -1,5 +1,7 @@
 //! The pending-thread half: which markets a lock or a settlement named, and who still holds a position in them.
 
+use std::num::NonZeroUsize;
+
 use alloy::{primitives::Address, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, option};
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
@@ -13,7 +15,7 @@ use risex_state::{
 use crate::consume::DelistWorker;
 
 /// How many users one `settleDelisted` names when no option says.
-pub const DEFAULT_BATCH: usize = 50;
+pub const DEFAULT_BATCH: NonZeroUsize = NonZeroUsize::new(50).unwrap();
 
 /// What `extract` produces: the users left in a market to settle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub struct DelistRecord {
 #[derive(Debug)]
 pub struct Delist {
     /// How many users a batch holds at most.
-    batch: usize,
+    batch: NonZeroUsize,
     /// The perps manager, as the state named it at the first `full` of a run, before any transaction.
     perps_manager: Address,
     /// The markets a lock, a settlement or a takeover named since the last extract, repeats included.
@@ -54,17 +56,16 @@ impl Delist {
 
     /// How many users a batch holds at most.
     pub const fn batch(&self) -> usize {
-        self.batch
+        self.batch.get()
     }
 }
 
 /// `batch=<n>`: the value of the option, and the message that refuses anything else.
-fn batch(text: &str) -> Result<usize, String> {
+fn batch(text: &str) -> Result<NonZeroUsize, String> {
     let value = option(text, "delist", "batch")?;
     value
-        .parse::<usize>()
+        .parse::<NonZeroUsize>()
         .ok()
-        .filter(|users| *users >= 1)
         .ok_or_else(|| format!("batch={value:?} is not a whole number of users, 1 or more"))
 }
 

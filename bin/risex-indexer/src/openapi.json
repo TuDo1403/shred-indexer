@@ -21,7 +21,10 @@
     "/v1/status": {
       "get": {
         "summary": "Head, log ranges, state ranges and stops, each index table's coverage and builder version, pending address entries, cache, and request and error counts",
-        "responses": { "200": { "description": "the status" } }
+        "responses": {
+          "200": { "description": "the status" },
+          "500": { "description": "internal: the service's own failure and not the request's (a sealed segment that does not read, a read that panicked); the message says what failed" }
+        }
       }
     },
     "/v1/accounts/{id}/txs": {
@@ -39,6 +42,7 @@
           "200": { "description": "a page: as_of, items, next, limit, limit_clamped, partial, covered, gaps" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_found (an address no registration resolves, with its pending count) or not_covered (a cursor or range outside coverage, with the first block outside and the covered ranges)" },
+          "500": { "description": "internal: the service's own failure and not the request's (a sealed segment that does not read, a read that panicked); the message says what failed" },
           "504": { "description": "timeout" }
         }
       }
@@ -53,6 +57,7 @@
           "200": { "description": "the transaction" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_found, with the block ranges an absence is proven for" },
+          "500": { "description": "internal: the service's own failure and not the request's (a sealed segment that does not read, a read that panicked); the message says what failed" },
           "504": { "description": "timeout" }
         }
       }
@@ -69,6 +74,7 @@
           "200": { "description": "the state; replay.blocks is 0 when it was read from the index's stored changes and not replayed" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_covered (no state at that block: before an anchor, in a gap, at or after a stop, past the head) or not_found (not registered at that point)" },
+          "500": { "description": "internal: the service's own failure and not the request's (a sealed segment that does not read, a read that panicked); the message says what failed" },
           "503": { "description": "busy, with Retry-After" },
           "504": { "description": "timeout" }
         }

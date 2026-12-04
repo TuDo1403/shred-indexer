@@ -245,7 +245,7 @@ impl Source {
     pub fn count(&self, endpoint: &str, error: Option<&str>) {
         if let Ok(mut counts) = self.shared.counts.lock() {
             *counts.entry(format!("requests.{endpoint}")).or_default() += 1;
-            if let Some(code) = error.filter(|code| *code != "timeout") {
+            if let Some(code) = error.filter(|code| *code != ApiError::Timeout.code()) {
                 *counts.entry(format!("errors.{code}")).or_default() += 1;
             }
         }

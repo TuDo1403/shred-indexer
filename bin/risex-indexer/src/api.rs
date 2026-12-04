@@ -314,14 +314,16 @@ async fn read<T: Send + 'static>(
     let result = match tokio::time::timeout(timeout, task).await {
         Ok(Ok(result)) => result,
         Ok(Err(joined)) => {
-            // The panic skipped `Source::counted`, which counts every other internal error.
-            source.count_error("internal");
-            Err(ApiError::Internal(format!("a read panicked: {joined}")))
+            // The panic skipped `Source::counted`, which counts every other internal error, and the request with it:
+            // `requests.<endpoint>` does not count a read that panicked.
+            let error = ApiError::Internal(format!("a read panicked: {joined}"));
+            source.count_error(error.code());
+            Err(error)
         }
         Err(_) => Err(ApiError::Timeout),
     };
-    if matches!(result, Err(ApiError::Timeout)) {
-        source.count_error("timeout");
+    if let Err(error @ ApiError::Timeout) = &result {
+        source.count_error(error.code());
     }
     result
 }
@@ -400,8 +402,8 @@ pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Targe
         }
     };
     // A request that never reached the read layer (a malformed one) is counted here; the others were.
-    if let Err(ApiError::BadRequest(_)) = &reply {
-        source.count(endpoint, Some("bad_request"));
+    if let Err(error @ ApiError::BadRequest(_)) = &reply {
+        source.count(endpoint, Some(error.code()));
     }
     if began.elapsed() > config.slow {
         warn!(
@@ -543,7 +545,7 @@ mod tests {
         drop(risex_index::Index::open(&dir.path().join(risex_index::INDEX_DIR)).unwrap());
         std::fs::create_dir_all(dir.path().join(rise_log::SEGMENTS_DIR)).unwrap();
         let source = Arc::new(Source::open(dir.path(), Limits::default()).unwrap());
-        assert_eq!(source.error_count("internal"), 0);
+        assert_eq!(source.error_count(ApiError::INTERNAL), 0);
         let said = read(
             &source,
             Duration::from_secs(10),
@@ -551,7 +553,7 @@ mod tests {
         )
         .await;
         assert!(matches!(said, Err(ApiError::Internal(why)) if why.contains("a read panicked")));
-        assert_eq!(source.error_count("internal"), 1);
+        assert_eq!(source.error_count(ApiError::INTERNAL), 1);
         let status = read(&source, Duration::from_secs(10), Source::status)
             .await
             .unwrap();

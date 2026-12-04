@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use risex_api::{Limits, Source};
+use risex_api::{ApiError, Limits, Source};
 use risex_index::{INDEX_DIR, Index};
 use tokio::{net::TcpListener, sync::watch};
 use tracing::{error, info, warn};
@@ -135,7 +135,7 @@ async fn open_when_ready(
     service.history_counts_internal_errors(move || {
         counted
             .upgrade()
-            .map_or(0, |source| source.error_count("internal"))
+            .map_or(0, |source| source.error_count(ApiError::INTERNAL))
     });
     service.history_opened();
     let _ = slot.set(source);

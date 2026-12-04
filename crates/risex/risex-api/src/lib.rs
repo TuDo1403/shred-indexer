@@ -113,7 +113,10 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    /// The code the service answers with.
+    /// The code of [`ApiError::Internal`], for a reader of the count of internal errors, which has no error to ask.
+    pub const INTERNAL: &'static str = "internal";
+
+    /// The code the service answers with, and the one `errors.<code>` of [`Source::status`] counts it under.
     pub const fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
@@ -121,7 +124,7 @@ impl ApiError {
             Self::NotCovered { .. } => "not_covered",
             Self::Busy => "busy",
             Self::Timeout => "timeout",
-            Self::Internal(_) => "internal",
+            Self::Internal(_) => Self::INTERNAL,
         }
     }
 }

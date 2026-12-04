@@ -410,6 +410,12 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
              good one meanwhile.",
             s.history_refresh_failures,
         );
+        m.counter(
+            "shred_indexer_history_internal_errors_total",
+            "Requests the account history service answered 500 internal: its own failure, not the caller's (a sealed \
+             segment that does not read, a read that panicked). Each is also logged at warn.",
+            s.history_internal_errors,
+        );
     }
     if s.index_runs {
         index(m, s);

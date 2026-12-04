@@ -225,6 +225,8 @@ pub struct ServiceFigures {
     pub history_serving: Option<u64>,
     /// Refreshes of what the history service reads that failed.
     pub history_refresh_failures: u64,
+    /// Requests the history service answered `500 internal`.
+    pub history_internal_errors: u64,
 }
 
 impl SealedCounters {

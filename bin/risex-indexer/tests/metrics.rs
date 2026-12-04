@@ -100,6 +100,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_reimports_total", "counter"),
     ("shred_indexer_history_serving", "gauge"),
     ("shred_indexer_history_refresh_failures_total", "counter"),
+    ("shred_indexer_history_internal_errors_total", "counter"),
     ("shred_indexer_index_passes_total", "counter"),
     ("shred_indexer_index_failures_total", "counter"),
     ("shred_indexer_index_covered_block", "gauge"),
@@ -253,7 +254,7 @@ fn a_snapshot_of_zeros_renders_every_metric() {
     assert_eq!(count.2, 0.0);
 }
 
-/// The history service's two figures are published by a process that has the service, from its first scrape and at
+/// The history service's three figures are published by a process that has the service, from its first scrape and at
 /// 0 while it waits to open, and by no other: a series that is 0 for ever where there is no service would read as one
 /// that never opens.
 #[test]
@@ -268,16 +269,18 @@ fn the_history_figures_are_published_only_where_there_is_a_history_service() {
         (
             value("shred_indexer_history_serving"),
             value("shred_indexer_history_refresh_failures_total"),
+            value("shred_indexer_history_internal_errors_total"),
         )
     };
-    assert_eq!(figures(ServiceFigures::default()), (None, None));
-    assert_eq!(figures(with_both()), (Some(0.0), Some(0.0)));
+    assert_eq!(figures(ServiceFigures::default()), (None, None, None));
+    assert_eq!(figures(with_both()), (Some(0.0), Some(0.0), Some(0.0)));
     let serving = ServiceFigures {
         history_serving: Some(1),
         history_refresh_failures: 3,
+        history_internal_errors: 2,
         ..ServiceFigures::default()
     };
-    assert_eq!(figures(serving), (Some(1.0), Some(3.0)));
+    assert_eq!(figures(serving), (Some(1.0), Some(3.0), Some(2.0)));
 }
 
 /// The index builder's three figures are published by a process that has a builder, from its first scrape, and by no

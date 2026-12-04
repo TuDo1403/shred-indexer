@@ -28,7 +28,10 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tracing::{error, info, warn};
 
-use rise_engine::serve::{Reply, Target, serve_with};
+use rise_engine::{
+    serve::{Reply, Target, serve_with},
+    service::Service,
+};
 
 use crate::waiting::{LONGEST_INTERVAL, wait};
 
@@ -321,8 +324,14 @@ async fn read<T: Send + 'static>(
     result
 }
 
-/// The answer to one request line.
-pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Target) -> Reply {
+/// The answer to one request line. An answer that is `500 internal` is the service's own failure: it is logged and,
+/// when `service` is given (`serve` has one, the standalone `api` has no `/metrics`), counted in it.
+pub(crate) async fn handle(
+    source: Arc<Source>,
+    config: ApiConfig,
+    service: Option<Arc<Service>>,
+    target: Target,
+) -> Reply {
     let began = Instant::now();
     let timeout = source.limits().request_timeout;
     let segments_before = source.cold_loads();
@@ -409,6 +418,9 @@ pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Targe
     }
     if let Err(ApiError::Internal(why)) = &reply {
         warn!(path = %target, error = %why, "internal error");
+        if let Some(service) = &service {
+            service.history_internal_error();
+        }
     }
     reply.unwrap_or_else(|error| error_reply(&error))
 }
@@ -430,7 +442,7 @@ pub async fn serve_api(
     stop: impl std::future::Future<Output = ()>,
 ) {
     serve_with(listener, config.max_connections, stop, move |target| {
-        handle(Arc::clone(&source), config, target)
+        handle(Arc::clone(&source), config, None, target)
     })
     .await;
 }

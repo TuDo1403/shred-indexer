@@ -150,6 +150,7 @@ pub struct Service {
     history_waits: AtomicBool,
     history_serving: AtomicBool,
     history_refresh_failures: AtomicU64,
+    history_internal_errors: AtomicU64,
 }
 
 impl Service {
@@ -232,6 +233,11 @@ impl Service {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The history service answered a request `500 internal`: its own failure, not the caller's.
+    pub fn history_internal_error(&self) {
+        self.history_internal_errors.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// What `/metrics` adds to the run's figures.
     pub fn figures(&self) -> ServiceFigures {
         let phase = self.phase();
@@ -248,6 +254,7 @@ impl Service {
                 .load(Ordering::Relaxed)
                 .then(|| u64::from(self.history_serving.load(Ordering::Relaxed))),
             history_refresh_failures: self.history_refresh_failures.load(Ordering::Relaxed),
+            history_internal_errors: self.history_internal_errors.load(Ordering::Relaxed),
         }
     }
 

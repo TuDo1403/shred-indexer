@@ -433,6 +433,41 @@ async fn a_failed_refresh_is_counted_and_the_last_set_goes_on_answering() {
     history.stop(Duration::from_secs(10)).await;
 }
 
+/// A sealed segment whose body is damaged after it was indexed: the service goes on serving (a refresh reads the
+/// segment's head only, so nothing else notices), and each request that reads the segment is `500 internal` and is
+/// counted, once. A request the caller got wrong, which reads nothing, is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_over_a_damaged_segment_is_a_counted_internal_error() {
+    let dir = tempfile::tempdir().unwrap();
+    indexed_log(dir.path());
+    let service = Arc::new(Service::default());
+    let (addr, history) = history_on(dir.path(), &service).await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while !get(addr, "/v1/status").await.0.contains(" 200 ") {
+        assert!(Instant::now() < until, "the service did not open");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let segment = std::fs::read_dir(dir.path().join(SEGMENTS_DIR))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("101-110"))
+        .unwrap();
+    let mut bytes = std::fs::read(&segment).unwrap();
+    *bytes.last_mut().unwrap() ^= 0xff;
+    std::fs::write(&segment, bytes).unwrap();
+
+    assert!(get(addr, "/v1/accounts/x/txs").await.0.contains(" 400 "));
+    assert_eq!(service.figures().history_internal_errors, 0);
+    for counted in 1..=2 {
+        let (status, body) = get(addr, "/v1/accounts/9/txs").await;
+        assert!(status.contains(" 500 "), "{status}: {body}");
+        assert!(body.contains("\"error\":\"internal\""), "{body}");
+        assert_eq!(service.figures().history_internal_errors, counted);
+    }
+    assert_eq!(service.figures().history_serving, Some(1));
+    history.stop(Duration::from_secs(10)).await;
+}
+
 /// While the index is a directory and not yet a store (what a look finds while the builder is creating one, here made
 /// by hand), the history service looks every half second and opens nothing: the log is open within half a second of
 /// the store appearing. A service that had tried to open the log in the meantime would be in a wait that doubled (the

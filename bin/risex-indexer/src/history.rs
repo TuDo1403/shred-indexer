@@ -48,10 +48,10 @@ fn starting() -> Reply {
 /// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
 /// does, every request is `503 starting`. It looks every half second for an index that is a store and a log the writer
 /// has opened, and opens only then (a failed open waits longer each time). What it does is counted in `service`
-/// (`shred_indexer_history_serving`, which is 0 until the open succeeds, and
-/// `shred_indexer_history_refresh_failures_total`). `serve` says [`Service::history_waits`] itself where it binds the
-/// port, so that the 0 is there through the node's wait and the import; saying it again here is harmless, and a caller
-/// that did not has the figure from here.
+/// (`shred_indexer_history_serving`, which is 0 until the open succeeds, `shred_indexer_history_refresh_failures_total`
+/// and `shred_indexer_history_internal_errors_total`, the requests answered `500 internal`). `serve` says
+/// [`Service::history_waits`] itself where it binds the port, so that the 0 is there through the node's wait and the
+/// import; saying it again here is harmless, and a caller that did not has the figure from here.
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,
@@ -65,6 +65,7 @@ pub fn spawn_history(
         let source: Arc<OnceLock<Arc<Source>>> = Arc::default();
         let serving = {
             let (source, mut stopped) = (Arc::clone(&source), stopped.clone());
+            let service = Arc::clone(&service);
             serve_with(
                 listener,
                 config.max_connections,
@@ -72,10 +73,12 @@ pub fn spawn_history(
                     let _ = stopped.wait_for(|stop| *stop).await;
                 },
                 move |target| {
-                    let source = Arc::clone(&source);
+                    let (source, service) = (Arc::clone(&source), Arc::clone(&service));
                     async move {
                         match source.get() {
-                            Some(source) => handle(Arc::clone(source), config, target).await,
+                            Some(source) => {
+                                handle(Arc::clone(source), config, Some(service), target).await
+                            }
                             None => starting(),
                         }
                     }

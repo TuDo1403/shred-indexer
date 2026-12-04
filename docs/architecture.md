@@ -142,9 +142,12 @@ the monitor equals the full pass over 4.7M mainnet transactions and 12,368 block
 (`2026-11-liquidatable-monitor`, `-monitor-loop-cost`, `-hot-loop-split`); the log, history and indexes equal chain imports
 (`2026-11-event-log`, `2026-11-state-engine`, `2026-11-index-store`).
 
-CI runs format, clippy with warnings as errors, the tests, `cargo deny`, `cargo machete`, spelling, and commit-message, file-length, metric-name, alert-rule (their syntax, the config that loads them and
-their scenarios) and crate-layer checks, and builds the documentation with warnings as errors. On pull requests source lines may not rise without a stated reason,
-a declared move must be only a move, and eighteen cases (`crates/dev/risex-gate`) are counted in instructions and allocations on the
-merge base and on the head (`docs/audit/2026-11-gates.md`). Live latency has its own protocol (`docs/benchmarking.md`); the detection
-algorithm is in `docs/health-detection.md`, the comparison with the other two RISEx programs in `README.md`. Not built: a signer, shards
-on other machines, a second pending side; an upgrade of the contracts stops the run.
+CI runs format, clippy with warnings as errors, the tests and the doc tests, a `cargo check` of each library crate
+alone, `cargo deny`, `cargo machete`, spelling, and commit-message, file-length, metric-name, alert-rule (their syntax,
+the config that loads them and their scenarios) and crate-layer checks (each script after its own self-test), builds the
+documentation with warnings as errors, and compiles the benchmarks. On pull requests source lines may not rise without a
+stated reason, a declared move must be only a move, and eighteen cases (`crates/dev/risex-gate`) are counted in
+instructions and allocations on the merge base and on the head (`docs/audit/2026-11-gates.md`). Live latency has its own
+protocol (`docs/benchmarking.md`); the detection algorithm is in `docs/health-detection.md`, the comparison with the
+other two RISEx programs in `README.md`. Not built: a signer, shards on other machines, a second pending side; an
+upgrade of the contracts stops the run.

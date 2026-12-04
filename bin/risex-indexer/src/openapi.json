@@ -23,7 +23,7 @@
         "summary": "Head, log ranges, state ranges and stops, each index table's coverage and builder version, pending address entries, cache, and request and error counts",
         "responses": {
           "200": { "description": "the status" },
-          "500": { "description": "internal: the service's own failure and not the request's (a sealed segment that does not read, a read that panicked); the message says what failed" }
+          "500": { "description": "internal: the service's own failure and not the request's (the index cannot be read, a read that panicked); the message says what failed" }
         }
       }
     },

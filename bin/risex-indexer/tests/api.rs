@@ -631,36 +631,17 @@ async fn a_default_page_above_the_maximum_is_refused_at_start() {
     );
 }
 
-/// The cap on connections is a tokio semaphore's permits, and the semaphore panics above its limit, after the listener
-/// is bound and the log is open: a count past it is refused at the start, naming the flag, before either. The limit
-/// itself is the most the semaphore takes, `usize::MAX >> 3` in tokio 1.54.
-#[tokio::test]
-async fn a_connection_cap_above_the_semaphore_limit_is_refused_at_start() {
-    let most = usize::MAX >> 3;
-    assert_eq!(most, tokio::sync::Semaphore::MAX_PERMITS);
-    let args = |cap: usize| {
-        ApiArgs::try_parse_from([
-            "api",
-            "--log",
-            "/nonexistent",
-            "--listen",
-            "127.0.0.1:0",
-            "--max-connections",
-            &cap.to_string(),
-        ])
-        .unwrap()
+/// The cap is a tokio semaphore's permits, which it panics above: the flag's parser refuses the first count past the
+/// most it holds, naming the flag, and takes that most.
+#[test]
+fn a_connection_cap_above_the_semaphore_limit_is_refused_by_its_parser() {
+    let most = tokio::sync::Semaphore::MAX_PERMITS;
+    let parse = |cap: usize| {
+        ApiArgs::try_parse_from(["api", "--log", "x", "--max-connections", &cap.to_string()])
     };
-    let error = risex_indexer::api::run(args(most + 1)).await.unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "--max-connections {} is above {most}, the most connections a semaphore counts",
-            most + 1
-        )
-    );
-    // At the limit the start goes on, to the log that is not there (on a port the system picks).
-    let error = risex_indexer::api::run(args(most)).await.unwrap_err();
-    assert!(!error.to_string().contains("--max-connections"), "{error}");
+    assert!(parse(most).is_ok());
+    let error = parse(most + 1).unwrap_err().to_string();
+    assert!(error.contains("--max-connections"), "{error}");
 }
 
 #[tokio::test]

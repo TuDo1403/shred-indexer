@@ -554,8 +554,8 @@ shred-indexer api --log /data/log --listen 127.0.0.1:8080
 
 It listens on loopback and has no authentication, quotas, TLS or CORS: put a reverse proxy in front of it. The
 listener is the metrics listener's code: a request line of at most 4,096 bytes within 2 s, a close after every
-answer, at most `--max-connections` (128) at once, `GET` only (any other method is `405`, any other path `404`). It
-stops on SIGTERM or Ctrl-C and exits 0.
+answer, at most `--max-connections` (128; 1 to 2^61 - 1) at once, `GET` only (any other method is `405`, any other
+path `404`). It stops on SIGTERM or Ctrl-C and exits 0.
 
 | Flag | Default | Meaning |
 |---|---|---|

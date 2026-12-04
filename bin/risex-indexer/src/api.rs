@@ -49,7 +49,7 @@ pub const OPENAPI: &str = include_str!("openapi.json");
 #[derive(Debug, Clone, Copy)]
 pub struct ApiConfig {
     /// Connections served at once; one more is closed as it is accepted. At most [`Semaphore::MAX_PERMITS`], which
-    /// [`serve_with`] panics above: `shred-indexer api` refuses a larger `--max-connections` at its start.
+    /// [`serve_with`] panics above: `--max-connections` is bounded there by its parser.
     pub max_connections: usize,
     /// A request slower than this is logged at `warn` with what it touched.
     pub slow: Duration,
@@ -115,9 +115,9 @@ pub struct ApiArgs {
     #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
     #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     pub refresh_secs: u64,
-    /// Connections served at once; at least 1.
+    /// Connections served at once; from 1 to 2^61 - 1 (the most a semaphore counts).
     #[arg(long, default_value_t = ApiConfig::default().max_connections)]
-    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..=Semaphore::MAX_PERMITS as u64))]
     pub max_connections: usize,
 }
 
@@ -472,15 +472,6 @@ pub(crate) fn refresher(
 /// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
 /// `--refresh-secs`.
 pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
-    // `serve_with` counts connections with a tokio semaphore, which panics above this: refused here, before anything
-    // is opened, as the flag it came from.
-    if args.max_connections > Semaphore::MAX_PERMITS {
-        bail!(
-            "--max-connections {} is above {}, the most connections a semaphore counts",
-            args.max_connections,
-            Semaphore::MAX_PERMITS
-        );
-    }
     if args.page_default > args.page_max {
         bail!(
             "--page-default {} is above --page-max {}",

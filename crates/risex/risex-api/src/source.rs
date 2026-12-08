@@ -65,13 +65,11 @@ pub(crate) struct Shared {
 /// addresses it resolves change when the builder runs).
 type TailKey = ((u64, u64), Vec<(u64, u64)>);
 
-/// What a request may answer for: the indexed ranges, the open segment, and the gaps: the blocks from the log's
-/// first to its head that neither covers, whether the builder is behind or the log lacks them.
+/// What a request may answer for: the indexed ranges, the open segment, and the ranges either covers.
 struct Plan {
     indexed: Vec<(u64, u64)>,
     tail: Option<(u64, u64)>,
     covered: Vec<(u64, u64)>,
-    gaps: Vec<(u64, u64)>,
 }
 
 impl Source {
@@ -315,13 +313,10 @@ impl View {
         let indexed = intersect(&coverage, &self.set.sealed_ranges);
         let tail = self.set.open;
         let covered = merge(indexed.iter().copied().chain(tail).collect());
-        // From the span, not the listing: a block the log lacks is in no listed range, and is a gap all the same.
-        let gaps = subtract(span(&self.set.log).as_slice(), &covered);
         Ok(Plan {
             indexed,
             tail,
             covered,
-            gaps,
         })
     }
 
@@ -576,6 +571,9 @@ impl View {
             .then(|| items.last().map(|t| (t.block, t.tx_index)))
             .flatten()
             .map(|(block, tx)| format!("{block}:{tx}"));
+        // From the span, not the listing: a block the log lacks is in no listed range, and is a gap all the same. Made
+        // here and not in `plan`, which a hash lookup also makes and which has no use for it.
+        let gaps = subtract(span(&self.set.log).as_slice(), &plan.covered);
         Ok(Page {
             as_of: AsOf {
                 block: self.head(),
@@ -587,7 +585,7 @@ impl View {
             limit_clamped: wanted > limit,
             partial,
             covered: plan.covered,
-            gaps: plan.gaps,
+            gaps,
         })
     }
 

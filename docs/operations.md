@@ -126,8 +126,9 @@ blocks, `serve`'s own cadence; `run` has `--snapshot-every`), so the gap stays, 
 rewritten: it finds the same snapshot and registers it. Otherwise fill it with `risex-audit bootstrap --block <S>` and
 `risex-audit history anchor`, `<S>` being the `block` of that start's `starting state chosen` line. An
 import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
-`inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`the anchors changed under the inexact
-index; it is built again`): the inexact pass again, section 17 gives its cost.
+`inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`what the inexact index
+covers is no longer inside the state ranges (an anchor, a stop or a hole in the log changed them); it is built again`): the
+inexact pass again, section 17 gives its cost.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the

@@ -53,14 +53,19 @@ pub(in crate::build) fn index_inexact(
     // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
     let sealed = merge(pass.seen.clone());
     let stop = pass.stop;
-    // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (a start registers the
+    // What `inex` covers was replayed from the state ranges of its time. A new anchor inside it (a start registers the
     // snapshot it begins from as one when no state range holds its block, and an import always) means the state
-    // engine now answers from an imported state there, so the marks are replayed from the anchors that stand now.
+    // engine now answers from an imported state there. A stop recorded inside it, or a hole in the log (a segment
+    // moved out or misnamed) ends a range before blocks `inex` holds. So the marks are replayed from the ranges that
+    // stand now, whichever of them it was: the warning says what was seen, not which.
     let ranges = history.state_ranges();
     let allowed: Vec<(u64, u64)> = ranges.iter().map(|r| (r.anchor + 1, r.last)).collect();
     let inside = |&(a, b): &(u64, u64)| allowed.iter().any(|&(lo, hi)| lo <= a && b <= hi);
     if !index.coverage(Table::Inex)?.iter().all(inside) {
-        tracing::warn!("the anchors changed under the inexact index; it is built again");
+        tracing::warn!(
+            "what the inexact index covers is no longer inside the state ranges (an anchor, a stop or a hole in the \
+             log changed them); it is built again"
+        );
         index.drop_inex()?;
     }
     // The first error of a range whose state could not be had, for after the ranges that can.

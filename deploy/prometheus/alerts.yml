@@ -106,7 +106,7 @@ groups:
         expr: increase(shred_indexer_log_dropped_total[10m]) > 0
         for: 1m
         annotations:
-          summary: "The event log dropped blocks: its queue was full or the disk is slow. Each drop leaves a hole in the log: the history service answers no state from it to the next anchor or the head until `shred-indexer backfill` fills it (docs/operations.md sections 19 and 18)."
+          summary: "The event log dropped blocks: its queue was full or the disk is slow. A run of drops leaves a hole in the log once a later block is taken: the history service answers no state from it to the next anchor or the head until `shred-indexer backfill` fills it (docs/operations.md sections 19 and 18)."
       - alert: EventLogFailed
         expr: shred_indexer_log_failed == 1
         for: 1m

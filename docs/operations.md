@@ -163,8 +163,9 @@ when you no longer need it), imports the chain's state at the newest block into 
 `shred_indexer_reimports_total`, logs at `error` (`importing the chain's state again after a stop on a cause`), and
 runs from it. The blocks between the stop and the import are a hole in the log (section 19), which
 `shred-indexer backfill` (section 18) can fill later; history keeps its ranges honest and does not claim state
-through the stop. If the cause comes back (a change in the contracts the reducer cannot follow), the budget (default three imports in any 24 hours, persisted
-in the data directory so a restart does not reset it) ends the loop: the service parks.
+through the stop. If the cause comes back (a change in the contracts the reducer cannot follow), the budget (default
+three imports in any 24 hours, persisted in the data directory so a restart does not reset it) ends the loop: the
+service parks.
 
 **Stopping.** SIGTERM ends the process in every phase, within the 90 s grace period: while importing at once
 (nothing was written; the snapshot is written whole or not at all, at the end of the import), while following after
@@ -346,7 +347,7 @@ snapshot, and `/healthz` says `starting`.
 | `ReimportedAfterStop` | the `error` line `importing the chain's state again`; the cause behind it; it resolves 1 h after the import, with nothing to fix | none; it is a notice, with no `for:` |
 | `SealedBacklog` (2 m) | CPU, snapshot writes | the catch-up may fill it briefly: that is why it waits 2 m |
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
-| `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data`; `EventLogDropping` resolves up to 10 m after the last drop; each drop leaves a hole in the log: no state from it to the next anchor or the head (`404 not_covered`) until `shred-indexer backfill` fills it (sections 19 and 18) | none |
+| `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data`; `EventLogDropping` resolves up to 10 m after the last drop; a run of drops leaves a hole in the log once a later block is taken: no state from it to the next anchor or the head (`404 not_covered`) until `shred-indexer backfill` fills it (sections 19 and 18) | none |
 | `SnapshotFailures` (1 m) | disk space; it resolves about 1 h after the last failure, when the window empties, so a clean log with the alert still firing is expected after a fix | none |
 | `HistorySnapshotFailures` (1 m) | disk space of `log/snapshots/`; the log line `history snapshot write failed`; it resolves about 3 h after the last failure, when the window empties (the next history snapshot is an hour away, and no metric counts a success), so a clean log with the alert still firing is expected after a fix | none |
 | `FeedFullSetFailures` (5 m, after two failures within 10 m: a full set is written every 10 sealed blocks, so one failed write is made up for by the next) | `shred_indexer_feed_full_failures_total` rising; the `error` line `feed full set write failed` (the block and the cause): the feed's volume is full (compose's `feed` tmpfs is 2 GiB, and a ring over 1 GiB needs it larger) or not writable. Free or enlarge it; until a set is written a reader that starts late or is lapped has nothing to join from and `watch` loops on exit 1 (section 15), with `shred_indexer_accounts_negative_equity` as the backstop. It resolves about 10 m after the last failure | none: a write due while the last still runs is skipped, not failed (`shred_indexer_feed_full_skipped_total`). Limit: two transient failures less than 5 m apart page briefly, from 5 m after the second until the first leaves the window; two 5 m or more apart never do |
@@ -612,7 +613,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log (section 18) |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |
 | `503 busy` + `Retry-After` | every permit for state replays is out | retry |
-| `500 internal` | the service's own failure, not the request's: the message says what failed. The causes are a sealed segment that does not read (`the checksum does not match`: its body changed on disk, or a copy of the volume cut it short, after it was indexed), which is the usual one; an index that cannot be read; an anchor that does not read (`snapshot does not match its checksum`, in `log/anchors/`: a state that is replayed from it, with no stored answer and no nearer history snapshot, fails; put it right, section 17); and a read that panicked, a defect | retrying gives the same answer. For a sealed segment: first, if a good copy of the file exists (a backup, another replica's volume), write it over the damaged one: the next refresh (2 s) answers from it again and nothing is lost. Otherwise move the file out of `log/segments/` (keep it: it is the evidence), which stops the failures and leaves a hole in the log (section 19 says what that does, with the code that does it). While the file is only damaged, the states the index's stored changes answer (no replay) answer `200` and one whose replay crosses it answers `500`. The next refresh (2 s) takes its range out of `covered` and lists it in `gaps`, with `partial` `false`; a state from the range's first block to the next anchor or the head is `404 not_covered`; the index builder's next pass drops its whole inexact index and replays every state range, and a state before the hole is a replay with `inexact: null` until that is done. Fill the range again with `shred-indexer backfill` (section 18). Nothing of this repair has run on a live stack (section 19 says what ran). A panic is a defect: keep the `warn` line `internal error` and restart the process |
+| `500 internal` | the service's own failure, not the request's: the message says what failed. Among the causes, the ones an operator can act on, are a sealed segment that does not read (`the checksum does not match`: its body changed on disk, or a copy of the volume cut it short, after it was indexed), which is the usual one; an index that cannot be read; an anchor that does not read (`snapshot does not match its checksum`, in `log/anchors/`: a state that is replayed from it, with no stored answer and no nearer history snapshot, fails; put it right, section 17); the index and the log disagreeing (`the log has no transaction at ...`, `block N is in no sealed segment`: a segment replaced by one with other contents after it was indexed; rebuild the index, section 17); and a read that panicked, a defect. Others (the index lost ranges while the request ran, which is retried once; a lock poisoned by a panic) leave the same `500` and the same `warn` line | retrying gives the same answer. For a sealed segment: first, if a good copy of the file exists (a backup, another replica's volume), write it over the damaged one: the next refresh (2 s) answers from it again and nothing is lost. Otherwise move the file out of `log/segments/` (keep it: it is the evidence), which stops the failures and leaves a hole in the log (section 19 says what that does, with the code that does it). While the file is only damaged, the states the index's stored changes answer (no replay) answer `200` and one whose replay crosses it answers `500`. The next refresh (2 s) takes its range out of `covered` and lists it in `gaps`, with `partial` `false`; a state from the range's first block to the next anchor or the head is `404 not_covered`; the index builder's next pass drops its whole inexact index and replays every state range, and a state before the hole is a replay with `inexact: null` until that is done. Fill the range again with `shred-indexer backfill` (section 18). Nothing of this repair has run on a live stack (section 19 says what ran). A panic is a defect: keep the `warn` line `internal error` and restart the process |
 | `504 timeout` | the request ran past `--timeout-secs` | retry with a narrower page, or raise the limit |
 
 `/v1/status` shows the log, the open segment, the state ranges and stops, each index table's coverage and builder
@@ -630,7 +631,8 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
 
 - **Seal or remove the live log's open segment before the first start** of this release, and of any later one that changes the tracked
   list (a token added or removed, a contract moved). `log/open.rxl` was written for the old tracked list, and the writer refuses it (`LogError::Meta`). Either stop the old release right after it sealed a segment (every 1,000 blocks), or stop it and
-  remove `log/open.rxl`: its blocks, at most 1,000, become a hole in the log (section 19) that `shred-indexer backfill` fills with the new list (section 18).
+  remove `log/open.rxl`: its blocks, at most 1,000, become a hole in the log (section 19) that `shred-indexer backfill`
+  fills with the new list (section 18).
 - **Logs recorded before this release hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
   before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
   `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
@@ -671,9 +673,9 @@ chain's state at the anchor's block with `risex-audit bootstrap --block <N>` (it
 new snapshot with `risex-audit history anchor`, run `risex-audit history snapshots`, and, with `serve`, `index` and any standalone
 `api` stopped, remove `log/index` and start the builder again: it indexes the log from the start and replays the range's `inex` and
 history tables from the new anchor. That last step is needed and has no narrower form in the code: an anchor at the same block moves
-no range, so the builder keeps what it built from the old anchor (it drops `inex` and the history tables only when what they cover is no longer
-inside the state ranges, which an anchor, a stop, a hole in the log or a segment of another contracts label inside it causes (section 19), or when the builder version
-changes), and those tables answer points with the old revision's values; the range is
+no range, so the builder keeps what it built from the old anchor (it drops `inex` and the history tables only when
+what they cover is no longer inside the state ranges, which an anchor, a stop, a hole in the log or a segment of another
+contracts label inside it causes (section 19), or when the builder version changes), and those tables answer points with the old revision's values; the range is
 listed again as soon as the anchor is kept (an `api` left running lists it at its next refresh, 2 s by default (`--refresh-secs`),
 and answers points in it from the old revision's tables until the rebuild).
 The cost is the whole index again: the audit measured a whole build of 68,369 blocks at 119 s, of which its replay pass (the audit's name for the inexact pass) took 32,367
@@ -743,7 +745,7 @@ and 17). This section is about the fetch.
   written`, with `first`, `last` and `remaining` (`backfill.rs:281-290`). Without `--once` it lists again after each
   segment and does not exit until SIGTERM, so `--once` is the form to wait for. In the history service the next refresh
   (2 s) lists the new segments, and a page's `gaps` loses their blocks once the index builder has indexed them (its
-  next pass, within `--idle`).
+  next pass, within the builder's `--idle`).
 
 The command's tests run it against a fake node (`bin/risex-indexer/tests/backfill.rs`); the command line above has not
 been run against an archive node on a live stack.
@@ -751,8 +753,8 @@ been run against an archive node on a live stack.
 ## 19. A hole in the log
 
 A **hole** is a run of blocks below the log's newest block that the log does not hold. A page's `gaps` list the holes of
-the log, with the blocks the index builder has not indexed yet, and so does `risex-audit log stat`: both are
-`ranges::span` less what is held (`crates/risex/risex-index/src/ranges.rs:34-66`,
+the log, with the blocks the index builder has not indexed yet; `risex-audit log stat` lists the holes alone. Both
+are `ranges::span` less what is held (`crates/risex/risex-index/src/ranges.rs:34-68`,
 `crates/risex/risex-api/src/source.rs:573-575`, `bin/risex-audit/src/log.rs:153-157`). This is the one section that
 says what a hole does; the rows and summaries that send an operator here say only what their reader needs in place.
 
@@ -798,10 +800,13 @@ says what a hole does; the rows and summaries that send an operator here say onl
    hole up to it, and a later anchor's range at once (`inexact.rs:56-95`, `store.rs:432-440`). The first replay starts
    at the pass after the file is moved out, before any backfill. A hole sets this off when `inex` covers blocks at or
    after its first block, up to the next anchor: a segment moved out or misnamed after the builder indexed it. A
-   writer's drop does not, since `inex` never covers what lies past a range's end. An anchor or a stop inside the
-   coverage does the same (section 2, on an import at the log's last block). A probe, over a small log: an anchor at
-   block 100 and a second one, the segments 101-110, 111-120 and 121-125, `inex` built, the file 111-120 moved out, and
-   one builder pass, whose report counts the blocks it replayed:
+   writer's drop does not, since `inex` never covers what lies past a range's end. An anchor, a stop or a segment of
+   another contracts label inside the coverage does the same (section 2, on an import at the log's last block;
+   `crates/rise/rise-history/src/engine.rs:128-130` for the label). Two tests hold what follows
+   (`crates/risex/risex-index/tests/inexact.rs`: `a_hole_drops_inex_whole_and_replays_an_earlier_anchors_range_too` and
+   `a_hole_before_a_later_anchor_replays_its_range_at_once_and_the_second_replay_ends_at_it`), over a small log: an
+   anchor at block 100 and a second one, the segments 101-110, 111-120 and 121-125, `inex` built, the file 111-120 moved
+   out, and one builder pass, whose report counts the blocks it replayed:
    - second anchor at 105, the hole in the range of 105: 9 blocks, 101-104 (the earlier anchor's range) and 106-110,
      where the range from the anchor to the hole alone is 5;
    - second anchor at 122, the hole in the range of 100: 13 blocks, 101-110 and 123-125 (the later anchor's range, at
@@ -821,6 +826,6 @@ says what a hole does; the rows and summaries that send an operator here say onl
    range, and not the head. A good copy of a segment put back in its place does the same, as the probe's write-back
    shows. Each replay costs what section 17 states, about an hour for each million sealed blocks.
 
-None of this has run on a live stack. What ran are the probe above, over a small log in a scratch copy, and the
-committed tests of the read layer and the builder; the backfill's run, the replays after it and the time on a real log
-have not been run.
+None of this has run on a live stack. What ran are the two tests above and the other committed tests of the read layer
+and the builder, over small logs, and a scratch probe of the state before the hole (item 4); the backfill's run, the
+replays after it and the time on a real log have not been run.

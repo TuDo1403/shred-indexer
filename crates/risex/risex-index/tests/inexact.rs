@@ -336,6 +336,70 @@ fn inex_coverage_is_dropped_when_an_anchor_arrives_inside_it() {
     );
 }
 
+/// A log of three segments, 101-110, 111-120 and 121-125, with anchors at 100 and at `second`, indexed once.
+fn two_anchors_over_three_segments(second: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 110, &[(103, 7)]);
+    segment(dir.path(), 111, 120, &[(113, 8)]);
+    segment(dir.path(), 121, 125, &[(123, 9)]);
+    anchor(dir.path(), 100);
+    anchor(dir.path(), second);
+    run(dir.path());
+    dir
+}
+
+/// Section 19 of `docs/operations.md`: a hole inside what `inex` covers drops the whole index, and the replay takes in
+/// the range of an earlier anchor as well as the part from the hole's anchor to the hole.
+#[test]
+fn a_hole_drops_inex_whole_and_replays_an_earlier_anchors_range_too() {
+    let dir = two_anchors_over_three_segments(105);
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 104), (106, 125)]
+    );
+
+    std::fs::remove_file(dir.path().join("segments/111-120.rxl")).expect("move out");
+    let report = run(dir.path());
+    // 101-104 are the range of the anchor at 100, which holds no hole; 106-110 run from the anchor at 105 to the hole.
+    assert_eq!(report.inexact_blocks, 9, "4 + 5, not the 5 up to the hole");
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 104), (106, 110)]
+    );
+}
+
+/// Section 19: with a later anchor the first replay takes in that anchor's range at once, and after the hole is filled
+/// the second replay ends at that anchor, not at the head.
+#[test]
+fn a_hole_before_a_later_anchor_replays_its_range_at_once_and_the_second_replay_ends_at_it() {
+    let dir = two_anchors_over_three_segments(122);
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 121), (123, 125)]
+    );
+
+    let file = dir.path().join("segments/111-120.rxl");
+    let bytes = std::fs::read(&file).expect("read");
+    std::fs::remove_file(&file).expect("move out");
+    let report = run(dir.path());
+    assert_eq!(report.inexact_blocks, 13, "101-110, and 123-125 at once");
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 110), (123, 125)]
+    );
+
+    std::fs::write(&file, bytes).expect("written back");
+    let report = run(dir.path());
+    assert_eq!(
+        report.inexact_blocks, 11,
+        "111-121: up to the anchor at 122"
+    );
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 121), (123, 125)]
+    );
+}
+
 #[test]
 fn an_unreadable_anchor_does_not_stop_the_other_tables() {
     let dir = tempfile::tempdir().expect("tempdir");

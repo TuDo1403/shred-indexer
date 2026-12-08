@@ -32,8 +32,10 @@ pub fn merge(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 }
 
 /// The one range from the first block of `ranges` to its last, or none when `ranges` is empty. It is an `Option` so
-/// that no list is made: `Option::as_slice` is the one-element list `subtract` takes, and `subtract(span(r).as_slice(),
-/// r)` is the holes between the ranges of `r`, the one meaning a gap of the log has everywhere.
+/// that no list is made: `Option::as_slice` is the one-element list `subtract` takes, so
+/// `subtract(span(r).as_slice(), r)` is the holes between the ranges of `r`, as the read layer and
+/// `risex-audit log stat` list those of the log. The backfill's gaps are wider: it subtracts the log from its floor
+/// and ceiling.
 #[must_use]
 pub fn span(ranges: &[(u64, u64)]) -> Option<(u64, u64)> {
     Some((ranges.first()?.0, ranges.last()?.1))

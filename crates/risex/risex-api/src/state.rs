@@ -18,10 +18,10 @@ impl View {
     /// engine: exact, or [`ApiError::NotCovered`] naming the block and listing the ranges this build holds.
     ///
     /// # Errors
-    /// `BadRequest` for user 0; `NotCovered` before an anchor, in a gap, at or after a stop, past the head, in the
-    /// range of an anchor another reducer wrote (this build cannot read it), or for a transaction of an anchor block
-    /// (only the state at its end exists); `NotFound` when the account is not registered at that point; `Busy` or
-    /// `Internal`.
+    /// `BadRequest` for user 0; `NotCovered` before an anchor, from a hole in the log to the next anchor or the head (a
+    /// state range ends at a hole), at or after a stop, past the head, in the range of an anchor another reducer wrote
+    /// (this build cannot read it), or for a transaction of an anchor block (only the state at its end exists);
+    /// `NotFound` when the account is not registered at that point; `Busy` or `Internal`.
     pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
         if id == AccountId::User(0) {
             return Err(ApiError::BadRequest("user ids start at 1".to_owned()));

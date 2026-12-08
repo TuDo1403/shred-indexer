@@ -484,10 +484,9 @@ impl View {
 
     /// A page of an account's transactions.
     ///
-    /// The answer holds the covered part of the timeline and the open segment; the blocks from the log's first to
-    /// its head that it does not cover, a hole in the log among them, are in `gaps`. A cursor, or a requested range,
-    /// outside what is covered is [`ApiError::NotCovered`]; an address no registration resolves is
-    /// [`ApiError::NotFound`] with the entries waiting under it.
+    /// The answer holds the covered part of the timeline and the open segment; what it does not cover is in
+    /// [`Page::gaps`]. A cursor, or a requested range, outside what is covered is [`ApiError::NotCovered`]; an
+    /// address no registration resolves is [`ApiError::NotFound`] with the entries waiting under it.
     ///
     /// # Errors
     /// [`ApiError::BadRequest`], `NotCovered`, `NotFound`, `Timeout` or `Internal`.

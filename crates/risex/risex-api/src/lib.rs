@@ -10,9 +10,8 @@
 //!
 //! **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it
 //! covers. A question about a range outside them is [`ApiError::NotCovered`] with the ranges that are covered;
-//! a block from the log's first to its head that the answer does not cover, because the builder is catching up or
-//! because the log lacks it, is listed in the answer as a gap, not hidden. Every answer says which block it is as
-//! of.
+//! what a page does not cover inside the log is listed in it, not hidden ([`Page::gaps`]). Every answer says which
+//! block it is as of.
 //!
 //! **The tail.** The index covers sealed segments only. The newest blocks, in the open segment, are in no table,
 //! so they are read from the log with the naming rule the builder uses, and a page that goes from the tail into

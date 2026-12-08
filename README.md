@@ -122,8 +122,9 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 inherits the release settings, and compiles `risex-audit` only as a test harness. It also runs `cargo check -p <crate>`
 for each library under `crates/*/*` alone (a crate that builds only beside the others fails there),
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh`,
-`scripts/check-file-length.sh`, `scripts/check-metrics.sh` (the dashboard and the alert rules name only metrics the
-service exposes), `scripts/check-alerts.sh` (the rules and the Prometheus config that loads them parse, and
+`scripts/check-file-length.sh` (a source file has at most 800 lines, each `DESIGN.md` 60, `docs/architecture.md` 150),
+`scripts/check-metrics.sh` (the dashboard and the alert rules name only metrics the service exposes),
+`scripts/check-alerts.sh` (the rules and the Prometheus config that loads them parse, and
 `deploy/prometheus/alerts.test.yml` passes, with the promtool of the image compose pins: it pulls it) and
 `scripts/check-layers.sh` (the engine knows no dapp and no plugin, a plugin does not know the engine). On a pull
 request it also runs `scripts/check-loc.sh`: source lines may not rise against the merge base unless a commit states

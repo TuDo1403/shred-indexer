@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Non-test source files (`src/` of every crate and binary) stay under LIMIT lines; over WARN prints a warning.
-# A file that must stay longer is listed in ALLOW with its reason. Every `DESIGN.md` stays within DESIGN_LIMIT lines,
-# with no exception.
+# A file that must stay longer is listed in ALLOW with its reason. Every `DESIGN.md` stays within DESIGN_LIMIT lines
+# and `docs/architecture.md` within ARCHITECTURE_LIMIT, with no exception: the two halves of one rule of the docs.
 #
 #   scripts/check-file-length.sh               exit 1 and name each file over the limit (CI)
 #   scripts/check-file-length.sh --self-test   the script's own cases, in a throwaway repository
@@ -10,9 +10,24 @@ set -euo pipefail
 readonly WARN=500
 readonly LIMIT=800
 readonly DESIGN_LIMIT=60
+readonly ARCHITECTURE_LIMIT=150
 
 # path:reason, one per line. None now.
 readonly ALLOW=""
+
+# Names each tracked file of the pathspecs `$2...` that has more than `$1` lines, and fails if there is one. A pathspec
+# that matches nothing has nothing to check: the source files above are what must exist.
+too_long() {
+    local limit=$1 lines path failed=0
+    shift
+    while read -r lines path; do
+        if ((lines > limit)); then
+            echo "over ${limit}: ${path} (${lines})"
+            failed=1
+        fi
+    done < <(git ls-files "$@" | xargs -r wc -l | grep -v ' total$')
+    return "$failed"
+}
 
 check() {
     local failed=0 files lines path
@@ -28,13 +43,8 @@ check() {
             echo "warning, over ${WARN}: ${path} (${lines})"
         fi
     done < <(xargs wc -l <<<"$files" | grep -v ' total$')
-    # A repository with no `DESIGN.md` has nothing to check here: the source files above are what must exist.
-    while read -r lines path; do
-        if ((lines > DESIGN_LIMIT)); then
-            echo "over ${DESIGN_LIMIT}: ${path} (${lines})"
-            failed=1
-        fi
-    done < <(git ls-files '*DESIGN.md' | xargs -r wc -l | grep -v ' total$')
+    too_long "$DESIGN_LIMIT" '*DESIGN.md' || failed=1
+    too_long "$ARCHITECTURE_LIMIT" docs/architecture.md || failed=1
     return "$failed"
 }
 
@@ -73,6 +83,16 @@ self_test() {
     sed 's|^readonly ALLOW=.*|readonly ALLOW="crates/g/c/src/big.rs: a reason"|' "$script" >"$dir/allowing.sh"
     script=$dir/allowing.sh
     expect ok "an allow-listed file"
+    mkdir -p docs
+    lines docs/architecture.md 150
+    git add . && git commit -qm arch150
+    expect ok "an architecture.md at its limit"
+    lines docs/architecture.md 151
+    git add . && git commit -qm arch151
+    expect bad "an architecture.md over its limit"
+    grep -q 'docs/architecture.md (151)' "$dir/out.txt" || { echo "self-test: the architecture.md is not named" >&2; failed=1; }
+    lines docs/architecture.md 150
+    git add . && git commit -qm archback
     lines crates/g/c/DESIGN.md 60
     git add . && git commit -qm design60
     expect ok "a DESIGN.md at its limit"

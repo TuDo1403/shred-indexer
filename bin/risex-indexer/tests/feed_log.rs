@@ -11,14 +11,16 @@
 
 mod common;
 
-use common::{env, monitor_options};
-use risex_feed::{
+use common::{after_tx, env, monitor_options, start_monitor, units};
+use rise_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use rise_plugin::At;
+use risex_dapp::Risex;
+use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_testkit::scale_mark;
-use risex_views::{At, Update};
 use std::{path::PathBuf, time::Instant};
 
 /// What the ring carried, from a reader of its own.
@@ -35,24 +37,24 @@ struct Stats {
 }
 
 fn count(reader: &mut Reader, stats: &mut Stats, scratch: &mut Vec<u8>, buf: &mut [u8; MAX_FRAME]) {
-    while let Some(frame) = reader.next(scratch).unwrap() {
-        let bytes = encode(&frame, buf).unwrap();
+    while let Some(frame) = reader.next::<RiskItem>(scratch).unwrap() {
+        let bytes = encode(&frame, RING_ID, buf).unwrap();
         stats.frames += 1;
         stats.bytes += bytes as u64;
         stats.largest = stats.largest.max(bytes);
         match frame {
-            Frame::Update(Update::Record(record)) => {
+            Frame::Record(RiskItem::Record(record)) => {
                 stats.records += 1;
                 stats.largest_legs = stats.largest_legs.max(record.legs.len());
             }
-            Frame::Update(Update::Market(_)) => stats.markets += 1,
+            Frame::Record(RiskItem::Market(_)) => stats.markets += 1,
             Frame::Commit { .. } => stats.commits += 1,
             _ => stats.other += 1,
         }
     }
 }
 
-fn drain(mirror: &mut Mirror) {
+fn drain(mirror: &mut Mirror<RiskWorker>) {
     while !matches!(mirror.step().unwrap(), Step::Idle) {}
 }
 
@@ -83,15 +85,16 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     });
     let ring_dir = tempfile::tempdir().unwrap();
     let ring = ring_dir.path().join("updates.ring");
-    let history = risex_history::History::open(&dir).unwrap();
-    let mut state = history.state_at(from, None).unwrap().state;
+    let history = risex_dapp::history::open(&dir).unwrap();
+    let mut state = Risex::new(history.state_at(from, None).unwrap().state);
     let largest_market = state
+        .state
         .markets()
         .max_by_key(|(_, m)| m.open_interest)
         .map(|(id, _)| id)
         .unwrap();
-    let all: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut monitor = Monitor::start(
+    let all: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shards,
             wake,
@@ -102,14 +105,18 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         &mut state,
     )
     .unwrap();
-    let mut mirror = Mirror::open(&ring, wake).unwrap();
-    let mut counter = Reader::open(&ring).unwrap();
+    let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(wake)).unwrap();
+    let mut counter = Reader::open(&ring, RING_ID).unwrap();
     let (mut stats, mut scratch, mut buf) =
         (Stats::default(), Vec::new(), Box::new([0u8; MAX_FRAME]));
     drain(&mut mirror);
     count(&mut counter, &mut stats, &mut scratch, &mut buf);
     let opening = (stats.frames, stats.bytes, stats.records);
-    assert_eq!(mirror.shard().units(), monitor.units(), "at the start");
+    assert_eq!(
+        mirror.worker().shard().units(),
+        units(&mut monitor),
+        "at the start"
+    );
     let pushes: [(bool, u64); 5] = [
         (false, 90),
         (false, 70),
@@ -122,31 +129,31 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     let (mut blocks, mut txs, mut pushed, mut rolled) = (0u64, 0u64, 0usize, 0u64);
     let (mut first_ts, mut last_ts, mut max_block_bytes) = (None, 0u64, 0u64);
     let began = Instant::now();
-    let reader = risex_log::Reader::open(&dir).unwrap();
+    let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         let before = stats.bytes;
         first_ts.get_or_insert(block.timestamp);
         last_ts = block.timestamp;
         monitor.flush(&state);
         if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && block.txs.len() > 1 {
-            let sealed = state.clone();
-            state.begin_block(block.timestamp);
+            let sealed = state.state.clone();
+            state.state.begin_block(block.timestamp);
             for tx in &block.txs[..block.txs.len() / 2] {
-                let report = state.apply_tx(&tx.logs);
-                state.opened_markets();
-                state.take_inexact();
+                let report = state.state.apply_tx(&tx.logs);
+                state.state.opened_markets();
+                state.state.take_inexact();
                 let at = At {
                     block: block.number,
                     tx: tx.tx_index,
                 };
-                monitor.note_tx(&mut state, !report.is_clean(), at, None);
+                monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             }
             rolled += 1;
             if rolled.is_multiple_of(2) {
                 monitor.flush(&state);
             }
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -156,22 +163,22 @@ fn the_mirror_equals_the_monitor_over_the_log() {
             );
             drain(&mut mirror);
             assert_eq!(
-                mirror.shard().units(),
-                monitor.units(),
+                mirror.worker().shard().units(),
+                units(&mut monitor),
                 "after the rollback of block {}",
                 block.number
             );
         }
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         for tx in &block.txs {
-            let report = state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            let report = state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.note_tx(&mut state, !report.is_clean(), at, None);
+            monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             txs += 1;
         }
         monitor.flush(&state);
@@ -181,8 +188,9 @@ fn the_mirror_equals_the_monitor_over_the_log() {
                 block: block.number,
                 tx: 0,
             },
+            block.timestamp,
         );
-        monitor.sealed(block.number);
+        monitor.sealed(&state, block.number);
         blocks += 1;
         if let Some(every) = perturb.filter(|every| blocks % every == 0 && pushed < pushes.len()) {
             let _ = every;
@@ -192,11 +200,12 @@ fn the_mirror_equals_the_monitor_over_the_log() {
             } else {
                 std::slice::from_ref(&largest_market)
             } {
-                scale_mark(&mut state, id, target, percent[&id]);
+                scale_mark(&mut state.state, id, target, percent[&id]);
                 percent.insert(id, target);
             }
             pushed += 1;
-            monitor.after_tx(
+            after_tx(
+                &mut monitor,
                 &mut state,
                 false,
                 At {
@@ -210,14 +219,14 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         count(&mut counter, &mut stats, &mut scratch, &mut buf);
         max_block_bytes = max_block_bytes.max(stats.bytes - before);
         assert_eq!(
-            mirror.shard().units(),
-            monitor.units(),
+            mirror.worker().shard().units(),
+            units(&mut monitor),
             "after block {}",
             block.number
         );
     }
     let seconds = last_ts.saturating_sub(first_ts.unwrap_or(0)).max(1);
-    let units_now = monitor.units().len();
+    let units_now = units(&mut monitor).len();
     let report = monitor.finish();
     let run_bytes = stats.bytes - opening.1;
     println!(

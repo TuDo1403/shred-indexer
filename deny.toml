@@ -4,7 +4,7 @@
 version = 2
 # Checked against the advisory database of 2026-11-13 and traced with `cargo tree -i`.
 ignore = [
-    { id = "RUSTSEC-2025-0141", reason = "bincode 2 is unmaintained; risex-store encodes snapshots with it and its encoding is pinned by STATE_REVISION, so it is replaced only with a snapshot migration" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 2 is unmaintained; rise-store encodes snapshots with it and its encoding is pinned by STATE_REVISION, so it is replaced only with a snapshot migration" },
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained and a build-time macro reached through alloy-primitives; nothing here calls it" },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 is reached only through alloy-signer and elliptic-curve; the indexer never signs; it moves with alloy" },
 ]

@@ -9,7 +9,10 @@
 #
 # Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
 # blank lines and `use` statements and `mod name;` declarations left out (whole statements, so a `use` list that `cargo fmt`
-# wraps differently after a move is not a difference). Lines are counted, not ordered: a moved function
+# wraps differently after a move is not a difference). A `mod name {` line is a declaration too, and one bare `}` of the
+# same file is left out for each: a module moved out of an inline block to a file of its own leaves exactly those two
+# lines behind. So a declared move may still rename a module (`mod o {` to `mod q {`), wrap code in a new one or unwrap it
+# in the same file, or drop its `pub`, as it could with `mod name;`. Lines are counted, not ordered: a moved function
 # passes, a function whose body changed by one token does not.
 set -euo pipefail
 
@@ -22,13 +25,22 @@ lines_at() {
             skipping { if ($0 ~ /;$/) skipping = 0; next }
             /^$/ { next }
             /^(pub(\([a-z]+\))? +)?mod [A-Za-z0-9_]+;/ { next }
+            /^(pub(\([a-z]+\))? +)?mod [A-Za-z0-9_]+ \{$/ { owed++; next }
+            /^\}$/ && owed { owed--; next }
             /^(pub(\([a-z]+\))? +)?use / { if ($0 !~ /;/) skipping = 1; next }
             { print file "\t" $0 }'
     done < <(git ls-tree -r --name-only "$ref" -- crates bin | grep -E '\.rs$' || true)
 }
 
 check() {
-    local base=$1 head=${2:-HEAD} out
+    local base=$1 head=${2:-HEAD} out ref
+    # A ref that does not resolve reads as an empty tree, and two empty trees are "only a move".
+    for ref in "$base" "$head"; do
+        git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null || {
+            echo "check-move: cannot resolve ${ref}" >&2
+            return 2
+        }
+    done
     out=$({
         lines_at "$base" | awk '{ print "B\t" $0 }'
         lines_at "$head" | awk '{ print "H\t" $0 }'
@@ -50,15 +62,21 @@ check() {
 # Every commit of <base>..<head> that declares itself a move (`Move: yes`) is checked on its own, against its
 # first parent: a pull request that holds a move among other commits is not, as a whole, a move.
 declared() {
-    local base=$1 head=${2:-HEAD} commit failed=0
+    local base=$1 head=${2:-HEAD} commit commits failed=0
+    # Resolved before the loop: an unreadable range (a base that is not there) is an error, not "no commits".
+    commits=$(git rev-list --reverse "${base}..${head}") || {
+        echo "check-move: cannot list ${base}..${head}" >&2
+        return 2
+    }
     while read -r commit; do
+        [[ -n $commit ]] || continue # an empty range reads as one empty line
         if git log -1 --format=%B "$commit" | grep -qiE '^Move: yes$'; then
             if ! check "${commit}^" "$commit"; then
                 echo "the declared move ${commit} ($(git log -1 --format=%s "$commit")) is not only a move" >&2
                 failed=1
             fi
         fi
-    done < <(git rev-list --reverse "${base}..${head}")
+    done <<<"$commits"
     return "$failed"
 }
 
@@ -115,12 +133,33 @@ RS
     grep -q 'a + b' "$dir/out.txt" && grep -q 'a - b' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
     grep -q 'crates/b/src/lib.rs' "$dir/out.txt" || { echo "self-test: the output does not name the file" >&2; failed=1; }
 
-    # An inline module is code, not a declaration: a change inside it is seen.
+    # An inline module's body is code, not a declaration: a change inside it is seen.
     git reset -q --hard "$base"
     printf 'mod tests {\n    fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/inline.rs && git add . && git commit -qm "chore: inline module"
     base=$(git rev-parse HEAD)
     printf 'mod tests {\n    fn f() {\n        let x = 99;\n    }\n}\n' >crates/a/src/inline.rs && git commit -qam "refactor: changes the module"
     expect bad "a change inside an inline module"
+
+    # A module moved out of an inline block to a file of its own: its opener and closer are the only lines left behind.
+    git reset -q --hard "$origin"
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/outer.rs && git add . && git commit -qm "chore: module"
+    base=$(git rev-parse HEAD)
+    mkdir crates/a/src/outer
+    printf 'mod inner;\n' >crates/a/src/outer.rs
+    printf 'pub fn f() {\n    let x = 1;\n}\n' >crates/a/src/outer/inner.rs && git add . && git commit -qm "refactor: module to a file"
+    expect ok "a module moved to a file of its own"
+    sed -i.bak 's/x = 1/x = 99/' crates/a/src/outer/inner.rs && rm crates/a/src/outer/inner.rs.bak
+    git commit -qam "refactor: module to a file, and change it"
+    expect bad "a module moved to a file with one token changed"
+    grep -q 'x = 99' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
+
+    # The forgiveness is bounded: a module that keeps its opener but loses its closing brace is a change, not a move.
+    git reset -q --hard "$origin"
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/outer.rs && git add . && git commit -qm "chore: module"
+    base=$(git rev-parse HEAD)
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n' >crates/a/src/outer.rs && git commit -qam "refactor: drops the closing brace"
+    expect bad "a module that keeps its opener and loses its closing brace"
+    grep -q 'only in base (1 x)' "$dir/out.txt" || { echo "self-test: the output does not name the lost brace" >&2; failed=1; }
 
     # A declared move among other commits: only that commit is checked, and only against its parent.
     git reset -q --hard "$origin"
@@ -145,6 +184,14 @@ RS
     other
     declared "$origin" >"$dir/out.txt" 2>&1 && got=ok || got=bad
     [[ $got == ok ]] || { echo "self-test: no declared move: wanted ok, got bad" >&2; failed=1; }
+
+    # A range that cannot be resolved is an error, not "nothing declared".
+    declared "no-such-ref" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == bad ]] || { echo "self-test: an unresolvable base: wanted bad, got ok" >&2; failed=1; }
+
+    # Refs that do not exist are an error, not an empty move.
+    check "no-such-ref-a" "no-such-ref-b" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == bad ]] || { echo "self-test: two refs that do not resolve: wanted bad, got ok" >&2; failed=1; }
 
     if ((failed)); then exit 1; fi
     echo "self-test: ok"

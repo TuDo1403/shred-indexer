@@ -7,10 +7,10 @@ use alloy::{
     primitives::{Address, B256, U256},
     sol_types::SolEvent,
 };
+use rise_source::write_envelope;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::shadow::ShadowArgs;
 use risex_audit::trace::{Preimages, Step};
-use risex_source::write_envelope;
 use risex_state::state::{Contracts, State};
 use serde_json::json;
 
@@ -72,6 +72,7 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         perps_manager: contract(1),
         orders_manager: contract(2),
         collateral_manager: CM,
+        collateral_limit_keeper: Address::repeat_byte(0x9a),
         fee_manager: contract(4),
         funding: contract(5),
         account_registry: contract(6),
@@ -81,7 +82,16 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, 100, B256::repeat_byte(100), 1_000, &state).unwrap();
+    rise_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        B256::repeat_byte(100),
+        1_000,
+        &state,
+    )
+    .unwrap();
 
     let recordings = dir.join("recordings");
     std::fs::create_dir(&recordings).unwrap();
@@ -110,10 +120,17 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         )
         .unwrap();
     }
+    let config = dir.join("shadow-config.toml");
+    std::fs::write(
+        &config,
+        format!("chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\n"),
+    )
+    .unwrap();
     ShadowArgs {
         snapshot,
         dir: Some(recordings),
         log: None,
+        config: Some(config),
         from: 101,
         to: 102,
         out_snapshot: dir.join("out.snap"),

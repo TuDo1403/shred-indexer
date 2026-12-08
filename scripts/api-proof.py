@@ -15,13 +15,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 def get(api, path):
-    """(status, parsed body); a 503 is waited out as its Retry-After says."""
+    """(status, parsed body); a 503 is waited out as its Retry-After says, for at most ten minutes."""
+    deadline = time.time() + 600
     while True:
         try:
             with urllib.request.urlopen(api + path, timeout=300) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             body = json.loads(e.read() or b"{}")
+            if e.code == 503 and time.time() > deadline:
+                raise TimeoutError(f"{path}: still 503 after ten minutes")
             if e.code == 503:
                 time.sleep(float(e.headers.get("Retry-After", "1")) * 0.2)
                 continue

@@ -1,6 +1,6 @@
 # One command to run the service
 
-Plan 38 (`docs/superpowers/plans/2026-11-24-risex-indexer-38-one-command-service.md`): `shred-indexer serve`, the
+Plan 38 (`docs/superpowers/plans/2026-11-24-risex-indexer-38-one-command-service.md` at `81f3780c`): `shred-indexer serve`, the
 way the bridge is run. One image, one command, settings from environment variables, one volume. Every start resumes
 from the latest state by itself, an empty volume imports the chain's state, and a stop on a cause is a setting
 (park, or import again within a budget). `run`, `index`, `backfill`, `api` and their tests are unchanged; `serve` is

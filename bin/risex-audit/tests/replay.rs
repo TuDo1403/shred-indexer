@@ -7,21 +7,21 @@ mod common;
 use std::path::Path as FsPath;
 
 use alloy::{
-    primitives::{Address, B256, Log, U256, aliases::I192},
+    primitives::{Address, B256, Bytes, Log, LogData, U256, aliases::I192},
     sol_types::SolEvent,
 };
 use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
 use risex_abi::{RisexEvents as E, ValueUpdate};
 use risex_audit::{
     collect::PrestateDiff,
-    ctx::VerifyCtx,
+    ctx::{ChainArgs, VerifyCtx},
     diff::{BookDiff, GapDiff, diff_books, diff_gaps},
-    layout::Layout,
-    replay::ReplayTotals,
-    resolve::Roots,
+    replay::{ReplayArgs, ReplayTotals, run},
     verify::{Carried, PreState, TxVerdict, verify_tx},
 };
-use risex_config::{Emitters, load_tokens};
+use risex_config::Emitters;
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 use risex_state::{
     book::{Book, Level, Order, Segment},
     gaps::Gaps,
@@ -194,7 +194,7 @@ fn e18(n: u64) -> U256 {
 /// Applies one synthetic transaction of `logs` at block time 1000, with nothing in its pre-state.
 fn apply(logs: &[Log], carried: &mut Carried) -> TxVerdict {
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let roots = Roots::load(FsPath::new(ROOTS_TOML)).unwrap();
     let layout = Layout::load(FsPath::new(LAYOUT_JSON)).unwrap();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
@@ -273,6 +273,21 @@ fn carried_oracle_survives_between_transactions() {
     );
 }
 
+/// A known event of a tracked contract with its data cut short is an error of the transaction, and the
+/// books it names are dropped, not a log that is silently skipped as undecodable.
+#[test]
+fn a_malformed_known_event_is_an_error() {
+    let mut carried = bound();
+    carried.books.insert(M, unchanged());
+    let mut cut = oracle_data(e18(100));
+    cut.data = LogData::new_unchecked(cut.data.topics().to_vec(), Bytes::from_static(&[1]));
+    let v = apply(&[cut], &mut carried);
+    assert!(
+        v.error.as_deref().is_some_and(|e| e.contains("malformed")),
+        "{v:?}"
+    );
+}
+
 #[test]
 fn a_checkpoint_of_an_unseeded_market_is_counted_apart() {
     // Nothing was imported for the market: its `OracleData` is not a comparison and must not count as one.
@@ -347,6 +362,7 @@ fn clean_totals() -> ReplayTotals {
     ReplayTotals {
         markets: 2,
         books_held: 2,
+        margin_compared: 1,
         ..ReplayTotals::default()
     }
 }
@@ -370,8 +386,18 @@ fn replay_fails_on_each_kind_of_finding() {
     assert!(one(|t| t.book_diffs = 1), "book field");
     assert!(one(|t| t.gap_diffs = 1), "gap");
     assert!(one(|t| t.oracle_diffs = 1), "oracle field");
+    assert!(one(|t| t.mark_differing = 1), "end-of-window mark");
     assert!(one(|t| t.margin_differing = 1), "margin");
     assert!(one(|t| t.projection_differing = 1), "projection");
+}
+
+#[test]
+fn replay_fails_when_no_account_was_compared() {
+    let totals = ReplayTotals {
+        margin_compared: 0,
+        ..clean_totals()
+    };
+    assert!(totals.failed());
 }
 
 #[test]
@@ -381,4 +407,62 @@ fn replay_fails_when_a_listed_book_was_not_held_to_the_end() {
         ..clean_totals()
     };
     assert!(totals.failed());
+}
+
+/// A window over chain files that are not there and a node that is never reached: the checks of the window come
+/// first, or a test would fail on the missing file instead.
+fn window(from: u64, to: u64, dir: &FsPath) -> ReplayArgs {
+    ReplayArgs {
+        chain: ChainArgs {
+            config: dir.join("missing.toml"),
+            roots: dir.join("missing-roots.toml"),
+            layout: dir.join("missing-layout.json"),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.join("recorded"),
+        from,
+        to,
+        markets: vec![1],
+        out: dir.join("out"),
+    }
+}
+
+/// The start state is read at the block before `--from`, so `--from 0` panicked on the subtraction.
+#[tokio::test]
+async fn a_window_from_block_zero_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(window(0, 10, dir.path())).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "--from must be at least 1: the window starts from the state at the block before it"
+    );
+    assert!(!dir.path().join("out").exists());
+}
+
+/// A `--to` below `--from` replayed nothing and failed on the end comparison, after the start state was imported.
+#[tokio::test]
+async fn a_window_that_ends_before_it_starts_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(window(10, 9, dir.path())).await.unwrap_err();
+    assert_eq!(error.to_string(), "--from 10 is after --to 9");
+    assert!(!dir.path().join("out").exists());
+}
+
+/// A block missing from `--dir` is found before the start state is imported: the node is never reached here, so an
+/// import first would fail on that instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_missing_from_the_window_is_found_before_the_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("recorded")).unwrap();
+    let args = ReplayArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        ..window(5, 6, dir.path())
+    };
+    let said = format!("{:#}", run(args).await.unwrap_err());
+    assert!(said.contains("reading a recorded block"), "{said}");
 }

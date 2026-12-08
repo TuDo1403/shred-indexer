@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "bin/*"]
+members = ["crates/*/*", "bin/*"]
 resolver = "2"
 
 [workspace.package]
@@ -17,6 +17,8 @@ codegen-units = 1
 overflow-checks = true
 
 [workspace.lints.rust]
+# Set only by scripts/gate-run.sh: the gate hashes with a fixed seed.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(gate_fixed_hash)'] }
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 rust_2018_idioms = "warn"
@@ -41,30 +43,38 @@ use_self = "warn"
 
 [workspace.dependencies]
 # internal
-risex-abi = { path = "crates/risex-abi" }
-risex-api = { path = "crates/risex-api" }
-risex-config = { path = "crates/risex-config" }
-risex-feed = { path = "crates/risex-feed" }
-risex-history = { path = "crates/risex-history" }
-risex-import = { path = "crates/risex-import" }
-risex-index = { path = "crates/risex-index" }
-risex-layout = { path = "crates/risex-layout" }
-risex-log = { path = "crates/risex-log" }
-risex-monitor = { path = "crates/risex-monitor" }
-risex-order = { path = "crates/risex-order" }
-risex-reducer = { path = "crates/risex-reducer" }
-risex-source = { path = "crates/risex-source", default-features = false }
-risex-state = { path = "crates/risex-state" }
-risex-store = { path = "crates/risex-store" }
-risex-testkit = { path = "crates/risex-testkit" }
-risex-views = { path = "crates/risex-views" }
+rise-engine = { path = "crates/rise/rise-engine" }
+rise-feed = { path = "crates/rise/rise-feed" }
+rise-history = { path = "crates/rise/rise-history" }
+rise-log = { path = "crates/rise/rise-log" }
+rise-order = { path = "crates/rise/rise-order" }
+rise-plugin = { path = "crates/rise/rise-plugin" }
+rise-source = { path = "crates/rise/rise-source", default-features = false }
+rise-store = { path = "crates/rise/rise-store" }
+risex-abi = { path = "crates/risex/risex-abi" }
+risex-airdrop = { path = "crates/plugins/risex-airdrop" }
+risex-api = { path = "crates/risex/risex-api" }
+risex-config = { path = "crates/risex/risex-config" }
+risex-dapp = { path = "crates/risex/risex-dapp" }
+risex-delist = { path = "crates/plugins/risex-delist" }
+risex-drift = { path = "crates/plugins/risex-drift" }
+risex-funding = { path = "crates/plugins/risex-funding" }
+risex-import = { path = "crates/risex/risex-import" }
+risex-index = { path = "crates/risex/risex-index" }
+risex-layout = { path = "crates/risex/risex-layout" }
+risex-limits = { path = "crates/plugins/risex-limits" }
+risex-risk = { path = "crates/plugins/risex-risk" }
+risex-stale = { path = "crates/plugins/risex-stale" }
+risex-state = { path = "crates/risex/risex-state" }
+risex-testkit = { path = "crates/dev/risex-testkit" }
+risex-views = { path = "crates/risex/risex-views" }
 
 # Version 2 because the first consumer, the Rust risk bot, links alloy 2 and will link these crates in-process.
 alloy = { version = "2", default-features = false }
 # Snapshot encoding (serde mode).
 bincode = { version = "2", default-features = false, features = ["std", "serde"] }
-# The feed's ring: one file mapped into memory by the writer and by each reader (crates/risex-feed/DESIGN.md).
-memmap2 = "0.9"
+# The feed's ring: one file mapped into memory by the writer and by each reader (crates/rise/rise-feed/DESIGN.md).
+memmap2 = "0.9.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
@@ -74,3 +84,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 rocksdb = { version = "0.24", default-features = false, features = ["zstd"] }
 # The event log's compression: one frame per sealed segment.
 zstd = "0.13"
+# Shared by several crates: one version, taken with `workspace = true`.
+eyre = "0.6"
+futures-util = "0.3"
+toml = "0.9"
+tracing = "0.1"
+url = "2"

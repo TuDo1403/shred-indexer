@@ -1,6 +1,6 @@
 # Operations: metrics, health, an image, a dashboard and alerts
 
-Plan 34 (`docs/superpowers/plans/2026-11-19-risex-indexer-34-operations.md`), convergence phase 6. RISE mainnet,
+Plan 34 (`docs/superpowers/plans/2026-11-19-risex-indexer-34-operations.md` at `81f3780c`), convergence phase 6. RISE mainnet,
 chain id 4153, contracts v0.1.30. Run on 2026-11-19/20 on a development machine (macOS, Docker 29.8) over the
 public endpoints. The run book is `docs/operations.md`.
 
@@ -134,7 +134,7 @@ different fields**. A run with and without a status over the same blocks (a test
 
 ## 9a. The whole-branch review
 
-A fresh-context reviewer (Opus) read the branch against the plan's Review Focus. Findings and what was done:
+A fresh-context reviewer read the branch against the plan's Review Focus. Findings and what was done:
 
 | | Finding | Done |
 |---|---|---|

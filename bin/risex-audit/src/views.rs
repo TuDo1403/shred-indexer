@@ -13,10 +13,10 @@ use alloy::{
     sol,
     sol_types::SolCall,
 };
-use eyre::{WrapErr, ensure};
+use eyre::{WrapErr, ensure, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_config::Emitters;
-use risex_reducer::write_jsonl;
+use risex_dapp::write_jsonl;
 use risex_state::{ids::Side, state::State};
 use risex_views::{
     AccountView, MarketView, account_view, market_view, size_until_price, sweep, unhealthy,
@@ -122,6 +122,8 @@ pub struct ViewsReport {
     pub markets_without_mark: u16,
     /// Markets with no order-book mirror.
     pub markets_without_book: u16,
+    /// Books whose pending fills could not be projected, so their chunks are not counted.
+    pub books_unprojectable: u16,
     /// Calls that failed inside a batch and were asked again alone.
     pub calls_asked_alone: u64,
     /// Wall time of `sweep` alone on the loaded state, milliseconds.
@@ -139,6 +141,7 @@ impl ViewsReport {
             || self.market_numbers_different != 0
             || !self.accounts_unknown.is_empty()
             || self.markets_without_book != 0
+            || self.books_unprojectable != 0
             || self.accounts_without_address != 0
             || self.numbers_compared + self.market_numbers_compared == 0
     }
@@ -418,11 +421,16 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let all = emitters.contracts()?;
     let contracts = (all.perps_manager, all.collateral_manager);
-    let (header, mut state) = risex_store::read(&args.snapshot)
-        .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (header, mut state) = crate::ctx::read_snapshot(&args.snapshot)?;
+    // The chain is asked at the config's managers, so a state of other contracts or tokens differs from it everywhere.
+    emitters
+        .fits(&state)
+        .map_err(|why| eyre!("{}: {why}", args.snapshot.display()))?;
     // The views are those of the snapshot's block: feed freshness is judged at its timestamp. An imported
     // snapshot does not carry it (the follower sets it with the next block).
     state.begin_block(header.timestamp);
+    // Made before the node is asked for any view, which takes minutes: a path that cannot be made costs nothing then.
+    crate::ctx::make_dir(&args.out)?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
     let block = args.block.unwrap_or(header.block);
     let mut report = ViewsReport {
@@ -452,7 +460,12 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     report.unhealthy_isolated_local = unhealthy.len() as u64 - report.unhealthy_local;
     let mut makers = BTreeSet::new();
     for (_, book) in state.books() {
-        for (maker, _) in book.projected_fills().unwrap_or_default() {
+        // A book whose projection fails has an unknown number of pending chunks: counted, and a failure.
+        let Ok(fills) = book.projected_fills() else {
+            report.books_unprojectable += 1;
+            continue;
+        };
+        for (maker, _) in fills {
             report.pending_chunks += 1;
             makers.insert(maker.owner());
         }
@@ -481,11 +494,13 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     }
     rows.extend(compare_markets(&provider, block, &emitters, &state, &mut report).await?);
 
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     write_jsonl(&args.out.join("views.jsonl"), &rows)?;
     let text = serde_json::to_string_pretty(&report)?;
     std::fs::write(args.out.join("report.json"), &text)?;
     println!("{text}");
+    // The control passes when the numbers differ: views of another block must not equal the snapshot's.
+    if args.block.is_some() {
+        return Ok(report.numbers_different + report.market_numbers_different != 0);
+    }
     Ok(!report.failed())
 }

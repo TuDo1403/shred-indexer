@@ -1,0 +1,42 @@
+[package]
+name = "risex-gate"
+description = "The eighteen cases the speed gate counts, over committed inputs: instructions and allocations"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "serde"] }
+rise-engine.workspace = true
+rise-feed.workspace = true
+rise-order.workspace = true
+rise-plugin.workspace = true
+rise-source.workspace = true
+risex-abi.workspace = true
+risex-dapp.workspace = true
+risex-delist.workspace = true
+risex-drift.workspace = true
+risex-funding.workspace = true
+risex-limits.workspace = true
+risex-risk.workspace = true
+risex-stale.workspace = true
+risex-state.workspace = true
+risex-testkit.workspace = true
+risex-views.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rise-store.workspace = true
+zstd.workspace = true
+
+# Valgrind runs on Linux only; on other systems the bench is an empty `main`.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gungraun = "0.20"
+
+[[bench]]
+name = "instructions"
+harness = false

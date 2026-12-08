@@ -6,16 +6,20 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use eyre::bail;
+use rise_log::Reader;
 use risex_abi::decode_raw;
 use risex_index::{
     Named, Pos, Table,
-    build::{anchor_registry, newest_anchor},
+    build::{AnchorRegistry, anchor_registry, newest_anchor},
     keys, named, registers,
 };
-use risex_log::Reader;
 use serde::Serialize;
 
 use super::{CheckArgs, open};
+
+/// How many of the busiest accounts `--accounts` takes first, before the rest are drawn at random: the figure the
+/// flag's help gives.
+pub(super) const BUSIEST: usize = 20;
 
 /// Entry counts of the tables a scan can predict.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
@@ -28,8 +32,6 @@ pub struct Totals {
     pub pend: u64,
     /// `txh` entries.
     pub txh: u64,
-    /// `kind` entries.
-    pub kind: u64,
 }
 
 /// Result of `index check`.
@@ -47,12 +49,15 @@ pub struct CheckReport {
     pub hashes_checked: usize,
     /// Random hashes that were absent.
     pub absent_checked: usize,
-    /// Event kinds compared through `blocks_with`.
-    pub topics_checked: usize,
     /// How many things differed.
     pub difference_count: u64,
     /// The first of them.
     pub differences: Vec<String>,
+    /// Said when the newest anchor is another reducer's: the check cannot read it, so it expects the addresses of
+    /// events alone, and an index that a build which read the anchor seeded differs by the anchor's registry. Those
+    /// differences count: the command still exits 1 over such an index until it is rebuilt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_aside_anchor: Option<String>,
 }
 
 struct Diffs {
@@ -131,21 +136,45 @@ struct Scan {
     acct: Vec<(u32, u32, u16, u8)>,
     pend: Vec<Pending>,
     txh: Vec<([u8; 8], u32, u16)>,
-    kind: HashMap<([u8; 4], u32), (B256, u32)>,
     blocks: u64,
+    /// See [`Registry::set_aside`].
+    set_aside: Option<String>,
+}
+
+/// What `registry` found besides the table.
+struct Registry {
+    users: HashMap<Address, u32>,
+    /// Registrations that disagree with an earlier source for the same address.
+    conflicts: Vec<String>,
+    /// What is said of a newest anchor that another reducer wrote, which was not read.
+    set_aside: Option<String>,
 }
 
 /// The address table of the log: the registry of the newest anchor first, then the registration events, two
 /// sources of one table, with the registrations that disagree with an earlier source.
-fn registry(
-    log: &Path,
-    reader: &Reader,
-    ranges: &[(u64, u64)],
-) -> eyre::Result<(HashMap<Address, u32>, Vec<String>)> {
+fn registry(log: &Path, reader: &Reader, ranges: &[(u64, u64)]) -> eyre::Result<Registry> {
     let mut users: HashMap<Address, u32> = HashMap::new();
     let mut conflicts = Vec::new();
+    let mut set_aside = None;
+    // The builder's seed sets another reducer's anchor aside from its header, with no failure, and so does this: its
+    // registry is not read, and the table expected has the addresses of events alone. An index that a build which could
+    // read the anchor seeded holds that registry too, and differs by it: nothing here can tell those addresses from a
+    // real difference (the anchor is not decoded), so the report says it. A damaged anchor is a failure here too.
     if let Some(block) = newest_anchor(log)? {
-        users.extend(anchor_registry(log, block)?);
+        match anchor_registry(log, block)? {
+            AnchorRegistry::Read(registry) => users.extend(registry),
+            AnchorRegistry::SetAside(refusal) => {
+                let reducer = refusal
+                    .other_reducer()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                set_aside = Some(format!(
+                    "the newest anchor, at block {block}, is set aside ({reducer}): the addresses of its registry \
+                     that a build which read it seeded show as \"in the index and not in the log\" until the index \
+                     is rebuilt"
+                ));
+            }
+        }
     }
     for &(from, to) in ranges {
         for block in reader.blocks(from, to) {
@@ -167,19 +196,27 @@ fn registry(
             }
         }
     }
-    Ok((users, conflicts))
+    Ok(Registry {
+        users,
+        conflicts,
+        set_aside,
+    })
 }
 
 fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
     let reader = Reader::open(log)?;
-    let (users, conflicts) = registry(log, &reader, ranges)?;
+    let Registry {
+        users,
+        conflicts,
+        set_aside,
+    } = registry(log, &reader, ranges)?;
     let mut s = Scan {
         users,
         conflicts,
+        set_aside,
         acct: Vec::new(),
         pend: Vec::new(),
         txh: Vec::new(),
-        kind: HashMap::new(),
         blocks: 0,
     };
     for &(from, to) in ranges {
@@ -190,28 +227,13 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
             for tx in &block.txs {
                 let tx_index = tx.tx_index as u16;
                 s.txh.push((
-                    [
-                        tx.tx_hash[0],
-                        tx.tx_hash[1],
-                        tx.tx_hash[2],
-                        tx.tx_hash[3],
-                        tx.tx_hash[4],
-                        tx.tx_hash[5],
-                        tx.tx_hash[6],
-                        tx.tx_hash[7],
-                    ],
+                    tx.tx_hash[..8].try_into().expect("8 bytes"),
                     number,
                     tx_index,
                 ));
                 let mut per_user: HashMap<u32, u16> = HashMap::new();
                 let mut per_address: HashSet<Address> = HashSet::new();
                 for l in &tx.logs {
-                    if let Some(t0) = l.topics.first() {
-                        s.kind
-                            .entry(([t0[0], t0[1], t0[2], t0[3]], number))
-                            .or_insert((*t0, 0))
-                            .1 += 1;
-                    }
                     let mut names = Vec::new();
                     if let Ok(event) = decode_raw(&l.topics, &l.data) {
                         named(&event, &mut names);
@@ -267,13 +289,11 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     if ranges.is_empty() {
         bail!("the index covers nothing");
     }
-    for table in [Table::Txh, Table::Kind] {
-        if index.coverage(table)? != ranges {
-            diffs.add(format!(
-                "{table:?} covers {:?}, Acct {ranges:?}",
-                index.coverage(table)?
-            ));
-        }
+    if index.coverage(Table::Txh)? != ranges {
+        diffs.add(format!(
+            "Txh covers {:?}, Acct {ranges:?}",
+            index.coverage(Table::Txh)?
+        ));
     }
     let s = scan(&args.log, &ranges)?;
     for conflict in &s.conflicts {
@@ -287,7 +307,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .map(|&(u, block, tx, c)| ((u, Pos { block, tx }), c))
         .collect();
     let mut found_acct = Vec::new();
-    index.visit("acct", |k, v| {
+    index.visit(Table::Acct.name(), |k, v| {
         found_acct.push((
             (
                 u32::from_be_bytes([k[0], k[1], k[2], k[3]]),
@@ -296,7 +316,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
             v[0],
         ))
     })?;
-    diffs.compare("acct", &expected_acct, &found_acct);
+    diffs.compare(Table::Acct.name(), &expected_acct, &found_acct);
 
     let mut expected_addr: Vec<(Address, u32)> = s.users.iter().map(|(a, u)| (*a, *u)).collect();
     expected_addr.sort_unstable();
@@ -326,27 +346,13 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .map(|&(h, block, tx)| ((h, Pos { block, tx }), ()))
         .collect();
     let mut found_txh = Vec::new();
-    index.visit("txh", |k, _| {
+    index.visit(Table::Txh.name(), |k, _| {
         found_txh.push(((k[..8].try_into().unwrap_or([0; 8]), keys::txh_pos(k)), ()))
     })?;
-    diffs.compare("txh", &expected_txh, &found_txh);
-
-    let mut expected_kind: Vec<(([u8; 4], u32), u16)> = s
-        .kind
-        .iter()
-        .map(|(k, (_, c))| (*k, u16::try_from(*c).unwrap_or(u16::MAX)))
-        .collect();
-    expected_kind.sort_unstable();
-    let mut found_kind = Vec::new();
-    index.visit("kind", |k, v| {
-        found_kind.push((
-            (k[..4].try_into().unwrap_or([0; 4]), keys::kind_block(k)),
-            u16::from_be_bytes([v[0], v[1]]),
-        ))
-    })?;
-    diffs.compare("kind", &expected_kind, &found_kind);
+    diffs.compare(Table::Txh.name(), &expected_txh, &found_txh);
 
     // The queries, sampled.
+    // A xorshift stays at 0 once it is there: the flag refuses 0, and a caller that passes it gets seed 1.
     let mut rng = Rng(args.seed.max(1));
     let mut per_user: HashMap<u32, usize> = HashMap::new();
     for e in &s.acct {
@@ -356,7 +362,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     users.sort_unstable_by_key(|u| (std::cmp::Reverse(u.1), u.0));
     let mut sample: Vec<u32> = users
         .iter()
-        .take(20.min(args.accounts))
+        .take(BUSIEST.min(args.accounts))
         .map(|u| u.0)
         .collect();
     while sample.len() < args.accounts.min(users.len()) {
@@ -453,32 +459,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         }
     }
 
-    // Event kinds, over each covered range.
-    let mut topics: HashMap<[u8; 4], B256> = HashMap::new();
-    for ((prefix, _), (t0, _)) in &s.kind {
-        topics.entry(*prefix).or_insert(*t0);
-    }
-    for (&prefix, &topic0) in &topics {
-        let mut want: Vec<(u64, u16)> = s
-            .kind
-            .iter()
-            .filter(|((p, _), _)| *p == prefix)
-            .map(|((_, block), (_, c))| (u64::from(*block), u16::try_from(*c).unwrap_or(u16::MAX)))
-            .collect();
-        want.sort_unstable();
-        let mut got = Vec::new();
-        for &(from, to) in &ranges {
-            got.extend(index.blocks_with(topic0, from, to, usize::MAX)?);
-        }
-        if got != want {
-            diffs.add(format!(
-                "blocks_with({topic0}) returned {} blocks, the log has {}",
-                got.len(),
-                want.len()
-            ));
-        }
-    }
-
     Ok(CheckReport {
         blocks: s.blocks,
         expected: Totals {
@@ -486,20 +466,18 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
             addr: expected_addr.len() as u64,
             pend: expected_pend.len() as u64,
             txh: expected_txh.len() as u64,
-            kind: expected_kind.len() as u64,
         },
         found: Totals {
             acct: found_acct.len() as u64,
             addr: found_addr.len() as u64,
             pend: found_pend.len() as u64,
             txh: found_txh.len() as u64,
-            kind: found_kind.len() as u64,
         },
         accounts_checked: sample.len(),
         hashes_checked,
         absent_checked,
-        topics_checked: topics.len(),
         difference_count: diffs.count,
         differences: diffs.first,
+        set_aside_anchor: s.set_aside,
     })
 }

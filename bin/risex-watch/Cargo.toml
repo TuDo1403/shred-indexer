@@ -21,11 +21,19 @@ path = "src/main.rs"
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
-risex-feed.workspace = true
-risex-views.workspace = true
+rise-feed.workspace = true
+rise-plugin.workspace = true
+risex-risk.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+criterion = "0.7"
+risex-dapp.workspace = true
 risex-state.workspace = true
 risex-testkit.workspace = true
+risex-views.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "watch"
+harness = false

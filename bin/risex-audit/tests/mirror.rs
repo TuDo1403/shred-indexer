@@ -29,7 +29,7 @@ fn locked(lines: (u32, u32), name: &str) -> LockEntry {
         lines,
         name: name.into(),
         fingerprint: fingerprint(&extract(LIB, lines, name).unwrap()),
-        rust: "crates/risex-state/src/sol/l.rs::f".into(),
+        rust: "crates/risex/risex-state/src/sol/l.rs::f".into(),
     }
 }
 
@@ -139,9 +139,32 @@ impl Position {\n    /// @sol :3 K\n    pub fn apply(&mut self) {\n        // @s
 
 /// A source tree with one cited file, where the command looks for it.
 fn rust_tree(root: &Path) {
-    let dir = root.join("crates/risex-state/src/sol");
+    let dir = root.join("crates/risex/risex-state/src/sol");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("l.rs"), RUST).unwrap();
+}
+
+/// A directory of the tree that cannot be looked at (a link to itself) is the disk's error naming it, and not a
+/// subtree with no citations: the lock is written from what the walk finds, so a skipped subtree would be dropped
+/// from it. The same for a scanned directory itself.
+#[test]
+fn a_path_that_cannot_be_looked_at_is_an_error_and_not_a_skipped_subtree() {
+    let root = tempfile::tempdir().unwrap();
+    rust_tree(root.path());
+    let link = root.path().join("crates/risex/risex-state/src/sol/loop");
+    std::os::unix::fs::symlink(&link, &link).unwrap();
+    let error = citations(root.path()).unwrap_err();
+    assert!(format!("{error:#}").contains("sol/loop"), "{error:#}");
+    fs::remove_file(&link).unwrap();
+    assert!(citations(root.path()).is_ok());
+    let views = root.path().join("crates/risex/risex-views/src");
+    fs::create_dir_all(views.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&views, &views).unwrap();
+    let error = citations(root.path()).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("risex-views/src"),
+        "{error:#}"
+    );
 }
 
 #[test]
@@ -149,7 +172,7 @@ fn citations_are_read_with_and_without_the_module_file() {
     let root = tempfile::tempdir().unwrap();
     rust_tree(root.path());
     let cite = |item: &str, sol_file: &str, lines, name: &str| Citation {
-        rust_file: "crates/risex-state/src/sol/l.rs".into(),
+        rust_file: "crates/risex/risex-state/src/sol/l.rs".into(),
         rust_item: item.into(),
         sol_file: sol_file.into(),
         lines,
@@ -196,7 +219,7 @@ fn fixture(contracts: &Path, root: &Path) -> String {
     git(contracts, &["add", "."]);
     git(contracts, &["commit", "-q", "-m", "one"]);
     let pin = git(contracts, &["rev-parse", "HEAD"]);
-    let dir = root.join("crates/risex-state/src");
+    let dir = root.join("crates/risex/risex-state/src");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("l.rs"),
@@ -212,17 +235,35 @@ fn fixture(contracts: &Path, root: &Path) -> String {
     pin
 }
 
-fn mirror(contracts: &Path, root: &Path, extra: &[&str]) -> (Option<i32>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_risex-audit"))
+/// The command's exit code, stdout and stderr, with `path` as the child's `PATH` when given.
+fn mirror_with(
+    contracts: &Path,
+    root: &Path,
+    extra: &[&str],
+    path: Option<&str>,
+) -> (Option<i32>, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_risex-audit"));
+    command
         .arg("mirror")
         .arg("--contracts")
         .arg(contracts)
         .arg("--root")
         .arg(root)
-        .args(extra)
-        .output()
-        .unwrap();
-    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+        .args(extra);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let out = command.output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn mirror(contracts: &Path, root: &Path, extra: &[&str]) -> (Option<i32>, String) {
+    let (code, out, _) = mirror_with(contracts, root, extra, None);
+    (code, out)
 }
 
 #[test]
@@ -233,15 +274,18 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     // An empty lock: both citations are unlocked.
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("crates/risex-state/src/l.rs::one"), "{out}");
+    assert!(
+        out.contains("crates/risex/risex-state/src/l.rs::one"),
+        "{out}"
+    );
 
     let (code, out) = mirror(contracts.path(), root.path(), &["--write"]);
     assert_eq!(code, Some(0), "{out}");
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(0), "{out}");
 
-    // A citation whose line is not the start of the item (Review Focus 4).
-    let file = root.path().join("crates/risex-state/src/l.rs");
+    // A citation whose line is not the start of the item.
+    let file = root.path().join("crates/risex/risex-state/src/l.rs");
     fs::write(
         &file,
         fs::read_to_string(&file).unwrap().replace(":10 f", ":11 f"),
@@ -249,7 +293,10 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     .unwrap();
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("crates/risex-state/src/l.rs::two"), "{out}");
+    assert!(
+        out.contains("crates/risex/risex-state/src/l.rs::two"),
+        "{out}"
+    );
     assert!(!out.contains("l.rs::one"), "{out}");
     // And `--write` refuses to lock it.
     let (code, _) = mirror(contracts.path(), root.path(), &["--write"]);
@@ -326,43 +373,48 @@ fn a_misplaced_or_malformed_citation_is_an_error() {
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("crates/risex-state/src");
+        let dir = root.path().join("crates/risex/risex-state/src");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("l.rs"), rust).unwrap();
         assert!(citations(root.path()).is_err(), "{why}");
     }
 }
 
-#[test]
-fn a_dependency_that_the_remappings_dropped_is_missing_at_another_revision() {
-    let (contracts, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let dep = contracts.path().join("dependencies/dep-1/src");
+/// A contracts repository whose one cited file is a dependency git does not track (as Solady is: git has no such
+/// file, the working tree does), named by the revision's `remappings.txt`, and a Rust tree citing it.
+fn untracked_dependency(contracts: &Path, root: &Path) {
+    let dep = contracts.join("dependencies/dep-1/src");
     fs::create_dir_all(&dep).unwrap();
-    // Untracked, as Solady is: git has no such file, the working tree does.
     fs::write(dep.join("D.sol"), LIB).unwrap();
-    git(contracts.path(), &["init", "-q"]);
-    fs::write(contracts.path().join(".gitignore"), "dependencies/\n").unwrap();
+    git(contracts, &["init", "-q"]);
+    fs::write(contracts.join(".gitignore"), "dependencies/\n").unwrap();
     fs::write(
-        contracts.path().join("remappings.txt"),
+        contracts.join("remappings.txt"),
         "dep/=dependencies/dep-1/\n",
     )
     .unwrap();
-    git(contracts.path(), &["add", "."]);
-    git(contracts.path(), &["commit", "-q", "-m", "one"]);
-    let pin = git(contracts.path(), &["rev-parse", "HEAD"]);
-    let src = root.path().join("crates/risex-state/src");
+    git(contracts, &["add", "."]);
+    git(contracts, &["commit", "-q", "-m", "one"]);
+    let pin = git(contracts, &["rev-parse", "HEAD"]);
+    let src = root.join("crates/risex/risex-state/src");
     fs::create_dir_all(&src).unwrap();
     fs::write(
         src.join("l.rs"),
         "//! @sol-file dependencies/dep-1/src/D.sol\n\n/// @sol :6 f\npub fn one() {}\n",
     )
     .unwrap();
-    fs::create_dir_all(root.path().join("audit")).unwrap();
+    fs::create_dir_all(root.join("audit")).unwrap();
     fs::write(
-        root.path().join("audit/mirror.lock"),
+        root.join("audit/mirror.lock"),
         format!("# risex-contracts v0 {pin}\n"),
     )
     .unwrap();
+}
+
+#[test]
+fn a_dependency_that_the_remappings_dropped_is_missing_at_another_revision() {
+    let (contracts, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    untracked_dependency(contracts.path(), root.path());
     assert_eq!(
         mirror(contracts.path(), root.path(), &["--write"]).0,
         Some(0)
@@ -382,4 +434,48 @@ fn a_dependency_that_the_remappings_dropped_is_missing_at_another_revision() {
     let (code, out) = mirror(contracts.path(), root.path(), &["--rev", "HEAD"]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.starts_with("missing"), "{out}");
+}
+
+/// The disk's error on the source of an untracked dependency names the file: it is not "no such file at the pin",
+/// which a file that is not there gets.
+#[test]
+fn a_dependency_that_cannot_be_read_is_an_error_naming_it_and_not_a_missing_file() {
+    let (contracts, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    untracked_dependency(contracts.path(), root.path());
+    let source = contracts.path().join("dependencies/dep-1/src/D.sol");
+    fs::remove_file(&source).unwrap();
+    let (code, out, _) = mirror_with(contracts.path(), root.path(), &[], None);
+    assert_eq!(code, Some(1));
+    assert!(out.contains("no such file at the pin"), "{out}");
+
+    std::os::unix::fs::symlink(&source, &source).unwrap();
+    let (code, out, error) = mirror_with(contracts.path(), root.path(), &[], None);
+    assert_eq!(code, Some(1), "{out}{error}");
+    assert!(error.contains("dep-1/src/D.sol"), "{error}");
+    assert!(!out.contains("no such file"), "{out}");
+}
+
+/// A `git` that cannot answer is an error naming the command, whatever the reason (no such directory, no `git` to
+/// run), and "no revision" is said only of a revision the repository does not have.
+#[test]
+fn a_git_that_cannot_answer_is_an_error_naming_the_command_and_not_no_revision() {
+    let (contracts, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fixture(contracts.path(), root.path());
+
+    let (_, _, error) = mirror_with(contracts.path(), root.path(), &["--rev", "nosuchrev"], None);
+    assert!(error.contains("no revision `nosuchrev`"), "{error}");
+
+    let absent = contracts.path().join("absent");
+    let (code, out, error) = mirror_with(&absent, root.path(), &[], None);
+    assert_eq!(code, Some(1), "{out}{error}");
+    assert!(
+        error.contains("rev-parse") && error.contains("absent"),
+        "{error}"
+    );
+    assert!(!error.contains("no revision"), "{error}");
+
+    let (code, out, error) = mirror_with(contracts.path(), root.path(), &[], Some(""));
+    assert_eq!(code, Some(1), "{out}{error}");
+    assert!(error.contains("rev-parse"), "{error}");
+    assert!(!error.contains("no revision"), "{error}");
 }

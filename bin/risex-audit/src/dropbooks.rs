@@ -6,7 +6,6 @@
 
 use std::path::PathBuf;
 
-use eyre::WrapErr;
 use risex_state::state::State;
 
 /// Arguments of the `drop-books` command.
@@ -15,8 +14,8 @@ pub struct DropBooksArgs {
     /// The snapshot to start from.
     #[arg(long)]
     pub snapshot: PathBuf,
-    /// How many markets lose their book: those with the most open interest.
-    #[arg(long)]
+    /// How many markets lose their book: those with the most open interest; at least 1.
+    #[arg(long, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub largest: usize,
     /// Where the snapshot without those books is written, as of the same block.
     #[arg(long)]
@@ -45,11 +44,12 @@ pub fn drop_largest(state: &mut State, largest: usize) -> Vec<u16> {
 
 /// Runs the `drop-books` command and returns the markets that lost their book.
 pub fn run(args: &DropBooksArgs) -> eyre::Result<Vec<u16>> {
-    let (header, mut state) = risex_store::read(&args.snapshot)
-        .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let _lock = rise_store::lock_snapshot(&args.out)?;
+    let (header, mut state) = crate::ctx::read_snapshot(&args.snapshot)?;
     let dropped = drop_largest(&mut state, args.largest);
-    risex_store::write(
+    rise_store::write(
         &args.out,
+        &risex_state::reducer_version(),
         header.chain_id,
         header.block,
         header.block_hash,
@@ -88,6 +88,7 @@ mod tests {
             perps_manager: c(1),
             orders_manager: c(2),
             collateral_manager: c(3),
+            collateral_limit_keeper: c(9),
             fee_manager: c(4),
             funding: c(5),
             account_registry: c(6),

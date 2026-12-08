@@ -1,6 +1,6 @@
 # Correctness fixes (convergence phase 1)
 
-Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-29-correctness.md`; spec: `docs/superpowers/specs/2026-11-17-convergence-design.md`
+Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-29-correctness.md` at `81f3780c`; spec: `docs/superpowers/specs/2026-11-17-convergence-design.md` at `81f3780c`
 sections 3, 4 and 9. Each defect was a claim read from the code, so each task began with the test that shows it. Written 2026-11-18.
 Machine: one Mac, shared with other sessions; the load before and after each timing is stated where one was taken.
 
@@ -26,6 +26,8 @@ Tests changed with it, none weakened beyond the reversal: `on_error_continue_rec
 `monitor.rs` pending-error tests (the doubt is not ended; renamed), the first `monitor_split.rs` test (renamed: never settled), and
 `split.rs`/`split_thread.rs`, which read the state a run wrote and lost the incidental failing deposit in block START + 3. Lines
 added: 41. Open: the JSON report does not say the run was condemned (the log line does).
+
+**2026-12-01, closed by convergence phase 3, round 14 (R14-A).** `report.json` holds `condemned` (the block and transaction of the first cause gone past), and a condemned run is not proved: its exit is not 0.
 
 ## 3. One contracts commit for the ABI, the layout and the mirror: real, stopped and reported
 

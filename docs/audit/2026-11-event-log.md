@@ -1,7 +1,7 @@
 # The event log and its live writer
 
-Plan 15 (`docs/superpowers/plans/2026-11-13-risex-indexer-15-event-log.md`), step 1 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153, contracts v0.1.30.
+Plan 15 (`docs/superpowers/plans/2026-11-13-risex-indexer-15-event-log.md` at `81f3780c`), step 1 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153, contracts v0.1.30.
 
 What changed in the code: a new crate, `risex-log`, keeps every sealed block's logs of the tracked contracts in
 an append-only log on disk: an open segment the writer appends checksummed records to and syncs, sealed into a

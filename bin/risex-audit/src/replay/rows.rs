@@ -11,6 +11,11 @@ pub(super) struct MarkRow {
     pub(super) equal: bool,
 }
 
+/// How many of `marks` differ from the view: the count that `ReplayTotals::mark_differing` carries.
+pub(super) fn marks_differing(marks: &[MarkRow]) -> u64 {
+    marks.iter().filter(|m| !m.equal).count() as u64
+}
+
 /// One account's margin numbers at the end of the window, the mirror against the views.
 #[derive(Debug, Serialize)]
 pub(super) struct MarginRow {
@@ -75,6 +80,10 @@ pub struct ReplayTotals {
     pub gap_diffs: u64,
     /// Oracle parts that differ from storage at the end block.
     pub oracle_diffs: u64,
+    /// Markets whose end-of-window prices differ from `getPerpsPrices`.
+    pub mark_differing: u64,
+    /// Sampled accounts whose margin numbers were compared: a run that compared none checked no margin.
+    pub margin_compared: u64,
     /// Margin numbers that differ from the views.
     pub margin_differing: u64,
     /// Projections whose chunk list or position differs from the views.
@@ -95,8 +104,43 @@ impl ReplayTotals {
             || self.book_diffs != 0
             || self.gap_diffs != 0
             || self.oracle_diffs != 0
+            || self.mark_differing != 0
+            || self.margin_compared == 0
             || self.margin_differing != 0
             || self.projection_differing != 0
             || self.books_held < self.markets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mark(market: u16, equal: bool) -> MarkRow {
+        MarkRow {
+            market,
+            mirrored: None,
+            view: None,
+            equal,
+        }
+    }
+
+    /// The totals as `replay` builds them from its mark rows, with every other count clean.
+    fn totals(marks: &[MarkRow]) -> ReplayTotals {
+        ReplayTotals {
+            mark_differing: marks_differing(marks),
+            margin_compared: 1,
+            ..ReplayTotals::default()
+        }
+    }
+
+    #[test]
+    fn a_mark_that_differs_from_the_view_fails_the_run() {
+        let both = [mark(1, true), mark(2, false)];
+        assert_eq!(totals(&both).mark_differing, 1);
+        assert!(totals(&both).failed());
+        let equal = [mark(1, true), mark(2, true)];
+        assert_eq!(totals(&equal).mark_differing, 0);
+        assert!(!totals(&equal).failed());
     }
 }

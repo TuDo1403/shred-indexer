@@ -1,14 +1,52 @@
-# Every rule has a `for:` so a restart or a catch-up at start does not page: a normal start has the
-# indexer catching up from its snapshot (no shreds used yet, markets and accounts not yet checked), which
-# docs/operations.md lists per rule. The `summary` says what to do first.
+# Every rule but ReimportedAfterStop has a `for:` so a restart or a catch-up at start does not page: a normal start has
+# the indexer catching up from its snapshot (no shreds used yet, markets and accounts not yet checked), which
+# docs/operations.md lists per rule. ReimportedAfterStop is a notice on an event that is over by the time it fires, so a
+# `for:` would filter nothing. The `summary` says what to do first.
+#
+# Every rule has a scenario in alerts.test.yml, beside this file, which scripts/check-alerts.sh runs in CI: the rule
+# fires at the evaluation its `for:` and its window give and not one before, and stops at the first evaluation after its
+# cause is gone or its window empties of it, so a window, a `for:`, a threshold or a clause changed without its scenario
+# fails there. A threshold is pinned at its edge, zero included: a number moved by one step each way, and a comparison
+# made strict or loose, each fail. The scenarios evaluate every minute (compose's Prometheus every 15 s), so a change of
+# a minute or more is seen and a finer one may not be: it moves a page by under a minute, and a threshold moved by less
+# than its last place passes (SealedFetchErrors' `> 0.1` made `> 0.11`). Four kinds of change leave the result as it
+# is, and pass: a comparison made another that no value of its series tells from it, since the series cannot take the
+# other side (the 0/1 gauges; the `shred_indexer_alert` gauge, which emits only 1; `up`,
+# `shred_indexer_history_serving`, `changes()` and `increase()`, which are never negative), as `== 0` made `<= 0` or
+# `== 1` made `>= 1`; any one of MonitorOverflows' three `{plugin="risk"}` matchers dropped (`+` matches whole label
+# sets, so the others still filter the sum); a label dropped from a `max by` that the selector already fixes and the
+# rule's `labels:` sets again (`severity` in PluginAlertPage and PluginAlertWarn, whose alerts come out the same); and
+# IndexStalled's `unless on(job, instance)` made `on(instance)` (an `instance` is a `host:port` that no two jobs share;
+# the scenario with two builders under one job tells `on(job)` from `on(job, instance)`, and the tests kill `on(job)`).
+# What is pinned is the expression: the words of a `summary` are read, not tested. IndexerDown, PendingThreadStuck,
+# NoShredWhileBlocksSeal, SealedSideStalled, RunStopped, ServiceParked, RunCondemned, SealedBacklog, SealedFetchErrors,
+# EventLogFailed, MonitorDead, PluginWorkerDead, PluginAlertPage, PluginAlertWarn and MarketWithoutMark state no timing
+# beyond their `for:`: their scenarios pin that, their thresholds and their clauses.
+#
+# The edges the scenarios pin are those of the Prometheus that deploy/compose.yaml pins, whose image check-alerts.sh
+# reads from there. Another version can differ by one sample at an edge (from 3.0 a range selector leaves out the sample
+# at its start): the cluster's Prometheus that loads these rules under helm is not pinned by this repository.
+#
+# A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
+# ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows, HistoryInternalErrors and the two feed rules; 5
+# minutes for HistoryRefreshFailing; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3
+# hours for HistorySnapshotFailures. AccountsNegativeEquity reads a gauge as old as the last periodic snapshot.
+# HistoryNotServing (a gauge) and IndexStalled (true only while nothing moves) have no window to empty: they resolve at
+# the first evaluation that sees the cause gone. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and
+# MonitorOverflows in their rows of docs/operations.md section 10; the two feed rules, the three history rules,
+# IndexStalled and AccountsNegativeEquity in their comments and rows; the others in their comments, their summaries and
+# their rows.
 groups:
   - name: shred-indexer
     rules:
+      # `job` is compose's `job_name` (prometheus.yml) and, under helm, the Service's name (`name` in the values file):
+      # the copies are not checked, so rename them together or this rule never fires. The matcher stays: a cluster's
+      # Prometheus scrapes every job, and `up` of another one is not this indexer.
       - alert: IndexerDown
         expr: up{job="shred-indexer"} == 0
         for: 1m
         annotations:
-          summary: "The metrics endpoint does not answer: check `docker compose ps` and the exit code (a stop on a cause no longer exits: see ServiceParked)."
+          summary: "A metrics endpoint does not answer (`instance` says whose: the indexer's, or the `index` process's at port 9091): check `docker compose ps` and the exit code (a stop on a cause no longer exits: see ServiceParked)."
       - alert: PendingThreadStuck
         expr: shred_indexer_ticked_age_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0 and shred_indexer_parked == 0 and shred_indexer_importing == 0
         for: 1m
@@ -44,10 +82,11 @@ groups:
         for: 1m
         annotations:
           summary: "The service is parked and runs nothing: /healthz says why (a stop on a cause, or a start that needs a person). docs/operations.md section 2."
+      # A notice, with no `for:`: it fires on the import and stays firing for the hour of its window, with nothing to fix.
       - alert: ReimportedAfterStop
         expr: increase(shred_indexer_reimports_total[1h]) > 0
         annotations:
-          summary: "The service imported the chain's state again after a stop on a cause (RECOVERY__REIMPORT): the cause is in the log at error; the blocks between are a gap in the event log."
+          summary: "The service imported the chain's state again after a stop on a cause (RECOVERY__REIMPORT): the cause is in the log at error; the blocks between are a gap in the event log. It resolves 1 h after the import."
       - alert: RunCondemned
         expr: shred_indexer_condemned == 1
         for: 1m
@@ -67,19 +106,153 @@ groups:
         expr: increase(shred_indexer_log_dropped_total[10m]) > 0
         for: 1m
         annotations:
-          summary: "The event log dropped blocks: its queue was full or the disk is slow. The log has gaps; backfill fills them."
+          summary: "The event log dropped blocks: its queue was full or the disk is slow. A run of drops leaves a hole in the log once a later block is taken: the history service answers no state from it to the next anchor or the head until `shred-indexer backfill` fills it (docs/operations.md sections 19 and 18)."
       - alert: EventLogFailed
         expr: shred_indexer_log_failed == 1
         for: 1m
         annotations:
           summary: "The event log writer stopped on an I/O error: check the disk space of the volume."
+      # Fires on the first failure and resolves 1 h after the last one, when the window empties: no metric counts a success,
+      # so a clean log with the alert still firing is expected after the disk is freed.
       - alert: SnapshotFailures
         expr: increase(shred_indexer_snapshot_failures_total[1h]) > 0
         for: 1m
         annotations:
-          summary: "A periodic snapshot could not be written: check the disk space. The one before it stands."
+          summary: "A periodic snapshot could not be written: check the disk space. The one before it stands. After a fix it goes on firing for up to 1 h, the window, with a clean log."
+      # A window of 3 h, not 1 h as for the periodic snapshot: a history snapshot is written every 3,600 blocks (about an
+      # hour), so a failure that repeats must not resolve between two of them. The window is also how long it goes on firing
+      # after the disk is freed: it resolves 3 h after the last failure, when the window empties, with a clean log.
+      - alert: HistorySnapshotFailures
+        expr: increase(shred_indexer_history_snapshot_failures_total[3h]) > 0
+        for: 1m
+        annotations:
+          summary: "A history snapshot (--history-every, under log/snapshots/) could not be written: check the disk space. The one before it stands; a state query replays from the nearest earlier one, so it is slower, not wrong. After a fix it goes on firing for up to 3 h, the window, with a clean log."
+      # A pass failing for good fails every time, and a pass that replays a range first can take 30 minutes or more, so the
+      # window is not a few passes of one minute: two failures within 2 h are two passes that failed at a spacing of up to an
+      # hour, however long each took (1 minute: the second comes 2 minutes after the first; 30 minutes: 31 minutes after).
+      # One failed pass (a disk hiccup it retries past) is one increase and never fires. `for: 15m` is held after the second
+      # failure, so a lasting failure pages about 15 minutes after its second pass. The window also keeps it firing after the
+      # cause is fixed: it resolves about 2 h after the second-to-last failure, when the window holds one, which for a cause
+      # that stands is about 2 h after the last, with a clean log. A pass longer than about an hour, or two transient
+      # failures less than about 105 minutes apart (the window holds both for 2 h less their gap, and `for:` needs 15
+      # minutes of that), are the limits.
+      # Where the counter moves: in the builder's own process. Compose and helm run it as the `index` process
+      # (INDEX__ENABLED false), whose endpoint (`index --metrics`, port 9091) Prometheus scrapes beside the indexer's;
+      # the indexer publishes no index series there. With INDEX__ENABLED=true it is the indexer's. The expression names
+      # no job, so it reads the one series there is: the process that builds (there is never both).
+      - alert: IndexFailing
+        expr: increase(shred_indexer_index_failures_total[2h]) >= 2
+        for: 15m
+        annotations:
+          summary: "The index builder's passes keep failing (two within 2 h, for 15 minutes); the log says why: the `index` container's (`docker compose logs index`), or the indexer's with INDEX__ENABLED=true. `the inexact pass failed` (a range's replay or an anchor in it): `inex` and the history tables stop where it failed, so a state query past that block replays from the nearest anchor, slower, and `inexact` is null there. `the newest anchor cannot be read` (a damaged one, said at every pass) or `the anchors cannot be listed`: the timelines of the accounts the newest anchor's registry names are missing (they are not found). `an index pass failed` says its error. After a fix it goes on firing for up to 2 h, the window, with a clean log. docs/operations.md section 10."
+      # A builder whose process is up and that makes no pass moves nothing IndexerDown reads, and is one of three
+      # things. A pass that hangs, or its thread gone: no counter moves and the log says nothing. A standing builder
+      # waiting for a log the writer never opens (compose's literal `--log=/data/log` beside its `DATA__DIR`, which can
+      # differ, or a mistyped path; helm renders both from one value): it makes no pass and counts no failure, and its
+      # one line, the `info` `the index builder is waiting for the writer to open the log`, names the `--log`, which
+      # must be the indexer's DATA__DIR plus `/log`. A builder whose every pass fails: it counts no pass, its failures
+      # page IndexFailing with the right words (the log says why), and so this rule leaves it to that one, with `unless`
+      # a `shred_indexer_index_failures_total` increase in the hour, matched on `job` and `instance`, the builder's own
+      # series in compose (one job, two instances) and in helm (one Service). The first two are this rule's. The cost of
+      # the exception: a builder whose passes fail until it hangs pages 1 h 15 m after its last failure, not after its
+      # last pass. A healthy builder finishes a pass every minute (`index --idle`, 60 s). A rebuild (a builder version
+      # change, or `log/index` removed: docs/operations.md section 17) finishes none for as long as it takes, but both
+      # of its passes move the covered block: the event pass after each range it indexes (a segment, 1,000 blocks, a
+      # fraction of a second), the inexact pass, which takes about an hour for each million sealed blocks, by indexing
+      # the segments sealed meanwhile between its batches (about one every 17 minutes of a live chain). So the rule
+      # needs all three: no pass finished (`increase[1h] == 0`), the covered block not moved (`changes[1h] == 0`), and
+      # segments being sealed (`shred_indexer_log_segments_sealed_total` rising in the hour, from the indexer, matched
+      # by `job`, which both deployments share), so that a chain halt or a parked indexer, where a rebuild's replay has
+      # nothing to catch up, does not page. A rebuild never fires it while the log is written, and a pass that hangs
+      # does, in a rebuild too. `for: 15m` after the window: about 1 h 15 m after a builder stops. It resolves at the
+      # first evaluation after a pass finishes, the covered block moves or a pass fails, with no window to empty. A new
+      # series (a first start, or a new pod IP) is judged on the samples it has: a hang or a wait from the start pages
+      # about 16 minutes after its first scrape, not after an hour, and a healthy, rebuilding or failing one does not,
+      # since its covered block moves, it counts a pass or it counts a failure within minutes. A restart that keeps its
+      # series (compose's fixed target) is held quiet for the hour by the covered block's drop to 0, and for one sample
+      # less (one scrape in compose) by the counters' reset (`increase()` adds the value before a reset back, so the
+      # passes clause holds until the window's first sample is the last one before it), and pages 1 h 15 m after it.
+      # Limits: `index --idle` above about 4,500 s (the window and the 15 minutes) pages a healthy builder, since it
+      # makes one pass in that time (compose and helm use 60 s); a builder that stops for less than the window is not
+      # seen; a hang while no segment is sealed is not seen until one is; an event pass over a backfill below the
+      # index's coverage moves no gauge (the covered block stays the live end), so one that runs over an hour, about 10
+      # million blocks, pages with nothing wrong (the shipped stacks run the builder beside `backfill`, so each pass is
+      # short; it takes a builder down for days of one). The series is the process that builds, the only one there is.
+      - alert: IndexStalled
+        expr: increase(shred_indexer_index_passes_total[1h]) == 0 and changes(shred_indexer_index_covered_block[1h]) == 0 and on(job) increase(shred_indexer_log_segments_sealed_total[1h]) > 0 unless on(job, instance) increase(shred_indexer_index_failures_total[1h]) > 0
+        for: 15m
+        annotations:
+          summary: "The index builder has finished no pass and covered no new block for an hour while segments were being sealed, with its process up, and no pass failed in that hour (a builder whose passes fail is IndexFailing's: the log says why). A long rebuild is not this: both its passes cover new blocks as they go. Either the builder is hung or its thread is gone (nothing is in the log: take a stack of the `index` container, or of the indexer with INDEX__ENABLED=true, then restart it: the index is derived, and the next start resumes what is missing), or it is waiting for a log the writer never opens: the `info` line `the index builder is waiting for the writer to open the log` names its `--log`, which must be the indexer's DATA__DIR plus `/log` (a restart repeats the wait). docs/operations.md section 10."
+      # The history port answers `503 starting` until the service has opened the log: once the writer has opened it
+      # (after the start's import, under four minutes on the public endpoint) and the `index` process has made the
+      # store, which it does at its first pass after that (within its `--idle`, 60 s). The open itself took 0.9 s in the
+      # measured case (a log of 19,000 one-block segments beside a small index; what the index's size adds is not
+      # measured, docs/operations.md section 2), and a failed one is tried again at most 60 s apart. `for: 15m` is that
+      # import, that first pass and a retry with 9 minutes to spare, and it counts from the first scrape of the
+      # process, which already says 0, so a service that has not opened 15 minutes after its start pages and one that
+      # opens within them does not. The gauge is published only where `API__LISTEN` is set: an indexer with no history
+      # service has no series, and the rule does not fire for it. It resolves at the first scrape after the service
+      # opens, up to 60 s after the cause is repaired, with no window to empty. A refresher thread that cannot start
+      # (the `error` line `the history service's refresher thread did not start: it stays down`) leaves the gauge at 0
+      # for good, so the rule pages and stays firing until the process restarts. Limits: an import that takes longer than
+      # about 14 minutes pages with nothing wrong; an `index` process that is not running pages it as well on a volume
+      # with no store yet, which is right: the port answers 503.
+      - alert: HistoryNotServing
+        expr: shred_indexer_history_serving == 0
+        for: 15m
+        annotations:
+          summary: "The account history service has not opened the log 15 minutes after the process started: its port answers `503 starting` to every request. The `warn` line `the history service cannot open the log yet; retrying` names the cause (a damaged sealed segment header or open file, or an `index/` it may not write to); the `error` line `the history service's refresher thread did not start: it stays down` says it opened and cannot refresh (restart the process: the port stays 503); without either line the service is waiting for the writer to open the log or for the `index` process to make the store. docs/operations.md sections 10 and 16."
+      # The refresher reopens what the service reads every 2 s (`ApiConfig`'s default, which `serve` does not change), so a
+      # cause that stands fails every one, 30 a minute, and the service goes on answering from the set of the last good
+      # one: `head` stops, and blocks sealed since are `not_covered`. `increase[5m] > 0` is true from the first failure
+      # until 5 minutes after the last, and `for: 10m` needs failures that span at least 5 minutes, so one failed reopen or
+      # a burst of a few minutes never pages. It resolves 5 minutes after the last failure, when the window empties. Limits:
+      # a fault of 5 to 10 minutes pages after it is over, and failures with gaps of up to 5 minutes between them page as
+      # soon as they span 5 minutes.
+      - alert: HistoryRefreshFailing
+        expr: increase(shred_indexer_history_refresh_failures_total[5m]) > 0
+        for: 10m
+        annotations:
+          summary: "The account history service has failed to reopen what it reads for 5 minutes or more (the `warn` line `the handles could not be reopened; the last set stays in use` says why, every 2 s): it answers from the last good set, so `head` has stopped and blocks sealed since are `not_covered`. After a fix it goes on firing for up to 5 minutes, the window. docs/operations.md sections 10 and 16."
+      # A request the service answers `500 internal` is its own failure (the `warn` line `internal error` has the path
+      # and the cause). A sealed segment whose body is damaged after it was indexed answers every request that reads
+      # it so, for good, while `shred_indexer_history_serving` stays 1 and the refresh, which reads headers only,
+      # succeeds: no other rule sees it. A refresh fails every 2 s, but a request comes when a client asks, so the
+      # window is twice HistoryRefreshFailing's and the `for:` 5 minutes longer, which keeps its form: `increase[10m]
+      # > 0` is true from the first error until 10 minutes after the last, and `for: 15m` needs errors that span 6
+      # minutes (the first and the last of them), no two of them more than 10 minutes apart, so one error or a burst of
+      # a few minutes never pages. It resolves 10 minutes after the last error, when the window empties. Limits: a
+      # fault that answers 500 to fewer than one request in 10 minutes never pages; a fault of 6 to 15 minutes pages
+      # after it is over.
+      - alert: HistoryInternalErrors
+        expr: increase(shred_indexer_history_internal_errors_total[10m]) > 0
+        for: 15m
+        annotations:
+          summary: "The account history service has answered `500 internal` to requests for 6 minutes or more: its own failure, not the caller's. The `warn` line `internal error` has the path and the cause (a read that its request gave up on and that then failed is counted with no line); for a sealed segment that does not read (`the checksum does not match`) write a good copy over it, or else move it out of `log/segments/`, which leaves a hole in the log: every state request from it to the next anchor or the head is `404 not_covered`, and the index builder drops its inexact index and replays every state range, until a backfill fills the range (docs/operations.md sections 19 and 18; the repair is in section 16). While it stands every request that reads the segment fails the same way, and `shred_indexer_history_serving` stays 1. After a fix it goes on firing for up to 10 minutes, the window. docs/operations.md sections 10 and 16."
+      # The feed's full set (`<ring>.full`) is written every 10 sealed blocks (about 10 s), so one failed write is made up
+      # for by the next and pages nobody, unlike a periodic snapshot (about 10 minutes from its next) or a history snapshot
+      # (an hour), whose first failure pages. The form is IndexFailing's, two failures within 10 minutes held for 5, and so
+      # is its limit: two transient failures less than 5 minutes apart (a hiccup of the feed's volume that fails two writes
+      # in a row, the third succeeding) page all the same, briefly, from 5 minutes after the second until the first leaves
+      # the window; the window holds two failures 5 minutes or more apart for under the 5 minutes `for:` needs, so they
+      # never page. A cause that stands (the feed's tmpfs full, the file unwritable) fails every write, and a reader that
+      # starts late or is lapped then has no full set to join from and exits 1. The window keeps it firing for up to 10
+      # minutes after the cause is fixed, until it empties of failures.
+      - alert: FeedFullSetFailures
+        expr: increase(shred_indexer_feed_full_failures_total[10m]) >= 2
+        for: 5m
+        annotations:
+          summary: "The feed's full sets keep failing to be written (two within 10 minutes, for 5): the log says `feed full set write failed` with the cause, usually the feed's volume full (compose: the `feed` tmpfs, 2 GiB; a ring over 1 GiB needs it larger). A reader that starts late or is lapped has nothing to join from and exits 1; `shred_indexer_accounts_negative_equity` stays as the backstop. After a fix it goes on firing for up to 10 minutes. docs/operations.md sections 10 and 15."
+      # A frame the ring could not carry (an account in more than 256 markets) is not a retry: it is lost, and every reader
+      # stops at the marker that took its place (the run goes on), so the first one pages, as EventLogDropping does for the
+      # event log. It keeps firing for up to 10 minutes after the last one, when the window empties.
+      - alert: FeedFrameLost
+        expr: increase(shred_indexer_feed_lost_total[10m]) > 0
+        for: 1m
+        annotations:
+          summary: "The feed lost a frame (one too large to carry, an account in more than 256 markets): the log says `the feed could not carry a record`, once per run. Every reader stops at the marker and exits 1, and that update is missing from what they see. The run goes on. docs/operations.md sections 10 and 15."
       - alert: MonitorOverflows
-        expr: increase(shred_indexer_monitor_queue_overflows_total[10m]) + increase(shred_indexer_monitor_shard_overflows_total[10m]) + increase(shred_indexer_monitor_shard_resets_total[10m]) > 0
+        expr: increase(shred_indexer_monitor_queue_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_resets_total{plugin="risk"}[10m]) > 0
         for: 5m
         annotations:
           summary: "The liquidation monitor dropped updates or rebuilt a shard: its consumer or a shard is too slow."
@@ -87,12 +260,37 @@ groups:
         expr: shred_indexer_monitor_dead == 1
         for: 1m
         annotations:
-          summary: "A monitor shard thread ended: verdicts stopped. The run ends with an error; restart it."
+          summary: "A worker of a critical plugin ended: its output stopped (today risk's, a monitor shard; the log says `worker N of a critical plugin ended`). The run ends with an error; restart it."
+      - alert: PluginWorkerDead
+        expr: shred_indexer_plugin_dead_total > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A worker of plugin {{ $labels.plugin }} died and the run goes on without it: its keys are no longer followed. Restart the process (every worker is rebuilt from the state); docs/operations.md section 8, `shred_indexer_plugin_dead_total`."
+      # One series for each replica (`PARTITION`): a plugin with only `Route::All` records runs in full on every replica
+      # and raises the same alert in each (docs/operations.md section 17), so the rules merge them by `max`.
+      - alert: PluginAlertPage
+        expr: max by (name, subject, severity) (shred_indexer_alert{severity="Page"}) == 1
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "Plugin alert {{ $labels.name }} is on for subject {{ $labels.subject }}, at page severity: the last line for it in out/alerts.jsonl has the value; docs/operations.md section 2 (`PLUGINS__ENABLED`) says what the subject is."
+      - alert: PluginAlertWarn
+        expr: max by (name, subject, severity) (shred_indexer_alert{severity="Warn"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plugin alert {{ $labels.name }} is on for subject {{ $labels.subject }}, at warning severity: look in the morning; the last line for it in out/alerts.jsonl has the value."
       - alert: MarketWithoutMark
         expr: shred_indexer_markets_without_mark > 0
         for: 1m
         annotations:
           summary: "A market has no usable mark: its oracle feeds are stale. Check the oracle publisher; the monitor cannot rate that market."
+      # The gauge is as old as the last periodic snapshot (up to 600 blocks, about 10 minutes): it resolves at the first one
+      # taken after the account is above zero again.
       - alert: AccountsNegativeEquity
         expr: shred_indexer_accounts_negative_equity > 0
         for: 5m

@@ -1,3 +1,4 @@
+use alloy::eips::BlockId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::{
@@ -6,8 +7,8 @@ use alloy::{
 };
 use eyre::eyre;
 use futures_util::{StreamExt, TryStreamExt, stream};
+use rise_source::TxLogs;
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_source::TxLogs;
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::GapBook,
@@ -17,7 +18,12 @@ use risex_state::{
 };
 use url::Url;
 
-use crate::{chain::view, ctx::VerifyCtx, import::RpcStorage, verify::book_event};
+use crate::{
+    chain::view,
+    ctx::VerifyCtx,
+    verify::{BookEvent, book_event},
+};
+use risex_import::import::RpcStorage;
 
 use super::rows::ProjectionRow;
 use super::{
@@ -31,14 +37,14 @@ pub(super) fn book_events(
     tx: &TxLogs,
     ctx: &VerifyCtx<'_>,
     markets: &[u16],
-) -> BTreeMap<u16, [u64; 6]> {
-    let mut counts: BTreeMap<u16, [u64; 6]> = BTreeMap::new();
+) -> BTreeMap<u16, [u64; BookEvent::COUNT]> {
+    let mut counts: BTreeMap<u16, [u64; BookEvent::COUNT]> = BTreeMap::new();
     for log in &tx.logs {
         let Ok(event) = decode(log) else { continue };
         if let Some((market, kind)) = book_event(&ctx.contracts, &log.address, &event)
             && markets.contains(&market)
         {
-            counts.entry(market).or_default()[kind] += 1;
+            counts.entry(market).or_default()[kind as usize] += 1;
         }
     }
     counts
@@ -133,7 +139,7 @@ pub(super) async fn compare_projection(
         .try_collect()
         .await?;
 
-    let mut storage = RpcStorage::new(rpc.clone(), block);
+    let mut storage = RpcStorage::new(rpc.clone(), BlockId::number(block));
     let mut rows = Vec::with_capacity(users.len());
     for (user, viewed) in users.into_iter().zip(views) {
         let chunks = projected.remove(&user).unwrap_or_default();

@@ -32,7 +32,9 @@ SERVICE="" LOADERS=()
 if [ "$MODE" != control ]; then
     $BIN api --log "$DST" --listen "$ADDR" >"$DST/service.log" 2>&1 &
     SERVICE=$!
-    until curl -fs "http://$ADDR/healthz" >/dev/null 2>&1; do sleep 0.2; done
+    # At most two minutes: a server that died at start would otherwise be waited for forever.
+    for _ in $(seq 600); do curl -fs "http://$ADDR/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
+    curl -fs "http://$ADDR/healthz" >/dev/null 2>&1 || { echo "api-beside: the server did not answer /healthz in 120 s" >&2; exit 1; }
 fi
 START=$(python3 -c 'import time; print(time.time())')
 $PROOF replay "$SRC" "$DST" $FIRST $LAST 1 $SEGMENT >"$DST/writer.json" &

@@ -1,0 +1,21 @@
+[package]
+name = "risex-delist"
+description = "The delist keeper as a plugin: the intent to settle the positions left in a delisted market, in batches"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }
+rise-plugin.workspace = true
+risex-abi.workspace = true
+risex-state.workspace = true
+
+[dev-dependencies]
+rise-source.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true

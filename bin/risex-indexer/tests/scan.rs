@@ -1,12 +1,13 @@
 //! Decode coverage: which logs decode, which fail, and which come from contracts we do not track.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::path::Path;
+use std::{path::Path, process::ExitCode};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use clap::Parser;
+use rise_source::{Block, BlockSource, FileSource};
 use risex_config::Emitters;
-use risex_indexer::scan::{Report, scan_block};
-use risex_source::{Block, BlockSource, FileSource};
+use risex_indexer::scan::{Report, ScanArgs, scan_block};
 
 const MAINNET_TOML: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
 
@@ -55,6 +56,29 @@ async fn unknown_topic_from_configured_emitter_fails_the_scan() {
     );
 }
 
+/// A collateral token emits events the reducer has no use for: its log that does not decode lands in no bucket, where
+/// the same log of a contract of ours fails the scan.
+#[tokio::test]
+async fn an_undecodable_log_of_a_collateral_token_does_not_fail_the_scan() {
+    let mut block = fixture().await;
+    let token = Emitters::load(Path::new(MAINNET_TOML))
+        .unwrap()
+        .address("usdc_e")
+        .unwrap();
+    let before = scan(&block);
+    block.txs[0].logs.push(Log::new_unchecked(
+        token,
+        vec![B256::repeat_byte(0x22)],
+        Bytes::new(),
+    ));
+    let r = scan(&block);
+    assert!(r.ok());
+    assert_eq!(
+        (r.decoded, r.unconfigured),
+        (before.decoded, before.unconfigured)
+    );
+}
+
 #[tokio::test]
 async fn unknown_emitter_is_reported_but_does_not_fail() {
     let mut block = fixture().await;
@@ -86,6 +110,39 @@ async fn topicless_log_from_configured_emitter_fails_the_scan() {
         ),
         (1, 2, None)
     );
+}
+
+#[derive(Parser)]
+struct Cli {
+    #[command(flatten)]
+    scan: ScanArgs,
+}
+
+/// The exit code of `scan --dir fixtures --from 26708390 --to <to>`: the fixtures hold block 26,708,390 only.
+async fn exit_to(to: &str) -> ExitCode {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    let words = [
+        "scan",
+        "--config",
+        MAINNET_TOML,
+        "--dir",
+        fixtures,
+        "--from",
+        "26708390",
+        "--to",
+        to,
+    ];
+    risex_indexer::scan::scan(Cli::try_parse_from(words).unwrap().scan)
+        .await
+        .unwrap()
+}
+
+/// A range that runs past the blocks the source has is scanned as far as it goes, and that is not the range that
+/// was asked for: exit 1, the coverage printed all the same.
+#[tokio::test]
+async fn a_range_the_source_could_not_complete_exits_1() {
+    assert_eq!(exit_to("26708390").await, ExitCode::SUCCESS);
+    assert_eq!(exit_to("26708391").await, ExitCode::FAILURE);
 }
 
 #[test]

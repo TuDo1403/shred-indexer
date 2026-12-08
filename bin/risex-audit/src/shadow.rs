@@ -12,14 +12,15 @@ use std::{
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
-use risex_history::apply_block_with;
-use risex_log::Reader;
-use risex_reducer::{
-    reducer::{ErrorRow, InexactRow},
-    write_jsonl,
-};
-use risex_source::{Block, BlockSource, FileSource};
+use rise_history::apply_block_with;
+use rise_log::Reader;
+use rise_order::Apply;
+use rise_source::{Block, BlockSource, FileSource};
+use risex_config::Emitters;
+use risex_dapp::{Risex, UndecodableRow, write_jsonl};
 use serde::Serialize;
+
+use crate::ctx::is_finding;
 
 /// What a shadow run applied.
 #[derive(Debug, Default, Serialize)]
@@ -30,11 +31,14 @@ pub struct ShadowReport {
     pub txs: u64,
     /// Reducer errors.
     pub errors: u64,
+    /// Logs of a contract of ours that did not decode.
+    pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
-    /// Time in the reducer's apply of every transaction, summed. Reading and decoding are not in it.
+    /// Time in `Risex`'s apply of every transaction (the reducer and its bookkeeping), summed. Reading and
+    /// decoding are not in it.
     pub apply_micros_total: u64,
-    /// The transactions whose apply took longest, slowest first, at most 16.
+    /// The transactions whose apply took longest, slowest first, at most `SLOWEST`.
     pub slowest_txs: Vec<SlowTx>,
 }
 
@@ -53,13 +57,14 @@ pub struct SlowTx {
     pub micros: u64,
 }
 
+/// How many of the slowest transactions a shadow run keeps.
 const SLOWEST: usize = 16;
 
 impl ShadowReport {
-    /// Whether the command exits non-zero: the reducer reported an error, so the state written is not
-    /// one to compare.
+    /// Whether the command exits non-zero: the reducer reported an error or could not decode a log, so the
+    /// state written is not one to compare.
     pub const fn failed(&self) -> bool {
-        self.errors != 0
+        self.errors != 0 || self.undecodable != 0
     }
 }
 
@@ -76,6 +81,10 @@ pub struct ShadowArgs {
     /// the transactions that have a log of a tracked contract, so `txs` in the report counts those.
     #[arg(long)]
     pub log: Option<PathBuf>,
+    /// Config file naming the emitters. Without it only the snapshot's nine contracts count when a log does
+    /// not decode; with it a named emitter that is not a token counts too, as in the live run.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
     /// First block applied.
     #[arg(long)]
     pub from: u64,
@@ -85,7 +94,7 @@ pub struct ShadowArgs {
     /// Where the state after block `to` is written as a snapshot.
     #[arg(long)]
     pub out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl` and `inexact.jsonl`.
+    /// Directory for `errors.jsonl`, `inexact.jsonl` and `undecodable.jsonl`.
     #[arg(long)]
     pub out: PathBuf,
 }
@@ -93,7 +102,7 @@ pub struct ShadowArgs {
 /// Where the blocks come from.
 enum Blocks<'a> {
     Files(FileSource),
-    Log(risex_log::Blocks<'a>),
+    Log(rise_log::Blocks<'a>),
 }
 
 impl Blocks<'_> {
@@ -104,22 +113,39 @@ impl Blocks<'_> {
             Self::Log(blocks) => Ok(blocks
                 .next()
                 .ok_or_else(|| eyre::eyre!("the log ended before block {number}"))??
-                .to_block()),
+                .into_block()),
         }
     }
 }
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
-    let (header, mut state) = risex_store::read(&args.snapshot)
-        .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     ensure!(
-        header.block + 1 == args.from && args.from <= args.to,
-        "the snapshot is as of block {}: the first block to apply is {}, not {}",
-        header.block,
-        header.block + 1,
-        args.from
+        args.from <= args.to,
+        "--from {} is after --to {}",
+        args.from,
+        args.to
     );
+    let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
+    apply(args).await
+}
+
+/// The command under the lock on its `--out-snapshot`. Apart from `run` only to keep each under clippy's
+/// `too_many_lines`: nothing else calls it.
+async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
+    let (header, state) = crate::ctx::read_snapshot(&args.snapshot)?;
+    let contracts = state.contracts();
+    let mut risex = Risex::new(state);
+    let emitters = args.config.as_deref().map(Emitters::load).transpose()?;
+    ensure!(
+        header.block + 1 == args.from,
+        "--from {} does not follow the snapshot, which is as of block {}: it must be {}",
+        args.from,
+        header.block,
+        header.block + 1
+    );
+    // Made before the log and the blocks are read, which takes minutes: a path that cannot be made costs nothing then.
+    crate::ctx::make_dir(&args.out)?;
     // The reader outlives the iterator that borrows it.
     let reader;
     let mut blocks = match (&args.dir, &args.log) {
@@ -132,7 +158,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         _ => bail!("give --dir or --log, not both"),
     };
     let mut report = ShadowReport::default();
-    let (mut errors, mut inexact) = (Vec::new(), Vec::new());
+    let (mut errors, mut inexact, mut undecodable) = (Vec::new(), Vec::new(), Vec::new());
     let mut end = (header.block_hash, header.timestamp);
     let mut applying = Duration::ZERO;
     for number in args.from..=args.to {
@@ -140,11 +166,14 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             .next(number)
             .await
             .wrap_err_with(|| format!("recorded block {number}"))?;
-        // The order of block time and transactions is `risex-history`'s, shared with the state engine; what
+        // The order of block time and transactions is `rise-history`'s, shared with the state engine; what
         // is done around each transaction is this command's.
-        apply_block_with(&mut state, &block, None, |state, tx| {
+        apply_block_with(&mut risex, &block, None, |risex, tx| {
+            // Through the live run's own apply, so what it counts and drains after each transaction is
+            // counted and drained here too.
+            let before = risex.undecodable;
             let began = Instant::now();
-            let failed = state.apply_tx(&tx.logs);
+            Apply::apply(risex, number, block.timestamp, tx);
             let took = began.elapsed();
             applying += took;
             let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
@@ -162,42 +191,49 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
                     },
                 );
             }
-            errors.extend(failed.errors.into_iter().map(|error| ErrorRow {
-                block: number,
-                tx_index: tx.tx_index,
-                tx: tx.tx_hash,
-                error: error.to_string(),
-            }));
-            for (market, user, why) in state.take_inexact() {
-                let reason = format!("{why:?}");
-                *report.inexact.entry(reason.clone()).or_default() += 1;
-                inexact.push(InexactRow {
-                    block: number,
-                    tx: tx.tx_hash,
-                    market,
-                    user,
-                    reason,
-                });
+            // The rows are capped by the reducer; taking them after each transaction keeps all of them.
+            errors.extend(risex.error_rows.drain(..));
+            inexact.extend(risex.inexact.drain(..));
+            // It keeps only the last `ROWS_KEPT` undecodable rows, so a transaction with more of them than
+            // that has lost some: its logs are decoded again, as the live run does.
+            let rows = risex.undecodable_rows.drain(..);
+            if risex.undecodable - before <= rows.len() as u64 {
+                undecodable.extend(rows);
+            } else {
+                drop(rows);
+                undecodable.extend(tx.logs.iter().filter_map(|log| {
+                    let error = risex_abi::decode(log).err()?;
+                    Some(UndecodableRow {
+                        block: number,
+                        tx_index: tx.tx_index,
+                        tx: tx.tx_hash,
+                        address: log.address,
+                        error: error.to_string(),
+                    })
+                }));
             }
         });
         report.blocks += 1;
         report.txs += block.txs.len() as u64;
         end = (block.hash, block.timestamp);
     }
-    report.errors = errors.len() as u64;
+    report.errors = risex.errors;
+    undecodable.retain(|row| is_finding(&contracts, emitters.as_ref(), &row.address));
+    report.undecodable = undecodable.len() as u64;
+    report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
-    risex_store::write(
+    write_jsonl(&args.out.join("undecodable.jsonl"), &undecodable)?;
+    rise_store::write(
         &args.out_snapshot,
+        &risex_state::reducer_version(),
         header.chain_id,
         args.to,
         end.0,
         end.1,
-        &state,
+        &risex.state,
     )?;
     Ok(report)
 }

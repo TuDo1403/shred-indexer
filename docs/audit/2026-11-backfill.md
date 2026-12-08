@@ -1,7 +1,7 @@
 # Backfill of the event log and state for the v0.1.30 range
 
-Plan 17 (`docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md`), step 3 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153.
+Plan 17 (`docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md` at `81f3780c`), step 3 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153.
 
 What changed in the code: `config/versions.toml` and `risex-indexer/src/versions.rs` (which contracts version and
 tracked list apply from which block); `risex_log::write_segment` (a whole sealed segment, byte for byte what
@@ -350,6 +350,10 @@ Rulings:
 - **The check finds opened markets by decoding the block's `OpenMarket` logs of the perps manager**, since `apply_block` drains
   `opened_markets` (plan 16). It checks every such event, including one for a market the state already held; the grid it
   compares is the state's, as the live loop does.
+
+  > **Note, 2026-12-02: the replay reads the reducer's record of opened markets.** It takes a block's new markets from
+  > `Risex::opened` (`opened_in`, `backfill.rs`), the entries the reducer appended for a market it created, and does not
+  > decode `OpenMarket` logs: a market the state already held is no new market and is not asked of the node again.
 - **`backfill --replay` is a separate run, not an automatic second pass**, and `BackfillConfig` has a `ceiling` the plan's
   struct lacks (an empty log needs one).
 - **`fill_snapshots` does not end at the first reducer error any more**: it records the stop, goes on to the other ranges and
@@ -364,8 +368,17 @@ Deferred minors:
 
 - The replay does not stop on a tracked log that does not decode, as the live loop does (an old-version log in a replayed
   range would be applied as ignored); only reducer errors and unconfirmed grids stop it.
+
+  > **Note, 2026-12-02: the replay stops on all four causes the live run stops on.** A reducer error, an undecodable
+  > log of a contract of ours, an upgrade to an implementation `versions.toml` does not list, and a market grid the node
+  > does not store; the log and the upgrade are read from a block by `block_causes::of_block`, which the live run calls too.
 - Each list of the log reads every sealed segment's head; at 19,000 segments (the older range) and one list per segment
   written, that cost is not measured.
+
+  > **Note, 2026-11-29: measured, and gone after a standing run's first list.** A standing run keeps its listing and
+  > refreshes it (`Reader::refresh_lenient`), so it reads the head of no segment it has listed. On 19,000 one-block
+  > segments a list took 345 ms before and 19 ms after (median of three runs of 10 s each, passes timed between two calls
+  > of the fetch). The first list of a process, and so a `--once` run's, still opens the log whole (340 to 390 ms).
 - `FillReport.blocks_replayed` counts the block whose reducer error stopped a range.
 - A checked fill that stopped is not retried on its own: `coverage.json` holds the stop until it is removed by hand.
 - The fetch has no throttle against the archive node beyond `--concurrency` (section 9, the catch-up).

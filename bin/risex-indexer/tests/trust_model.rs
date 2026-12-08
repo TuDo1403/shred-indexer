@@ -3,14 +3,14 @@
 //!
 //! # What is real, what stands in
 //!
-//! Real: the `Orderer` (fed shreds, gaps and sealed blocks, with the faults of `risex-order/tests/model.rs`)
+//! Real: the `Orderer` (fed shreds, gaps and sealed blocks, with the faults of `rise-order/tests/model.rs`)
 //! and `Trust`, the value the monitor keeps of what its consumer may believe. The pending side's handling of
 //! each `Ordered` item is `pending.rs`'s `on_item` for the calls that reach `Trust`: a transaction that fails
 //! (`note_tx` with errors), a seal (`sealed_through` with the sealed side's `cleared`, then `condemned` when
 //! the sealed side went on past a cause), a rollback (a copy asked of the sealed side, then `rolled_back`),
 //! and the end of the run on a stop (`rolled_back(false)` when the copy never came, then `stopped`).
 //!
-//! Stands in for `sealed.rs` (`SealedSide::on_block`, `Progress`, `copy_for_pending`): a counter of the
+//! Stands in for `sealed.rs` (`SealedSide::on_block`, `Progress`, `Dapp::copy_for`): a counter of the
 //! blocks handed over (`sent`), a counter of those applied (`passed`), and the three facts the pending side
 //! reads: `cleared` (the last block whose checks passed; it stands still once a cause was passed over),
 //! `condemned` (the first cause the run went on past), `stopped` (the cause the run ended on). A block of
@@ -21,7 +21,7 @@
 //! Left out: the reducer and its state (a pending transaction fails only when the model says it does, independently of the chain's cause: it stands for a pending state that differs from the sealed
 //! one, and a cause only the sealed side checks); storage reads, files and snapshots; the channel's capacity (the hand-over never waits) and the
 //! hurry; a stop that could not be recorded; more than one shard; time. The `MAX_AHEAD` window is not
-//! reached (see `risex-order/tests/model.rs`).
+//! reached (see `rise-order/tests/model.rs`).
 #![allow(
     clippy::unwrap_used,
     clippy::missing_const_for_fn,
@@ -36,13 +36,13 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_monitor::trust::{Told, Trust};
-use risex_order::{Ordered, Orderer};
-use risex_source::{
+use rise_engine::trust::{Told, Trust};
+use rise_order::{Ordered, Orderer};
+use rise_plugin::At;
+use rise_source::{
     Block, TxLogs,
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };
-use risex_views::At;
 use stateright::{Checker, Model, Property};
 
 /// The snapshot's block is `START - 1`.
@@ -60,8 +60,6 @@ fn shred_of(number: u64, idx: u32, seed: u8, changed: bool) -> Shred {
         transactions: vec![ShredTx {
             transaction: Tx {
                 from: None,
-                to: None,
-                input: Bytes::new(),
                 hash: B256::repeat_byte(seed),
             },
             receipt: Receipt {
@@ -77,7 +75,8 @@ fn shred_of(number: u64, idx: u32, seed: u8, changed: bool) -> Shred {
                 }],
             },
         }],
-        state_changes: Default::default(),
+        starting_tx_index: None,
+        starting_log_index: None,
     }
 }
 

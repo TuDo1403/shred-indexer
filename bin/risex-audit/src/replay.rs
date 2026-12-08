@@ -8,20 +8,18 @@
 //! oracle are compared with a second import, and the projection, the marks and a sample of accounts'
 //! margin numbers with the contract's own views.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use alloy::eips::BlockId;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use alloy::{primitives::U256, providers::RootProvider, sol};
-use eyre::WrapErr;
+use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use risex_config::load_tokens;
-use risex_reducer::write_jsonl;
-use risex_source::{BlockSource, FileSource};
+use rise_source::{BlockSource, FileSource};
+use risex_dapp::write_jsonl;
 use risex_state::{
     book::Book,
     gaps::{GapBook, Gaps},
+    reduce::Inexact,
 };
 use serde_json::json;
 
@@ -30,12 +28,16 @@ use crate::{
     collect::class_of,
     ctx::{ChainArgs, VerifyCtx},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
-    import::{
-        ImportCtx, RpcStorage, import_addresses, import_book, import_gaps, import_oracle,
-        oracle_market_count,
+    verify::{
+        BookEvent, Carried, ReasonCounts, count_reasons, fetch_states, names_settled_state,
+        verify_tx,
     },
-    verify::{Carried, fetch_states, names_settled_state, verify_tx},
 };
+use risex_import::{
+    book::{book_headers, import_books},
+    import::{ImportCtx, RpcStorage, import_gaps, import_oracle, oracle_market_count, user_count},
+};
+use risex_layout::fields::Slots;
 
 mod margin;
 mod projection;
@@ -107,10 +109,10 @@ pub struct ReplayArgs {
     /// Directory of recorded blocks, `<number>.json`.
     #[arg(long)]
     pub dir: PathBuf,
-    /// First block of the window.
+    /// First block of the window: at least 1 (the start state is read at the block before it) and at most `--to`.
     #[arg(long)]
     pub from: u64,
-    /// Last block of the window.
+    /// Last block of the window; at least `--from`.
     #[arg(long)]
     pub to: u64,
     /// Markets whose books are mirrored. The others are reduced without a book.
@@ -127,38 +129,64 @@ pub struct ReplayArgs {
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
+    // The start state is read at the block before the window.
+    if args.from == 0 {
+        bail!("--from must be at least 1: the window starts from the state at the block before it");
+    }
+    if args.from > args.to {
+        bail!("--from {} is after --to {}", args.from, args.to);
+    }
     let (emitters, roots, layout) = args.chain.load()?;
-    let tokens = load_tokens(&args.chain.config)?;
+    let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
-    let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;
-    let import_ctx = ImportCtx {
+    let account_registry = c.account_registry;
+    let import_ctx = ImportCtx::new(&roots, &layout, &c);
+    let slots = Slots {
         roots: &roots,
         layout: &layout,
-        orders_manager,
-        perps_manager,
-        account_registry,
+        perps_manager: c.perps_manager,
+        collateral_manager: c.collateral_manager,
     };
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    crate::ctx::make_dir(&args.out)?;
+    // The recorded window is read before the imports, which take minutes: a block missing from `--dir` costs
+    // nothing then.
+    let mut source = FileSource::new(&args.dir);
+    let (mut txs, mut end_timestamp) = (Vec::new(), 0);
+    for number in args.from..=args.to {
+        let block = source
+            .block(number)
+            .await
+            .wrap_err("reading a recorded block")?;
+        end_timestamp = block.timestamp;
+        txs.extend(
+            block
+                .txs
+                .into_iter()
+                .map(|tx| (number, block.timestamp, tx)),
+        );
+    }
     let import = |block: u64| {
-        let mut storage = RpcStorage::new(args.chain.rpc.clone(), block);
-        args.markets
-            .iter()
-            .map(|market| Ok((*market, import_book(&mut storage, &import_ctx, *market)?)))
+        let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(block));
+        let users = user_count(&mut storage, &import_ctx)?;
+        let headers = book_headers(&mut storage, &import_ctx, &args.markets)?;
+        import_books(&mut storage, &import_ctx, users, &headers)?
+            .into_iter()
+            .map(|(market, book)| Ok((market, book?)))
             .collect::<eyre::Result<BTreeMap<u16, Book>>>()
     };
     let import_gaps_of = |storage: &mut RpcStorage| {
+        let users = user_count(storage, &import_ctx)?;
         args.markets
             .iter()
-            .map(|market| Ok((*market, import_gaps(storage, &import_ctx, *market)?)))
+            .map(|market| Ok((*market, import_gaps(storage, &slots, *market, users)?)))
             .collect::<eyre::Result<BTreeMap<u16, Vec<(u32, Gaps)>>>>()
     };
 
     // The start state: books and gaps of the listed markets, the oracle of every market.
     let start = args.from - 1;
-    let mut storage = RpcStorage::new(args.chain.rpc.clone(), start);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(start));
     let oracle_markets = oracle_market_count(&mut storage, &import_ctx, c.oracle)?;
     let mut carried = Carried {
         books: import(start)?,
@@ -193,31 +221,16 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         projections.extend(rows.await?);
     }
 
-    let mut source = FileSource::new(&args.dir);
-    let (mut txs, mut end_timestamp) = (Vec::new(), 0);
-    for number in args.from..=args.to {
-        let block = source
-            .block(number)
-            .await
-            .wrap_err("reading a recorded block")?;
-        end_timestamp = block.timestamp;
-        txs.extend(
-            block
-                .txs
-                .into_iter()
-                .map(|tx| (number, block.timestamp, tx)),
-        );
-    }
-
     let (mut verdicts, mut failures, mut mark_errors) = (Vec::new(), Vec::new(), Vec::new());
     // Events of each kind applied to a book that held, and events a dropped book never saw.
-    let (mut applied, mut missed) = ([0u64; 6], [0u64; 6]);
+    let (mut applied, mut missed) = ([0u64; BookEvent::COUNT], [0u64; BookEvent::COUNT]);
     let (mut traced, mut sliced) = (0u32, Vec::new());
     let (mut compared, mut changed, mut mismatching, mut errors) = (0u64, 0u64, 0u32, 0u32);
     let (mut checkpoints, mut gap_writes, mut gap_writes_inexact) = (0u64, 0u64, 0u64);
     let (mut checkpoints_ignored, mut gap_writes_compared) = (0u64, 0u64);
     let (mut gap_writes_inexact_listed, mut credited_chunks, mut pinned) = (0u64, 0u64, 0u32);
-    let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
+    let mut inexact = ReasonCounts::new();
+    let mut left_isolated_maker_credit = 0u64;
     // `buffered` keeps the transactions in block order: the carried state depends on it.
     let mut fetched = stream::iter(&txs)
         .map(|(number, timestamp, tx)| {
@@ -228,7 +241,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
                 let rests = || {
                     book_events(tx, ctx, markets)
                         .values()
-                        .any(|kinds| kinds[2] > 0)
+                        .any(|kinds| kinds[BookEvent::Rest as usize] > 0)
                 };
                 let states = if names_settled_state(&tx.logs, ctx) || rests() {
                     Some(retry(|| fetch_states(provider, tx.tx_hash)).await?)
@@ -296,22 +309,20 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         gap_writes_inexact += u64::from(verdict.gap_writes_inexact);
         credited_chunks += u64::from(verdict.credited_chunks);
         pinned += u32::from(reads_oracle_after_stork(tx, &c));
-        // `RestingGap market 12 user 0x…`: the ones in a listed market had a book to compute from.
+        // The resting gaps in a listed market had a book to compute from.
         gap_writes_inexact_listed += verdict
             .inexact
             .iter()
-            .filter_map(|why| why.strip_prefix("RestingGap market "))
-            .filter_map(|rest| rest.split(' ').next()?.parse::<u16>().ok())
-            .filter(|market| args.markets.contains(market))
+            .filter(|at| at.why == Inexact::RestingGap && args.markets.contains(&at.market))
             .count() as u64;
-        let reasons: BTreeSet<&str> = verdict
-            .inexact
-            .iter()
-            .filter_map(|why| why.split(' ').next())
-            .collect();
-        for reason in reasons {
-            *inexact.entry(reason.to_owned()).or_default() += 1;
-        }
+        // `count_reasons` counts this reason too; this counter is its own, so that the summary line reads no key.
+        left_isolated_maker_credit += u64::from(
+            verdict
+                .inexact
+                .iter()
+                .any(|at| at.why == Inexact::IsolatedMakerCredit),
+        );
+        count_reasons(&mut inexact, &verdict);
         sliced.extend(verdict.sliced.iter().map(|s| format!("{} {s}", tx.tx_hash)));
         if seeded || verdict.error.is_some() || !verdict.mark_errors.is_empty() {
             verdicts.push(verdict);
@@ -351,7 +362,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     write_jsonl(&args.out.join("projection.jsonl"), &projections)?;
 
     // The end state of the gaps and the oracle, against a second import.
-    let mut storage = RpcStorage::new(args.chain.rpc.clone(), args.to);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(args.to));
     let stored_gaps = import_gaps_of(&mut storage)?;
     let gap_diffs: Vec<GapDiff> = stored_gaps
         .iter()
@@ -423,10 +434,16 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         args.markets.len(),
         failures.len()
     );
+    let count = |kind: BookEvent| applied[kind as usize];
     println!(
         "book events applied: takes {} chunk checkpoints {} rests {} cancels {} reduce-only {} settlement calls {}; \
          missed by a dropped book: {missed:?}",
-        applied[0], applied[1], applied[2], applied[3], applied[4], applied[5]
+        count(BookEvent::TakeLevel),
+        count(BookEvent::MakerChunk),
+        count(BookEvent::Rest),
+        count(BookEvent::Cancel),
+        count(BookEvent::ReduceOnly),
+        count(BookEvent::Settlement)
     );
     println!(
         "book fields differing at block {}: {} (levels {} orders {} in storage)",
@@ -480,8 +497,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         gap_diffs.len()
     );
     println!(
-        "Isolated maker chunks settled with a known gap {credited_chunks}; transactions left IsolatedMakerCredit {}",
-        inexact.get("IsolatedMakerCredit").copied().unwrap_or(0)
+        "Isolated maker chunks settled with a known gap {credited_chunks}; transactions left {} {left_isolated_maker_credit}",
+        Inexact::IsolatedMakerCredit.name()
     );
     let compared_margin = || margin.iter().filter(|row| row.skipped.is_none());
     println!(
@@ -503,6 +520,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         book_diffs: diffs.len() as u64,
         gap_diffs: gap_diffs.len() as u64,
         oracle_diffs: oracle_diffs.len() as u64,
+        mark_differing: rows::marks_differing(&marks),
+        margin_compared: compared_margin().count() as u64,
         margin_differing: compared_margin().map(|row| row.differing).sum::<usize>() as u64,
         projection_differing: projections
             .iter()

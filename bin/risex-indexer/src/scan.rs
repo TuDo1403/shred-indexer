@@ -1,21 +1,22 @@
 //! Decode coverage over a range of blocks.
 //!
-//! Every log lands in exactly one of three buckets: decoded, undecodable although its emitter is one of
-//! ours, or emitted by a contract we do not track. Only the second is a failure: it means a tracked
-//! contract emits something the embedded ABI does not describe, which is how a contract upgrade shows up.
+//! Every log lands in one of three buckets (decoded, undecodable although its emitter is one of ours, or emitted
+//! by a contract we do not track) or, if it is an undecodable log of a collateral token, in none. Only the second is
+//! a failure: it means a contract of ours emits something the embedded ABI does not describe, which is how a
+//! contract upgrade shows up.
 
 use std::{collections::BTreeMap, fmt, path::PathBuf, process::ExitCode, time::Instant};
 
 use alloy::primitives::{Address, B256};
 use clap::Args;
 use eyre::{WrapErr, bail};
+use rise_source::{Block, BlockSource, FileSource, RpcSource, SourceError, write_envelope};
 use risex_abi::{decode, event_name};
 use risex_config::Emitters;
-use risex_source::{Block, BlockSource, FileSource, RpcSource, SourceError, write_envelope};
 use tracing::info;
 use url::Url;
 
-/// A log from a tracked contract that did not decode.
+/// A log from a contract of ours that did not decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Undecodable {
     /// Block of the log.
@@ -35,14 +36,14 @@ pub struct Undecodable {
 pub struct Report {
     /// Decoded logs by (emitter name, event name).
     pub decoded: BTreeMap<(String, &'static str), u64>,
-    /// Logs from tracked contracts that failed to decode.
+    /// Logs from contracts of ours that failed to decode.
     pub undecodable: Vec<Undecodable>,
     /// Logs from untracked contracts by (address, topic0).
     pub unconfigured: BTreeMap<(Address, Option<B256>), u64>,
 }
 
 impl Report {
-    /// True when every log from a tracked contract decoded.
+    /// True when every log from a contract of ours decoded.
     pub const fn ok(&self) -> bool {
         self.undecodable.is_empty()
     }
@@ -69,6 +70,8 @@ pub fn scan_block(block: &Block, emitters: &Emitters, report: &mut Report) {
                         .entry((emitter.to_owned(), name))
                         .or_default() += 1;
                 }
+                // A token emits events the reducer has no use for; only its transfers matter.
+                Err(_) if emitters.ours(&log.address).is_none() => {}
                 Err(e) => report.undecodable.push(Undecodable {
                     block: block.number,
                     tx_index: tx.tx_index,
@@ -147,7 +150,7 @@ impl Source {
     async fn block(
         &mut self,
         number: u64,
-    ) -> eyre::Result<Result<risex_source::Block, SourceError>> {
+    ) -> eyre::Result<Result<rise_source::Block, SourceError>> {
         match self {
             Self::File(source) => Ok(source.block(number).await),
             Self::Rpc {
@@ -174,7 +177,9 @@ impl Source {
     }
 }
 
-/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets.
+/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets. Exits 1 when a log
+/// of a contract of ours did not decode, or when the source ran out before `--to`: the coverage is then printed, of a
+/// shorter range.
 pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     if args.from > args.to {
         bail!("--from {} is after --to {}", args.from, args.to);
@@ -198,12 +203,15 @@ pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     let mut report = Report::default();
     let started = Instant::now();
     let mut scanned = 0u64;
+    let mut ran_out = false;
     for number in args.from..=args.to {
         match source.block(number).await? {
             Ok(block) => scan_block(&block, &emitters, &mut report),
-            // The range runs past what the source has. Report what was scanned instead of failing empty-handed.
+            // The range runs past what the source has. Report what was scanned instead of failing empty-handed,
+            // and exit 1: the coverage printed is not that of the range asked for.
             Err(SourceError::NotYetAvailable(_)) => {
                 eprintln!("block {number} is not available; stopping after {scanned} blocks");
+                ran_out = true;
                 break;
             }
             Err(e) => return Err(e).wrap_err_with(|| format!("block {number}")),
@@ -222,7 +230,7 @@ pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
 
     println!("blocks {scanned} (chain {})", emitters.chain_id());
     print!("{report}");
-    Ok(if report.ok() {
+    Ok(if report.ok() && !ran_out {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

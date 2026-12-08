@@ -7,7 +7,7 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: {{ .Values.name }}
-    owner: {{ .Values.owner | default "nobody" }}
+    owner: {{ include "owner" . }}
 spec:
   clusterIP: None
   # Not ready is a state this service has on purpose (importing, parked): Prometheus must scrape it then, and the
@@ -16,9 +16,17 @@ spec:
   selector:
     app: {{ .Values.name }}
   ports:
-  {{- range .Values.services.multiPort }}
-  - name: {{ .portName }}
-    port: {{ .port }}
-    targetPort: {{ .internalPortName }}
-    protocol: {{ .protocol | default "TCP" }}
+  - name: {{ include "metrics_port_name" . }}
+    port: {{ include "metrics_port" . }}
+    targetPort: {{ include "metrics_port_name" . }}
+    protocol: TCP
+  - name: {{ include "api_port_name" . }}
+    port: {{ include "api_port" . }}
+    targetPort: {{ include "api_port_name" . }}
+    protocol: TCP
+  {{- if .Values.indexSidecar.enabled }}
+  # The `index` container's metrics.
+  - name: {{ include "index_metrics_port_name" . }}
+    port: {{ include "index_metrics_port" . }}
+    targetPort: {{ include "index_metrics_port_name" . }}
   {{- end }}

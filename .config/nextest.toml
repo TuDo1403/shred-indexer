@@ -1,0 +1,47 @@
+# A test that waits for ever ends no run and gives no result, so every test has a limit: nextest reports a test
+# slow after 60 s and ends it, as a failure, after five periods (300 s). The limit is sized from the CI runner, which
+# is several times slower than a laptop (the whole suite took 14 to 26 minutes of the `Tests` step on CI against
+# under 3 minutes here): the tests that come near it there have their own below, each with the runs it is read from.
+# The runs are the last five of ci.yml before this file: 45583166360, 45579765493, 45544915368, 45542723214 and
+# 45423622385 (`gh run view <id> --log`); seconds on CI, in that order, a dash where the test did not exist.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# After a test ends nextest waits this long for its output pipes to close, and reports "leaky" if they do not (the test
+# still passes). The default is 100 ms. Under load the flag came about once a run, on a different test each time and
+# also on `risex-audit index::history` tests that are pure functions. By reading, no test in `risex-audit` holds a
+# thread, process, pipe or lock past its end (the only children are `Command::output()`, which waits). 8 runs of
+# `-p risex-audit` at a load of 18: one flag at 100 ms (`a_state_with_no_account_has_no_user_to_draw`), none at 1 s.
+# The cause is not established: a slow teardown fits, and so does a pipe inherited through a concurrent fork, which a
+# longer wait only narrows. The cost: a test that leaves a child alive for under 1 s now goes unflagged. A clean test
+# pays nothing for the longer wait.
+leak-timeout = "1s"
+
+# 856, 1,083, 1,044, 648 and -: the slowest test of the suite, about 1.7 times under 1,800 s.
+[[profile.default.overrides]]
+filter = 'package(risex-index) & binary(history) & test(=stored_view_equals_replayed_view)'
+slow-timeout = { period = "60s", terminate-after = 30 }
+
+# 202, 243, 244, 150 and -: under 300 s, but with 1.2 times of room; 600 s is 2.5 times the slowest.
+[[profile.default.overrides]]
+filter = 'package(risex-index) & binary(history) & test(=a_build_in_two_parts_stores_the_same_changes)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# 129, 165, 163, 91 and 171 (run 45423622385 included): 1.75 times of room; 600 s is 3.5 times the slowest.
+[[profile.default.overrides]]
+filter = 'package(risex-indexer) & binary(monitor_batch) & test(=a_batch_of_one_publishes_every_transaction)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The proofs that are ignored (`--run-ignored`, or `cargo test -- --ignored`, which this file does not bound) and
+# take minutes: `monitor_log` 356 s with one shard and the wake off, `feed_log` 444 s (task-17b-report.md, proofs 3b
+# and 4b), `monitor_replay`, `monitor_batch` and `monitor_property` 386 s together (3c), `feed_two_process` "and minutes".
+# The 20,000-case and larger-bound proofs are release builds of the same kind. 1,800 s is 4 times the slowest read.
+# An ignored proof that needs a log or a network and takes less than 300 s has no entry: it ends there if it hangs.
+[[profile.default.overrides]]
+filter = '''
+(package(risex-indexer) & (binary(monitor_log) | binary(feed_log) | binary(feed_join_log) | binary(feed_two_process) | binary(monitor_touched) | test(=the_larger_bounds_of_two_blocks_of_two_shreds_and_three_blocks_of_one)))
+| (package(risex-risk) & (test(=the_units_equal_the_full_pass_after_every_transaction) | test(=the_units_equal_the_full_pass_after_every_transaction_with_thresholds) | test(=at_every_flush_of_the_whole_fixture_the_shard_equals_the_full_pass) | test(=the_monitor_equals_the_full_pass_on_20000_random_histories)))
+| (package(rise-order) & test(=every_interleaving_of_three_blocks_of_two_shreds_holds))
+| (package(risex-state) & test(=the_lazy_book_equals_an_eager_reference_on_20000_random_sequences))
+'''
+slow-timeout = { period = "60s", terminate-after = 30 }

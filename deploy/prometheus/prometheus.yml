@@ -2,10 +2,23 @@ global:
   scrape_interval: 5s
   evaluation_interval: 15s
 
+# Relative to this file, so the path is written once: compose mounts this directory, and wherever it is mounted the rules
+# are beside the config. A path that names no file loads no rule and says nothing (a glob that matches nothing is not an
+# error), so scripts/check-alerts.sh runs `promtool check config` on this file, which refuses it.
 rule_files:
-  - /etc/prometheus/alerts.yml
+  - alerts.yml
 
 scrape_configs:
+  # One job for both processes: `indexer` is `shred-indexer serve`, `index` the account index builder beside it (only
+  # its shred_indexer_index_* metrics). IndexerDown covers both, and IndexFailing and IndexStalled read the
+  # shred_indexer_index_* of the one that builds (the other publishes none). IndexStalled reads two targets under this
+  # one job: the shred_indexer_index_* of `index:9091` and the indexer's shred_indexer_log_segments_sealed_total,
+  # matched by `job` (`on(job)`), so the two stay in one job: with `index:9091` in a job of its own the rule never
+  # matches, and never fires, with no error. The `index:9091` target goes with the `index` service, which compose starts
+  # whatever INDEX__ENABLED says: with INDEX__ENABLED=true remove it, as the INDEX__ENABLED row of docs/operations.md
+  # section 2 says, or IndexerDown fires for it and does not resolve.
+  # IndexerDown (alerts.yml) matches `job="shred-indexer"`, this name, and so does the helm chart's `name`: rename them
+  # together, or that rule never fires. The matcher stays, since a cluster's Prometheus scrapes every job.
   - job_name: shred-indexer
     static_configs:
-      - targets: ["indexer:9090"]
+      - targets: ["indexer:9090", "index:9091"]

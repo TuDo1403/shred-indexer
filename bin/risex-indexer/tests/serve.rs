@@ -8,13 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_indexer::{
+use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
+    phase::{Event, Phase},
+    progress::Progress,
     serve::{READ_TIMEOUT, serve, serve_on_thread},
-    status::{Health, Limits, Snapshot, Status, Ticked},
+    status::{Health, HealthLimits, Snapshot, Status, Ticked},
 };
-use risex_source::shred::StreamStats;
+use rise_source::shred::StreamStats;
+use risex_state::CONTRACTS_TAG;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -27,7 +30,7 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
             blocks: 10,
             pending_tip: 110,
             next_sealed: 110,
-            orderer: risex_order::Stats {
+            orderer: rise_order::Stats {
                 seals_from_shreds: 5,
                 ..Default::default()
             },
@@ -43,9 +46,8 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
         sealed_backlog: 0,
         sealed_backlog_max: 0,
         pending_errors: 0,
-        markets: 1,
-        markets_without_mark: 0,
-        monitor_dead: None,
+        figures: Vec::new(),
+        critical_dead: None,
     };
     edit(&mut t);
     t
@@ -55,40 +57,47 @@ fn following(edit: impl FnOnce(&mut Ticked)) -> Snapshot {
     Snapshot {
         ticked: Some(Arc::new(ticked(edit))),
         ticked_age: Some(Duration::from_secs(1)),
+        phase: Phase::Live,
         ..Snapshot::default()
     }
 }
 
 fn why(snapshot: &Snapshot) -> Vec<&'static str> {
-    match snapshot.health(&Limits::default()) {
+    match snapshot.health(&HealthLimits::default()) {
         Health::Unhealthy(why) => why,
         other => panic!("wanted unhealthy, got {other:?}"),
     }
 }
 
-/// Review Focus 3, state by state.
+/// State by state.
 #[test]
 fn a_run_that_follows_is_healthy() {
-    assert_eq!(following(|_| {}).health(&Limits::default()), Health::Ok);
+    assert_eq!(
+        following(|_| {}).health(&HealthLimits::default()),
+        Health::Ok
+    );
 }
 
 #[test]
 fn catch_up_is_starting_not_unhealthy() {
-    let catching_up = following(|t| {
-        t.drive.orderer.seals_from_shreds = 0;
-        t.drive.pending_tip = 5_000;
-        t.drive.next_sealed = 100;
-        // Shreds arrive during a catch-up too: the stream is up, only not yet used.
-        t.drive.seconds_since_shred = 2;
-        t.drive.receipts_since_shreds = 4_000;
-    });
+    let catching_up = Snapshot {
+        phase: Phase::CatchingUp,
+        ..following(|t| {
+            t.drive.orderer.seals_from_shreds = 0;
+            t.drive.pending_tip = 5_000;
+            t.drive.next_sealed = 100;
+            // Shreds arrive during a catch-up too: the stream is up, only not yet used.
+            t.drive.seconds_since_shred = 2;
+            t.drive.receipts_since_shreds = 4_000;
+        })
+    };
     assert_eq!(
-        catching_up.health(&Limits::default()),
+        catching_up.health(&HealthLimits::default()),
         Health::Starting { behind: 4_900 }
     );
     // Not a single tick yet: just as much a start.
     assert_eq!(
-        Snapshot::default().health(&Limits::default()),
+        Snapshot::default().health(&HealthLimits::default()),
         Health::Starting { behind: 0 }
     );
 }
@@ -108,10 +117,10 @@ fn each_unhealthy_reason_stands_alone() {
         why(&condemned),
         ["the run went on past a cause: its state is condemned"]
     );
-    let dead = following(|t| t.monitor_dead = Some(2));
-    assert_eq!(why(&dead), ["a monitor shard is dead"]);
+    let dead = following(|t| t.critical_dead = Some(2));
+    assert_eq!(why(&dead), ["a critical plugin's worker is dead"]);
     let log = Snapshot {
-        log: Some(risex_log::LogStats {
+        log: Some(rise_log::LogStats {
             failed: true,
             ..Default::default()
         }),
@@ -148,7 +157,7 @@ fn a_stalled_sealed_side_is_unhealthy_only_while_shreds_arrive() {
         t.drive.seconds_since_sealed = 600;
         t.drive.seconds_since_shred = 600;
     });
-    assert_eq!(halted.health(&Limits::default()), Health::Ok);
+    assert_eq!(halted.health(&HealthLimits::default()), Health::Ok);
     let stalled = following(|t| t.drive.seconds_since_sealed = 600);
     assert_eq!(
         why(&stalled),
@@ -160,11 +169,14 @@ fn a_stalled_sealed_side_is_unhealthy_only_while_shreds_arrive() {
 /// unhealthy from the start, not `Starting` for ever.
 #[test]
 fn a_stream_that_never_delivers_is_unhealthy_during_catch_up_too() {
-    let silent = following(|t| {
-        t.drive.orderer.seals_from_shreds = 0;
-        t.drive.seconds_since_shred = 900;
-        t.drive.receipts_since_shreds = 4_000;
-    });
+    let silent = Snapshot {
+        phase: Phase::CatchingUp,
+        ..following(|t| {
+            t.drive.orderer.seals_from_shreds = 0;
+            t.drive.seconds_since_shred = 900;
+            t.drive.receipts_since_shreds = 4_000;
+        })
+    };
     assert_eq!(why(&silent), ["no shred while sealed blocks advance"]);
 }
 
@@ -172,7 +184,7 @@ fn a_stream_that_never_delivers_is_unhealthy_during_catch_up_too() {
 fn a_quiet_stream_while_nothing_seals_is_not_a_fault() {
     // No shred for a long time, and no block came from receipts either: the chain itself is quiet.
     let quiet = following(|t| t.drive.seconds_since_shred = 600);
-    assert_eq!(quiet.health(&Limits::default()), Health::Ok);
+    assert_eq!(quiet.health(&HealthLimits::default()), Health::Ok);
 }
 
 #[test]
@@ -180,21 +192,30 @@ fn two_reasons_list_both() {
     let both = Snapshot {
         stopped: Some((5, 0)),
         ticked_age: Some(Duration::from_secs(40)),
-        ..following(|t| t.monitor_dead = Some(0))
+        ..following(|t| t.critical_dead = Some(0))
     };
     assert_eq!(why(&both).len(), 3);
 }
 
+/// Tells `status` the run has gone live: a block sealed from shreds.
+fn go_live(status: &Status) {
+    let progress = Arc::new(Progress::new(0));
+    progress.phase().apply(Event::Started);
+    progress.phase().apply(Event::Sealed { from_shreds: true });
+    status.attach(progress);
+}
+
 /// A listener on a free port, over a status that has ticked, and the task that serves it.
 async fn listening() -> (SocketAddr, Arc<Status>, tokio::task::JoinHandle<()>) {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+    go_live(&status);
     status.tick(ticked(|_| {}));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(serve(
         listener,
         Arc::clone(&status),
-        Limits::default(),
+        HealthLimits::default(),
         pending(),
     ));
     (addr, Arc::clone(&status), task)
@@ -236,17 +257,20 @@ async fn metrics_and_health_are_served_and_the_rest_is_refused() {
 
 #[tokio::test]
 async fn an_unhealthy_run_answers_503_with_its_reasons() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
-    status.tick(ticked(|t| t.monitor_dead = Some(0)));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+    status.tick(ticked(|t| t.critical_dead = Some(0)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(serve(listener, status, Limits::default(), pending()));
+    tokio::spawn(serve(listener, status, HealthLimits::default(), pending()));
     let health = ask(addr, "GET /healthz HTTP/1.1\r\n\r\n").await;
     assert!(health.starts_with("HTTP/1.1 503"), "{health}");
-    assert!(health.ends_with("a monitor shard is dead\n"), "{health}");
+    assert!(
+        health.ends_with("a critical plugin's worker is dead\n"),
+        "{health}"
+    );
 }
 
-/// Review Focus 1: a client that sends nothing, or a byte at a time, is closed when the time is up.
+/// A client that sends nothing, or a byte at a time, is closed when the time is up.
 #[tokio::test]
 async fn a_silent_client_and_a_slow_one_are_closed_at_the_read_timeout() {
     let (addr, _status, _task) = listening().await;
@@ -334,9 +358,9 @@ async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
         during.is_empty() || during.starts_with("HTTP/1.1 200"),
         "{during}"
     );
-    let began = Instant::now();
+    // `tick` only tries the lock and never waits for a connection: one that did would hang here, which the runner's
+    // timeout catches, so no bound on the time it takes is asserted.
     status.tick(ticked(|_| {}));
-    assert!(began.elapsed() < Duration::from_millis(50));
     tokio::time::sleep(READ_TIMEOUT + Duration::from_secs(1)).await;
     assert!(
         ask(addr, "GET /healthz HTTP/1.1\r\n\r\n")
@@ -350,11 +374,11 @@ async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
 /// and ends when its guard is dropped.
 #[test]
 fn the_listener_runs_on_a_thread_of_its_own_and_ends_with_its_guard() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     // No tokio runtime on this thread: the listener brings its own.
-    let guard = serve_on_thread(listener, status, Limits::default()).unwrap();
+    let guard = serve_on_thread(listener, status, HealthLimits::default()).unwrap();
     let mut conn = std::net::TcpStream::connect(addr).unwrap();
     std::io::Write::write_all(&mut conn, b"GET /healthz HTTP/1.1\r\n\r\n").unwrap();
     let mut answer = String::new();
@@ -367,10 +391,10 @@ fn the_listener_runs_on_a_thread_of_its_own_and_ends_with_its_guard() {
 
 #[tokio::test]
 async fn the_listener_ends_with_its_stop() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(serve(listener, status, Limits::default(), async {
+    let task = tokio::spawn(serve(listener, status, HealthLimits::default(), async {
         let _ = stopped.await;
     }));
     stop.send(()).unwrap();

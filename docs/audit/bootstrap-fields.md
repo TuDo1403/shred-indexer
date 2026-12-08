@@ -27,10 +27,10 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Key | How to enumerate |
 |---|---|
 | User ids | `AccountRegistry.s_currentUserId` is the last id assigned; ids run from 1 |
-| Market ids | Count of `OpenMarket` events, or probe `PerpsMarket.marketById[id]` until empty |
+| Market ids | `PerpsMarket.marketCount` of the perps manager; ids run from 1 to it |
 | A user's active markets | `Portfolio.portfolioByUserId[user].crossMarkets` and `.isolatedMarkets` bitmaps |
 | A user's open orders in a market | `BOOK.orderById.openOrdersByUserId[user]` `buyBitmap` / `sellBitmap`: 128 slots per side; the order id is side + user + slot |
-| Levels of a book | The tick of every order found through the row above, then that level's `orderIds[]`. Not the level bitmaps `BOOK.queue.sideLevel[·][·]`: a level with no open depth has its bit cleared while it still holds matched orders and pending segments. A level with pending segments and no live order would be found only through `BOOK.queue.dirtyHeadHeap`; the importer checks for one by comparing its count of levels with pending segments with `BOOK.queue.dirtyLevelCount` (equal on markets 1, 2 and 16 at blocks 26,708,333 and 26,708,573) |
+| Levels of a book | The tick of every order found through the row above, then that level's `orderIds[]`. Not the level bitmaps `BOOK.queue.sideLevel[·][·]`: a level with no open depth has its bit cleared while it still holds matched orders and pending segments. A level with pending segments and no live order is found through `BOOK.queue.dirtyHeadHeap.keys` (a key is `(matchSeq << 24) \| tick`): the importer reads the level of every key, and checks that `BOOK.queue.dirtyLevelCount`, the heap's length and its count of levels with pending segments are equal (the last two were, on markets 1, 2 and 16 at blocks 26,708,333 and 26,708,573) |
 | Fill segments of a tick | `tickLevel[tick].segmentHead` to `.segmentTail` |
 | Feeds | `PerpsFeedsConfigured` events per market, or `oracles.Perps.markets[marketId]` |
 
@@ -45,6 +45,10 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Resting gaps | `TA.tradingAccountByMarketId[market][user].restingGaps` (1 slot) | `getRestingGaps` |
 | Active markets | `Portfolio.portfolioByUserId[user].crossMarkets` / `.isolatedMarkets` | raw |
 | Collateral balance | `shared.token.Token.balance[token][user]` in the collateral manager | raw |
+| Collateral manager's balance of a token | the token's own `balanceAndBlacklistStates[manager]` (Circle's USDC: mapping at slot 9, config `[token_balances]`), top bit cleared | `balanceOf(manager)` |
+| Whether the manager lists a token as collateral | `shared.token.Token.supportedTokens` in the collateral manager: a Solady address set (root `keccak256(slot ‖ 0x978aab92)`) | `isCollateralToken(token)` |
+| Limit keeper's policy | `collateral.LimitKeeper.policy` in the keeper | `getPolicy()` |
+| Global withdrawal bucket | `collateral.Guard.globalBucket`: `capacity`, `refillPerBlock`, `enabled` in the collateral manager | `getGlobalRateLimitState()` (the bucket as it is now, not as configured) |
 | Market open interest | `PerpsMarket.marketById[market].openInterest` | raw |
 | Market config | `PerpsMarket.marketById[market]` | not sampled; see the audit's "not covered" |
 | Funding accumulator and rate | `CompactFundingRate.marketState[market]` | `getFundingPayments(uint16)` |

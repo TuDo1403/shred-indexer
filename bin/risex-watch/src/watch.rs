@@ -4,16 +4,17 @@
 //!
 //! A balance below zero is not a verdict. A unit with `balance < margin` is liquidatable and one at or below
 //! the closeout threshold is closeout, but neither says the balance is negative, and the shard reports a
-//! change only when the verdict moves. So after each commit the watcher computes the balance of every unit of
-//! the accounts that can have changed, from the shard's own record and rows (`risex_views::verdicts`, the
-//! arithmetic the monitor uses), and reports a unit when it enters or leaves the set of those below zero.
-//! The accounts that can have changed: the ones whose records came with the commit; the ones the shard lists as
-//! not healthy (a healthy unit has `balance >= margin >= 0`, so a mark move that takes an account below zero
-//! makes it unhealthy first or at the same time); and the ones last seen below zero (so that a return above
-//! zero is seen without a record).
+//! change only when the verdict moves. So after each commit the watcher reads the balance of every unit of
+//! the accounts the shard rechecked at it (`Shard::rechecked`, found by the arithmetic the monitor uses), and
+//! reports a unit when it enters or leaves the set of those below zero. Those are the accounts that can have
+//! changed: ones whose records came, ones in a market whose row changed, and every one that is not healthy at
+//! a mark move (a healthy unit has `balance >= margin >= 0`, so an account that goes below zero is unhealthy
+//! first or at the same time, and the shard checks an unhealthy one at every move of its markets), which
+//! includes the ones last seen below zero, so that a return above zero is seen without a record.
 
 use alloy::primitives::{Address, I256, U256};
-use risex_views::{At, Change, Shard, UnitVerdict, Verdict, verdicts};
+use rise_plugin::At;
+use risex_risk::{Change, Shard, UnitVerdict, Verdict, verdicts};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a [`Line`] says.
@@ -90,21 +91,15 @@ impl Line {
 pub struct Watcher {
     /// The units last seen below zero, with their account's address.
     below: BTreeMap<(u32, Option<u16>), Address>,
-    /// Buffers kept between commits.
+    /// Buffer kept between calls.
     units: Vec<UnitVerdict>,
-    users: Vec<u32>,
 }
 
 impl Watcher {
     /// The lines for one commit: first the verdict changes (`changes`, as the shard made them), then the units
-    /// that crossed zero. `records` are the users whose records came with the commit.
-    pub fn commit(
-        &mut self,
-        shard: &Shard,
-        records: &[u32],
-        changes: &[Change],
-        at: At,
-    ) -> Vec<Line> {
+    /// that crossed zero, among the accounts the shard rechecked at this commit with the verdicts it found. The
+    /// shard must keep what it rechecked ([`Shard::keep_rechecked`]), else no unit is seen to cross.
+    pub fn commit(&mut self, shard: &Shard, changes: &[Change], at: At) -> Vec<Line> {
         let mut lines: Vec<Line> = changes
             .iter()
             .map(|change| Line {
@@ -119,30 +114,25 @@ impl Watcher {
                 },
             })
             .collect();
-        let mut users = std::mem::take(&mut self.users);
-        users.clear();
-        users.extend_from_slice(records);
-        users.extend(shard.units().into_iter().map(|(user, _, _)| user));
-        users.extend(self.below.keys().map(|&(user, _)| user));
-        users.sort_unstable();
-        users.dedup();
-        for &user in &users {
-            self.account(shard, user, at, &mut lines);
+        for (user, units) in shard.rechecked() {
+            self.account(shard, user, units, at, &mut lines);
         }
-        self.users = users;
         lines
     }
 
-    /// Compares one account's units below zero now with the set kept.
-    fn account(&mut self, shard: &Shard, user: u32, at: At, lines: &mut Vec<Line>) {
-        self.units.clear();
-        let address = shard.record(user).map(|record| {
-            verdicts(record, shard.table(), &mut self.units);
-            record.address
-        });
+    /// Compares one account's units below zero now, `units`, with the set kept.
+    fn account(
+        &mut self,
+        shard: &Shard,
+        user: u32,
+        units: &[UnitVerdict],
+        at: At,
+        lines: &mut Vec<Line>,
+    ) {
+        let address = shard.record(user).map(|record| record.address);
         let negative =
             |unit: &UnitVerdict| unit.balance.is_some_and(|balance| balance.is_negative());
-        for unit in self.units.iter().filter(|unit| negative(unit)) {
+        for unit in units.iter().filter(|unit| negative(unit)) {
             let key = (user, unit.market);
             if let (None, Some(address)) = (self.below.get(&key), address) {
                 self.below.insert(key, address);
@@ -166,7 +156,7 @@ impl Watcher {
             .filter(|&((_, market), _)| {
                 // A unit whose balance is unknown now (its mark went) is not known to have come back: it
                 // stays in the set. Only a unit known to be at or above zero, or no unit at all, leaves it.
-                self.units
+                units
                     .iter()
                     .find(|unit| unit.market == market)
                     .is_none_or(|unit| unit.balance.is_some_and(|balance| !balance.is_negative()))
@@ -181,8 +171,7 @@ impl Watcher {
                 market,
                 kind: Kind::BelowZero {
                     below: false,
-                    balance: self
-                        .units
+                    balance: units
                         .iter()
                         .find(|unit| unit.market == market)
                         .and_then(|unit| unit.balance),

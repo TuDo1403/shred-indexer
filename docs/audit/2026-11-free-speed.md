@@ -1,6 +1,6 @@
 # Free speed (convergence phase 2), 2026-11-18
 
-Plan: `docs/superpowers/plans/2026-11-18-risex-indexer-30-free-speed.md`. Branch cut from `a162eab`. Every change leaves the output as it was; each is shown on the gate's counters. No test was changed, weakened or deleted (the workspace has 1,006 passing, 1,002 before plus four new ones).
+Plan: `docs/superpowers/plans/2026-11-18-risex-indexer-30-free-speed.md` at `81f3780c`. Branch cut from `a162eab`. Every change leaves the output as it was; each is shown on the gate's counters. No test was changed, weakened or deleted (the workspace has 1,006 passing, 1,002 before plus four new ones).
 
 ## 1. Where `monitor_replay` spent its allocations (Task 0)
 

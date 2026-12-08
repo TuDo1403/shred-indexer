@@ -6,20 +6,28 @@ mod common;
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
-use common::monitor_options;
-use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
+use common::{after_tx, monitor_options, start_monitor, units};
+use rise_engine::host::{Host, HostReport};
+use rise_plugin::At;
+use rise_plugin::{Keys, Plugin, Route};
+use risex_dapp::Risex;
+use risex_indexer::monitor::MonitorOptions;
+use risex_risk::Risk;
+use risex_risk::Unit;
 use risex_state::state::State;
 use risex_testkit::{reference_units, scale_mark};
-use risex_views::{At, Publisher, Update};
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
-fn fixture(blocks: usize) -> (State, Vec<risex_source::Block>) {
-    risex_testkit::replay_fixture(blocks)
+fn fixture(blocks: usize) -> (Risex, Vec<rise_source::Block>) {
+    let (state, blocks) = risex_testkit::replay_fixture(blocks);
+    (Risex::new(state), blocks)
 }
+
+type Monitor = Host<Risex>;
 
 fn options(shards: usize) -> MonitorOptions {
     MonitorOptions {
@@ -30,41 +38,41 @@ fn options(shards: usize) -> MonitorOptions {
 }
 
 /// Applies one block's transactions, publishing each, and the seal.
-fn apply_block(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block) {
-    state.begin_block(block.timestamp);
+fn apply_block(state: &mut Risex, monitor: &mut Monitor, block: &rise_source::Block) {
+    state.state.begin_block(block.timestamp);
     for tx in &block.txs {
-        let report = state.apply_tx(&tx.logs);
-        state.opened_markets();
-        state.take_inexact();
+        let report = state.state.apply_tx(&tx.logs);
+        state.state.opened_markets();
+        state.state.take_inexact();
         let at = At {
             block: block.number,
             tx: tx.tx_index,
         };
-        monitor.after_tx(state, !report.is_clean(), at, Some(Instant::now()));
+        monitor.note_tx(state, tx, !report.is_clean(), at, Some(Instant::now()));
+        monitor.flush(state);
     }
-    monitor.time_moved(
-        state,
-        At {
-            block: block.number,
-            tx: 0,
-        },
-    );
-    monitor.sealed(block.number);
+    let at = At {
+        block: block.number,
+        tx: 0,
+    };
+    monitor.time_moved(state, at, block.timestamp);
+    monitor.sealed(state, block.number);
 }
 
 #[test]
 fn one_four_and_sixteen_shards_give_the_same_units() {
     let (start, blocks) = fixture(17);
     let largest = start
+        .state
         .markets()
         .max_by_key(|(_, market)| market.open_interest)
         .map(|(id, _)| id)
         .unwrap();
-    let mut states: Vec<State> = [1, 4, 16].iter().map(|_| start.clone()).collect();
+    let mut states: Vec<Risex> = [1, 4, 16].iter().map(|_| start.clone()).collect();
     let mut monitors: Vec<Monitor> = [1, 4, 16]
         .iter()
         .zip(&mut states)
-        .map(|(&shards, state)| Monitor::start(&options(shards), state).unwrap())
+        .map(|(&shards, state)| start_monitor(&options(shards), state).unwrap())
         .collect();
     let mut percent = 100;
     let mut seen = std::collections::BTreeSet::new();
@@ -75,8 +83,9 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
         if b % 8 == 7 {
             let target = [90u64, 75, 100][b / 8];
             for (state, monitor) in states.iter_mut().zip(&mut monitors) {
-                scale_mark(state, largest, target, percent);
-                monitor.after_tx(
+                scale_mark(&mut state.state, largest, target, percent);
+                after_tx(
+                    monitor,
                     state,
                     false,
                     At {
@@ -89,12 +98,15 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
             percent = target;
         }
         // Joined at the block boundary: every shard has taken what was sent.
-        let units: Vec<Vec<Unit>> = monitors.iter_mut().map(Monitor::units).collect();
+        let units: Vec<Vec<Unit>> = monitors.iter_mut().map(units).collect();
         assert_eq!(units[0], units[1], "four shards, block {b}");
         assert_eq!(units[0], units[2], "sixteen shards, block {b}");
         seen.extend(units[0].iter().map(|&(user, market, _)| (user, market)));
     }
-    assert_eq!(monitors[2].units(), reference_units(&states[2], false));
+    assert_eq!(
+        units(&mut monitors[2]),
+        reference_units(&states[2].state, false)
+    );
     assert!(
         seen.len() >= 3,
         "no unit ever crossed the line: the test proves little"
@@ -123,7 +135,7 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
         drop(held);
     });
     wait.recv().unwrap();
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_queue: 8,
             batch: 1,
@@ -146,7 +158,7 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
         apply_block(&mut state, &mut monitor, block);
         std::thread::sleep(Duration::from_millis(450));
     }
-    assert_eq!(monitor.units(), reference_units(&state, false));
+    assert_eq!(units(&mut monitor), reference_units(&state.state, false));
     let report = monitor.finish();
     assert!(report.shard_overflows > 0, "no queue ever filled");
     assert!(report.shard_resets > 0, "{report:?}");
@@ -157,7 +169,7 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
     let (mut state, blocks) = fixture(6);
     let hold = Arc::new(Mutex::new(()));
     let guard = hold.lock().unwrap();
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_queue: 4,
             batch: 1,
@@ -183,11 +195,11 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
 }
 
 /// Two shard threads held for `hold` while one transaction is noted and flushed: the report of the run.
-fn run_held(hold: Duration) -> risex_indexer::monitor::MonitorReport {
+fn run_held(hold: Duration) -> HostReport {
     let (mut state, blocks) = fixture(1);
     let lock = Arc::new(Mutex::new(()));
     let guard = lock.lock().unwrap();
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_hold: Some((Arc::clone(&lock), None)),
             ..options(2)
@@ -196,14 +208,14 @@ fn run_held(hold: Duration) -> risex_indexer::monitor::MonitorReport {
     )
     .unwrap();
     let block = &blocks[0];
-    state.begin_block(block.timestamp);
+    state.state.begin_block(block.timestamp);
     let tx = &block.txs[0];
-    state.apply_tx(&tx.logs);
+    state.state.apply_tx(&tx.logs);
     let at = At {
         block: block.number,
         tx: tx.tx_index,
     };
-    monitor.note_tx(&mut state, false, at, Some(Instant::now()));
+    monitor.note_tx(&mut state, tx, false, at, Some(Instant::now()));
     monitor.flush(&state);
     std::thread::sleep(hold);
     drop(guard);
@@ -220,44 +232,43 @@ fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
     assert!(report.check.count >= 1 && report.publish.count == 1);
 }
 
-fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, tx: usize) {
+fn note(state: &mut Risex, monitor: &mut Monitor, block: &rise_source::Block, tx: usize) {
     let tx = &block.txs[tx];
-    let report = state.apply_tx(&tx.logs);
-    state.opened_markets();
-    state.take_inexact();
+    let report = state.state.apply_tx(&tx.logs);
+    state.state.opened_markets();
+    state.state.take_inexact();
     let at = At {
         block: block.number,
         tx: tx.tx_index,
     };
-    monitor.note_tx(state, !report.is_clean(), at, Some(Instant::now()));
+    monitor.note_tx(state, tx, !report.is_clean(), at, Some(Instant::now()));
 }
 
 /// For each transaction of the block, which of two shards its flush gives updates: a second publisher over
 /// a copy of the state says.
-fn shards_with_updates(state: &State, block: &risex_source::Block) -> Vec<[bool; 2]> {
+fn shards_with_updates(state: &State, block: &rise_source::Block) -> Vec<[bool; 2]> {
     let mut twin = state.clone();
     twin.report_touched(true);
-    let mut publisher = Publisher::new(2);
-    publisher.start(&twin, &mut |_, _| {});
+    let (mut publisher, _) = risex_testkit::publish::started(&twin);
     twin.begin_block(block.timestamp);
+    let mut sent_items = Vec::new();
     block
         .txs
         .iter()
         .map(|tx| {
-            let report = twin.apply_tx(&tx.logs);
+            twin.apply_tx(&tx.logs);
             twin.opened_markets();
             twin.take_inexact();
-            let at = At {
-                block: block.number,
-                tx: tx.tx_index,
-            };
-            publisher.note_tx(&mut twin, !report.is_clean(), at);
+            publisher.note_touched(&twin.take_touched(), block.number);
             let mut sent = [false; 2];
-            publisher.flush(&twin, &mut |to, update| match to {
-                _ if update == Update::Commit => {}
-                Some(shard) => sent[shard % 2] = true,
-                None => sent = [true; 2],
-            });
+            sent_items.clear();
+            publisher.flush(&twin, &mut sent_items);
+            for item in &sent_items {
+                match <Risk as Plugin<Risex>>::route(item) {
+                    Route::To(key) => sent[Keys::worker_of(key, 2, 1) as usize] = true,
+                    Route::All => sent = [true; 2],
+                }
+            }
             sent
         })
         .collect()
@@ -266,13 +277,10 @@ fn shards_with_updates(state: &State, block: &risex_source::Block) -> Vec<[bool;
 /// Two shard threads, one of them held for `hold` while one transaction is flushed: the report of the run, and
 /// how many flushes had updates and how many shard commits had updates. The held shard is the one the flush
 /// gives nothing when `one_shard`, else a shard it gives updates.
-fn run_with_one_shard_held(
-    one_shard: bool,
-    hold: Duration,
-) -> (risex_indexer::monitor::MonitorReport, usize, usize) {
+fn run_with_one_shard_held(one_shard: bool, hold: Duration) -> (HostReport, usize, usize) {
     let (mut state, blocks) = fixture(1);
     let block = &blocks[0];
-    let sent = shards_with_updates(&state, block);
+    let sent = shards_with_updates(&state.state, block);
     let target = sent
         .iter()
         .position(|s| {
@@ -291,7 +299,7 @@ fn run_with_one_shard_held(
         1
     };
     let lock = Arc::new(Mutex::new(()));
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_hold: Some((Arc::clone(&lock), Some(held))),
             ..options(2)
@@ -299,12 +307,12 @@ fn run_with_one_shard_held(
         &mut state,
     )
     .unwrap();
-    state.begin_block(block.timestamp);
+    state.state.begin_block(block.timestamp);
     for index in 0..target {
         note(&mut state, &mut monitor, block, index);
     }
     // Every shard has taken what was sent: only the flush of the target meets the held shard.
-    monitor.units();
+    units(&mut monitor);
     let guard = lock.lock().unwrap();
     note(&mut state, &mut monitor, block, target);
     std::thread::sleep(hold);
@@ -335,7 +343,7 @@ fn a_verdict_is_the_slowest_shard_that_had_updates() {
     assert_eq!(report.check.count as usize, commits);
 }
 
-const fn block_end(block: &risex_source::Block) -> At {
+const fn block_end(block: &rise_source::Block) -> At {
     At {
         block: block.number,
         tx: 0,
@@ -347,12 +355,12 @@ const fn block_end(block: &risex_source::Block) -> At {
 /// never sealed, so the doubt stands. Returns the monitor, its state and the file the consumer wrote.
 fn rebuilt_during_a_doubt(
     dir: &Path,
-) -> (Monitor, State, std::path::PathBuf, Vec<risex_source::Block>) {
+) -> (Monitor, Risex, std::path::PathBuf, Vec<rise_source::Block>) {
     let (mut state, blocks) = fixture(10);
     let lock = Arc::new(Mutex::new(()));
     let guard = lock.lock().unwrap();
     let out = dir.join("changes.jsonl");
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_queue: 64,
             out: Some(out.clone()),
@@ -364,46 +372,49 @@ fn rebuilt_during_a_doubt(
     .unwrap();
     // The free shard is given time to drain after each transaction, so that only the held one overflows.
     for block in &blocks[..4] {
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         for tx in &block.txs {
-            state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.after_tx(&mut state, false, at, None);
+            monitor.note_tx(&mut state, tx, false, at, None);
+            monitor.flush(&state);
             std::thread::sleep(Duration::from_millis(2));
         }
-        monitor.time_moved(&state, block_end(block));
+        monitor.time_moved(&state, block_end(block), block.timestamp);
     }
     let block = &blocks[4];
-    state.begin_block(block.timestamp);
+    state.state.begin_block(block.timestamp);
     let tx = &block.txs[0];
-    state.apply_tx(&tx.logs);
-    state.opened_markets();
-    state.take_inexact();
+    state.state.apply_tx(&tx.logs);
+    state.state.opened_markets();
+    state.state.take_inexact();
     let at = At {
         block: block.number,
         tx: tx.tx_index,
     };
-    monitor.after_tx(&mut state, true, at, None);
+    monitor.note_tx(&mut state, tx, true, at, None);
+    monitor.flush(&state);
     drop(guard);
     // Each flush waits longer than the retry backoff, or a slow runner reaches the end before any retry.
     for block in &blocks[5..] {
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         for tx in &block.txs {
-            state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.after_tx(&mut state, false, at, None);
+            monitor.note_tx(&mut state, tx, false, at, None);
+            monitor.flush(&state);
         }
-        monitor.time_moved(&state, block_end(block));
+        monitor.time_moved(&state, block_end(block), block.timestamp);
         std::thread::sleep(Duration::from_millis(450));
     }
     (monitor, state, out, blocks)
@@ -438,22 +449,63 @@ fn a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards() {
         tx: 0,
     };
     monitor.rolled_back(&state, at);
-    // A shard still behind is rebuilt at the next call after its backoff: wait that out.
-    for _ in 0..6 {
-        std::thread::sleep(Duration::from_millis(450));
-        monitor.time_moved(&state, at);
-    }
     // A fresh monitor over the same state is the reference: what a shard rebuilt in a doubt must equal.
     let mut copy = state.clone();
-    let mut fresh = Monitor::start(&options(2), &mut copy).unwrap();
-    assert!(
-        monitor.units() == fresh.units(),
-        "units differ from a fresh start"
-    );
+    let mut fresh = start_monitor(&options(2), &mut copy).unwrap();
+    let reference = units(&mut fresh);
+    // A shard still behind is rebuilt at the next call after its backoff (at most two seconds): call until
+    // the units are the reference and the doubt is over, up to a bound far above the backoff, not for a
+    // fixed time.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut now = units(&mut monitor);
+    while (now != reference || doubts(&out).last() != Some(&false)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        monitor.time_moved(&state, at, blocks[9].timestamp);
+        now = units(&mut monitor);
+    }
+    assert!(now == reference, "units differ from a fresh start");
     fresh.finish();
     let report = monitor.finish();
     assert!(report.shard_resets >= 1, "{report:?}");
     assert_eq!(doubts(&out).last(), Some(&false), "{:?}", doubts(&out));
+}
+
+#[test]
+fn a_rollback_in_a_condemned_run_ends_no_doubt_even_for_a_shard_it_rebuilds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut monitor, state, out, blocks) = rebuilt_during_a_doubt(dir.path());
+    // The run went on past the cause of the doubt: the rollback restores a state it spoiled.
+    let cause = At {
+        block: blocks[4].number,
+        tx: blocks[4].txs[0].tx_index,
+    };
+    monitor.condemned(&state, cause);
+    let (told, periods) = (doubts(&out), monitor.live().suspect_periods.load(Relaxed));
+    assert_eq!(told.last(), Some(&true), "{told:?}");
+    let at = At {
+        block: blocks[9].number,
+        tx: 0,
+    };
+    // The rebuild this test is about is one made after this point, not one the doubt's setup already made.
+    let resets_before = resets(&monitor.live());
+    monitor.rolled_back(&state, at);
+    // A shard still behind is rebuilt at the next call after its backoff: wait that out.
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(450));
+        monitor.time_moved(&state, at, blocks[9].timestamp);
+    }
+    let live = monitor.live();
+    let report = monitor.finish();
+    assert!(report.shard_resets > resets_before, "{report:?}");
+    // Nothing is told of the doubt after the rollback: it did not end, and it did not begin again.
+    assert_eq!(doubts(&out), told, "the doubt lines after the rollback");
+    assert_eq!(live.suspect_periods.load(Relaxed), periods);
+}
+
+/// How many times a shard that had fallen behind was rebuilt, so far.
+fn resets(live: &rise_engine::live::Live) -> u64 {
+    let drops = live.drops.lock().unwrap();
+    drops.values().map(|d| d.shard_resets.load(Relaxed)).sum()
 }
 
 /// A lock a thread panicked holding: the shard or consumer thread that is held by it panics at its next message.
@@ -471,7 +523,7 @@ fn poisoned() -> Arc<Mutex<()>> {
 #[test]
 fn a_shard_thread_that_panicked_is_reported_dead_and_not_retried_as_full() {
     let (mut state, blocks) = fixture(6);
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_hold: Some((poisoned(), Some(0))),
             ..options(2)
@@ -499,7 +551,7 @@ fn a_shard_thread_that_panicked_is_reported_dead_and_not_retried_as_full() {
 #[test]
 fn a_consumer_thread_that_panicked_is_reported() {
     let (mut state, blocks) = fixture(2);
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             hold: Some(poisoned()),
             ..options(1)
@@ -514,7 +566,7 @@ fn a_consumer_thread_that_panicked_is_reported() {
         block: blocks[0].number,
         tx: 99,
     };
-    monitor.after_tx(&mut state, true, at, None);
+    after_tx(&mut monitor, &mut state, true, at, None);
     let report = monitor.finish();
     assert!(report.consumer_gone, "{report:?}");
     assert_eq!(report.panicked, 1);
@@ -526,7 +578,7 @@ fn the_live_counters_follow_what_the_shards_dropped_and_rebuilt() {
     let (mut state, blocks) = fixture(9);
     let hold = Arc::new(Mutex::new(()));
     let guard = hold.lock().unwrap();
-    let mut monitor = Monitor::start(
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shard_queue: 8,
             shard_hold: Some((Arc::clone(&hold), None)),
@@ -541,9 +593,17 @@ fn the_live_counters_follow_what_the_shards_dropped_and_rebuilt() {
         apply_block(&mut state, &mut monitor, block);
     }
     drop(guard);
-    let seen = live
-        .shard_overflows
-        .load(std::sync::atomic::Ordering::Relaxed);
+    let seen: u64 = live
+        .drops
+        .lock()
+        .unwrap()
+        .values()
+        .map(|drops| {
+            drops
+                .shard_overflows
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+        .sum();
     let report = monitor.finish();
     assert!(seen > 0, "{live}");
     assert!(seen <= report.shard_overflows, "{live} against {report:?}");

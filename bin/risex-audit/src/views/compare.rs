@@ -232,7 +232,12 @@ pub fn compare_market(
 pub(super) fn unknown_reason(view: &AccountView) -> Option<&'static str> {
     let leg = view.markets.iter().find_map(|leg| leg.unknown);
     // No stored collateral is the sum's overflow: arithmetic where the contract's reverts.
-    let reason = leg.or(view.stored.is_none().then_some(Unknown::Projection))?;
+    let reason = leg.or(view.stored.is_none().then_some(Unknown::Projection));
+    let Some(reason) = reason else {
+        // Every leg known and the stored collateral summed, yet a total is missing: the fold overflowed, and
+        // `compare_account` skips those numbers.
+        return (view.total.is_none() || view.balances.is_none()).then_some("Overflow");
+    };
     Some(match reason {
         Unknown::NoMark => "NoMark",
         Unknown::NoBook => "NoBook",

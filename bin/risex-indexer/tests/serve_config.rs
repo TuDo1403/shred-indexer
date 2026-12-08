@@ -6,6 +6,8 @@
 
 use std::process::{Command, Output};
 
+use risex_testkit::child::Reaped;
+
 /// The binary with only `vars` in its environment, so that nothing of the machine running the test leaks in.
 /// Nothing listens on port 1: a start that got past its settings fails on the node, which the tests rule out.
 fn serve(vars: &[(&str, &str)], args: &[&str]) -> Output {
@@ -43,6 +45,9 @@ fn an_invalid_value_is_named_and_never_replaced_by_a_default() {
     for (name, value) in [
         ("MONITOR__SHARDS", "0"),
         ("MONITOR__SHARDS", "257"),
+        ("PARTITION", "2/2"),
+        ("PARTITION", "1/0"),
+        ("PARTITION", "1"),
         ("FEED__SIZE_MB", "abc"),
         ("FEED__SIZE_MB", "0"),
         ("FEED__PATH", ""),
@@ -114,19 +119,29 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
         drop(held);
     });
     let data = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .env_clear()
-        .env("RPC__HTTP_URL", &url)
-        .env("RPC__WS_URL", "ws://127.0.0.1:1")
-        .env("DATA__DIR", data.path())
-        .env("LISTEN__METRICS", "127.0.0.1:0")
-        .arg("serve")
-        .spawn()
-        .unwrap();
-    // The handler is installed a moment after the process starts; a signal before it would end the process
-    // by default, which is not what is under test.
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    // Killed if the test fails before it waits: the child holds the test's output.
+    let mut child = Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .env_clear()
+            .env("RPC__HTTP_URL", &url)
+            .env("RPC__WS_URL", "ws://127.0.0.1:1")
+            .env("DATA__DIR", data.path())
+            .env("LISTEN__METRICS", "127.0.0.1:0")
+            .arg("serve")
+            .spawn()
+            .unwrap(),
+    );
+    // `serve` installs its signal handler and then takes the snapshot's lock, so the lock file is there once a signal
+    // would be caught; one before it would end the process by default, which is not what is under test. A deadline and
+    // not a fixed wait: a host under load may start the child late.
+    let lock = data.path().join("state.snap.lock");
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !lock.exists() {
+        assert!(child.try_wait().unwrap().is_none(), "ended by itself");
+        assert!(std::time::Instant::now() < by, "never took its lock");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(child.try_wait().unwrap().is_none(), "ended by itself");
     Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
@@ -146,8 +161,8 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
     assert!(status.success(), "{status:?}");
 }
 
-/// A variable of `serve`'s sections that `serve` does not know is a misspelling, and a misspelling must not be a
-/// default: the start refuses it, naming it.
+/// A variable of `serve`'s sections, or one that starts with `PARTITION`, that `serve` does not know is a misspelling,
+/// and a misspelling must not be a default: the start refuses it, naming it.
 #[test]
 fn a_misspelt_variable_is_refused_naming_it() {
     for name in [
@@ -155,6 +170,8 @@ fn a_misspelt_variable_is_refused_naming_it() {
         "RECOVERY__REIMPORT_PER_DAY",
         "MONITOR__SHARD",
         "API__LISTENS",
+        "PARTITIONS",
+        "PARTITION__K",
     ] {
         let mut vars = URLS.to_vec();
         vars.push((name, "1"));

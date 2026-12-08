@@ -2,21 +2,23 @@
 //! account whose balance crossed zero (`DESIGN.md`).
 //!
 //! It starts from the ring's first frame when that is still there and otherwise joins from the full set the
-//! sealed side writes beside the ring (`risex_feed::Mirror::open`); when the writer laps it, it rejoins the same
+//! sealed side writes beside the ring (`rise_feed::Mirror::open`); when the writer laps it, it rejoins the same
 //! way, says so with one line `{"rejoined":{"block":..,"missed_blocks":..}}`, and goes on (`--no-rejoin` exits
 //! 1 instead). After a join the units already below zero are the starting set and make no line; commits read
 //! while catching up to the ring's head are not lag samples.
 //!
 //! Exit codes: 0 when `--until-idle-ms` ended the run (the ring was idle that long after at least one frame);
 //! 1 when the ring says the reader cannot go on (lapped with `--no-rejoin`, nothing to join from, another run's, a
-//! lost frame, malformed, not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end is not visible in
-//! the ring in this slice: a service runs until it is stopped, and a signal ends it as it would any process
+//! lost frame, malformed, not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end
+//! is not visible in the ring: a service runs until it is stopped, and a signal ends it as it would any process
 //! (every line is flushed as its commit is written). At the clean end one JSON line on stderr summarises the lag
 //! of every commit read: how many, and the median, 99th and 99.9th percentile and maximum, in microseconds.
 
 use clap::Parser;
-use risex_feed::{Mirror, Opened, ReadError, Step};
-use risex_views::At;
+use rise_feed::{Mirror, Opened, ReadError, Step};
+use rise_plugin::At;
+use risex_risk::Change;
+use risex_risk::{RING_ID, RiskOut, mirror_worker};
 use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,
@@ -35,8 +37,8 @@ struct Args {
     /// Poll without sleeping: the lowest latency, one core fully used.
     #[arg(long, conflicts_with = "poll_us")]
     spin: bool,
-    /// Microseconds to sleep when the ring has nothing new.
-    #[arg(long, default_value_t = 200)]
+    /// Microseconds to sleep when the ring has nothing new; at least 1 (`--spin` is no pause).
+    #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u64).range(1..))]
     poll_us: u64,
     /// Where the lines go; standard output without it.
     #[arg(long)]
@@ -50,7 +52,8 @@ struct Args {
     #[arg(long)]
     no_rejoin: bool,
     /// Milliseconds a join, at the start or after a lap, waits for a full set and a block entry it can join
-    /// from (the sealed side writes a full set every ten blocks or so) before the program gives up and exits 1.
+    /// from (the indexer writes a full set every `--feed-full-every` blocks of `shred-indexer run`) before the
+    /// program gives up and exits 1.
     #[arg(long, default_value_t = 60_000)]
     join_wait_ms: u64,
 }
@@ -74,7 +77,7 @@ fn main() -> ExitCode {
 
 fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let patience = Duration::from_millis(args.join_wait_ms);
-    let mut mirror = Mirror::open_within(&args.feed, true, patience)?;
+    let mut mirror = Mirror::open_within(&args.feed, RING_ID, patience, mirror_worker(true))?;
     let mut out: Box<dyn Write> = match &args.out {
         Some(path) => Box::new(BufWriter::new(File::create(path)?)),
         None => Box::new(BufWriter::new(io::stdout())),
@@ -83,9 +86,10 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     // A join starts from the state it holds: what is below zero then is not news.
     let mut catching_up = matches!(mirror.opened(), Opened::Joined { .. });
     if catching_up {
-        watcher.seed(mirror.shard());
+        watcher.seed(mirror.worker().shard());
     }
     let mut lag = Lag::default();
+    let mut changes: Vec<Change> = Vec::new();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
     loop {
         let step = match mirror.step() {
@@ -104,7 +108,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     "{}",
                     serde_json::json!({"rejoined": {"block": block, "missed_blocks": missed_blocks}})
                 )?;
-                for line in watcher.reseed(mirror.shard(), At { block, tx: 0 }) {
+                for line in watcher.reseed(mirror.worker().shard(), At { block, tx: 0 }) {
                     writeln!(out, "{}", line.json(0))?;
                 }
                 out.flush()?;
@@ -134,7 +138,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             Step::Committed {
                 at,
                 wall_ns,
-                changes,
+                out: rows,
             } => {
                 // The lag at the moment the commit was read, before anything is computed from it.
                 let lag_us = now_ns().saturating_sub(wall_ns) / 1_000;
@@ -143,8 +147,12 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     lag.record(lag_us);
                 }
                 (seen, idle_since) = (true, None);
-                let changes = changes.to_vec();
-                let lines = watcher.commit(mirror.shard(), mirror.records(), &changes, at);
+                changes.clear();
+                changes.extend(rows.iter().filter_map(|row| match row {
+                    RiskOut::Change { change, .. } => Some(*change),
+                    RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
+                }));
+                let lines = watcher.commit(mirror.worker().shard(), &changes, at);
                 if !lines.is_empty() {
                     for line in &lines {
                         writeln!(out, "{}", line.json(lag_us))?;
@@ -153,5 +161,24 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::Args;
+    use clap::Parser;
+
+    /// A sleep of 0 is `--spin` by another name, and the two flags conflict: the parser refuses it.
+    #[test]
+    fn a_poll_of_zero_microseconds_is_refused() {
+        let parse = |us| Args::try_parse_from(["feed-watch", "--feed", "x", "--poll-us", us]);
+        assert_eq!(
+            parse("0").unwrap_err().kind(),
+            clap::error::ErrorKind::ValueValidation
+        );
+        assert!(parse("1").is_ok());
     }
 }

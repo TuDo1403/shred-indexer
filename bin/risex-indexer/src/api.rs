@@ -1,10 +1,11 @@
-//! The account history service: `shred-indexer api`. Five `GET` routes over `risex-api`'s read layer, on the
-//! hardened listener of [`crate::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
+//! The account history service: `shred-indexer api`. Six `GET` routes over `risex-api`'s read layer, on the
+//! hardened listener of [`rise_engine::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
 //! connections, a close after every answer, `127.0.0.1` unless told otherwise).
 //!
-//! The service reads files and nothing else: it works with the indexer and the index builder running,
-//! stopped or killed. Each read runs on the blocking pool under the request timeout; the read layer bounds
-//! what a request may decompress and replay and answers `503` with `Retry-After` when every permit is out.
+//! The service reads files and writes only its index reader's own `index/secondary-*` directory, which it removes
+//! when it stops: it works with the indexer and the index builder running, stopped or killed. Each read runs on
+//! the blocking pool under the request timeout; the read layer bounds what a request may decompress and replay
+//! and answers a state replay `503` with `Retry-After` when every permit is out.
 
 use std::{
     collections::BTreeMap,
@@ -19,14 +20,17 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
-use clap::Parser;
+use clap::{Parser, builder::RangedU64ValueParser};
+use eyre::{WrapErr, bail};
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
 use serde::Serialize;
 use serde_json::json;
-use tokio::net::TcpListener;
-use tracing::{info, warn};
+use tokio::{net::TcpListener, sync::Semaphore};
+use tracing::{error, info, warn};
 
-use crate::serve::{Reply, Target, serve_with};
+use rise_engine::serve::{Reply, Target, serve_with};
+
+use crate::waiting::{LONGEST_INTERVAL, wait};
 
 /// The routes, as `openapi.json` writes them: every one is a `GET`.
 pub const ROUTES: &[&str] = &[
@@ -44,10 +48,13 @@ pub const OPENAPI: &str = include_str!("openapi.json");
 /// What the listener adds to the read layer's [`Limits`].
 #[derive(Debug, Clone, Copy)]
 pub struct ApiConfig {
-    /// Connections served at once; one more is closed as it is accepted.
+    /// Connections served at once; one more is closed as it is accepted. At most [`Semaphore::MAX_PERMITS`], which
+    /// [`serve_with`] panics above: `--max-connections` is bounded there by its parser.
     pub max_connections: usize,
     /// A request slower than this is logged at `warn` with what it touched.
     pub slow: Duration,
+    /// How often the log, the index and the state engine are reopened.
+    pub refresh: Duration,
 }
 
 impl Default for ApiConfig {
@@ -55,51 +62,63 @@ impl Default for ApiConfig {
         Self {
             max_connections: 128,
             slow: Duration::from_secs(1),
+            refresh: Duration::from_secs(2),
         }
     }
 }
+
+/// The largest `--cache-mb`: the limit is `cache_mb << 20` bytes in a `u64`, and a shift past 64 bits drops the high
+/// bits without a word (2^44 MB would be a cache of none). Nothing has 2^44 MB (16 EiB); this is only where the
+/// arithmetic stops being right.
+const LARGEST_CACHE_MB: u64 = u64::MAX >> 20;
 
 /// `shred-indexer api`.
 #[derive(Debug, Parser)]
 #[command(name = "api")]
 pub struct ApiArgs {
-    /// The log directory: its segments, its `index`, its anchors and snapshots. Never written; work on a copy
-    /// of a directory another process writes only if its files must not be touched at all.
+    /// The log directory: its segments, its `index`, its anchors and snapshots. Read only, but for the index
+    /// reader's own `index/secondary-*` directory (`RocksDB`'s bookkeeping and its `LOG`), removed when the service
+    /// stops; work on a copy if nothing in it may be written.
     #[arg(long)]
     pub log: PathBuf,
     /// Where to listen. The service has no authentication, quotas or TLS: leave it on loopback and put a
     /// reverse proxy in front of it.
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
-    /// Transactions on a page when a request names no limit.
-    #[arg(long, default_value_t = 50)]
+    /// Transactions on a page when a request names no limit; at least 1, and at most `--page-max`.
+    #[arg(long, default_value_t = Limits::default().page_default)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_default: usize,
-    /// The most transactions on a page; a larger limit is clamped and the answer says so.
-    #[arg(long, default_value_t = 500)]
+    /// The most transactions on a page; a larger limit is clamped and the answer says so; at least 1.
+    #[arg(long, default_value_t = Limits::default().page_max)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_max: usize,
-    /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor.
-    #[arg(long, default_value_t = 4)]
+    /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor; at least 1.
+    #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub cold_segments: usize,
-    /// Megabytes of decoded segments kept (an estimate that is never below the data).
-    #[arg(long, default_value_t = 512)]
+    /// Megabytes of decoded segments kept (an estimate that is never below the data); at most 2^44 - 1 (the largest
+    /// count of megabytes whose bytes fit in 64 bits).
+    #[arg(long, default_value_t = Limits::default().segment_cache_bytes >> 20)]
+    #[arg(value_parser = clap::value_parser!(u64).range(..=LARGEST_CACHE_MB))]
     pub cache_mb: u64,
-    /// Requests that may decompress a segment or replay state at once; over it the answer is `503`.
-    #[arg(long, default_value_t = default_heavy())]
+    /// Requests that may decompress a segment or replay state at once: a state replay over it is `503`, a
+    /// decompression waits for a permit within the request's time and is `504` at its timeout; at least 1.
+    #[arg(long, default_value_t = Limits::default().heavy_concurrency)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub heavy: usize,
-    /// Seconds a request may take before it is answered `504`.
-    #[arg(long, default_value_t = 10)]
+    /// Seconds a request may take before it is answered `504`; at least 1.
+    #[arg(long, default_value_t = Limits::default().request_timeout.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout_secs: u64,
-    /// Seconds between reopening the log, the index and the state engine.
-    #[arg(long, default_value_t = 2)]
+    /// Seconds between reopening the log, the index and the state engine; from 1 to 86,400 (a day).
+    #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_INTERVAL))]
     pub refresh_secs: u64,
-    /// Connections served at once.
-    #[arg(long, default_value_t = 128)]
+    /// Connections served at once; from 1 to `usize::MAX >> 3`, the most a semaphore counts (2^61 - 1 on 64 bits).
+    #[arg(long, default_value_t = ApiConfig::default().max_connections)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..=Semaphore::MAX_PERMITS as u64))]
     pub max_connections: usize,
-}
-
-/// The read layer's default.
-fn default_heavy() -> usize {
-    Limits::default().heavy_concurrency
 }
 
 impl ApiArgs {
@@ -111,7 +130,15 @@ impl ApiArgs {
             segment_cache_bytes: self.cache_mb << 20,
             heavy_concurrency: self.heavy,
             request_timeout: Duration::from_secs(self.timeout_secs),
-            refresh_every: Duration::from_secs(self.refresh_secs),
+        }
+    }
+
+    /// What the listener adds to the read layer's limits: the flags' values, not [`ApiConfig::default`]'s.
+    pub fn config(&self) -> ApiConfig {
+        ApiConfig {
+            max_connections: self.max_connections,
+            refresh: Duration::from_secs(self.refresh_secs),
+            ..ApiConfig::default()
         }
     }
 }
@@ -275,31 +302,36 @@ fn point(query: &str) -> Result<Point, ApiError> {
 }
 
 /// Runs a read on the blocking pool, and gives up on it when the request's time is over (the read checks the
-/// clock itself before each segment, so it ends soon after).
+/// clock itself before each segment, so it ends soon after). A request that ends in `Timeout`, whoever noticed,
+/// is counted here, once: the source does not count a `Timeout` itself.
 async fn read<T: Send + 'static>(
     source: &Arc<Source>,
     timeout: Duration,
     work: impl FnOnce(&Source) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     let runner = Arc::clone(source);
-    match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || work(&runner))).await {
+    let task = tokio::task::spawn_blocking(move || work(&runner));
+    let result = match tokio::time::timeout(timeout, task).await {
         Ok(Ok(result)) => result,
-        Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
-        Err(_) => {
-            source.count_error("timeout");
-            Err(ApiError::Timeout)
+        Ok(Err(joined)) => {
+            // The panic skipped `Source::counted`, which counts every other internal error, and the request with it:
+            // `requests.<endpoint>` does not count a read that panicked.
+            let error = ApiError::Internal(format!("a read panicked: {joined}"));
+            source.count_error(error.code());
+            Err(error)
         }
+        Err(_) => Err(ApiError::Timeout),
+    };
+    if let Err(error @ ApiError::Timeout) = &result {
+        source.count_error(error.code());
     }
+    result
 }
 
 /// The answer to one request line.
-pub(crate) async fn handle(
-    source: Arc<Source>,
-    config: ApiConfig,
-    timeout: Duration,
-    target: Target,
-) -> Reply {
+pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Target) -> Reply {
     let began = Instant::now();
+    let timeout = source.limits().request_timeout;
     let segments_before = source.cold_loads();
     let target = match target {
         Target::Get(target) => target,
@@ -364,14 +396,14 @@ pub(crate) async fn handle(
         Route::Unknown => {
             return json_reply(
                 "404 Not Found",
-                &json!({"error": "not_found", "message": "no such route"}),
+                &json!({"error": ApiError::NOT_FOUND, "message": "no such route"}),
                 vec![],
             );
         }
     };
     // A request that never reached the read layer (a malformed one) is counted here; the others were.
-    if let Err(ApiError::BadRequest(_)) = &reply {
-        source.count(endpoint, Some("bad_request"));
+    if let Err(error @ ApiError::BadRequest(_)) = &reply {
+        source.count(endpoint, Some(error.code()));
     }
     if began.elapsed() > config.slow {
         warn!(
@@ -404,32 +436,36 @@ pub async fn serve_api(
     config: ApiConfig,
     stop: impl std::future::Future<Output = ()>,
 ) {
-    let timeout = source.limits().request_timeout;
     serve_with(listener, config.max_connections, stop, move |target| {
-        handle(Arc::clone(&source), config, timeout, target)
+        handle(Arc::clone(&source), config, target)
     })
     .await;
 }
 
-/// Reopens `source`'s handles every `every` until `done` is set. A thread of its own: it reads the open
-/// segment, which is not a thing to do on the runtime that answers requests.
+/// Reopens `source`'s handles every `every` until `done` is set, calling `failed` for each reopen that fails (the last
+/// set stays in use). A thread of its own: it reads the open segment, which is not a thing to do on the runtime that
+/// answers requests.
 pub(crate) fn refresher(
     source: Arc<Source>,
     every: Duration,
     done: Arc<AtomicBool>,
+    failed: impl Fn() + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("api-refresh".into())
         .spawn(move || {
-            let mut waited = Duration::ZERO;
-            while !done.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(100));
-                waited += Duration::from_millis(100);
-                if waited >= every {
-                    waited = Duration::ZERO;
-                    if let Err(error) = source.refresh() {
-                        warn!(%error, "the handles could not be reopened; the last set stays in use");
-                    }
+            loop {
+                // An `every` that ends past the clock's range ends the thread with that error: no wait could be made.
+                if let Err(error) = wait(every, &done) {
+                    error!(%error, "the handles are no longer reopened");
+                    return;
+                }
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Err(error) = source.refresh() {
+                    failed();
+                    warn!(%error, "the handles could not be reopened; the last set stays in use");
                 }
             }
         })
@@ -438,24 +474,33 @@ pub(crate) fn refresher(
 /// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
 /// `--refresh-secs`.
 pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
+    if args.page_default > args.page_max {
+        bail!(
+            "--page-default {} is above --page-max {}",
+            args.page_default,
+            args.page_max
+        );
+    }
+    // Bound before the source is opened, which takes a while on a large log: an address in use is an error at once,
+    // naming the flag, as every metrics bind makes it.
+    let listener = TcpListener::bind(args.listen)
+        .await
+        .wrap_err_with(|| format!("binding --listen {}", args.listen))?;
     let limits = args.limits();
     let dir = args.log.clone();
     let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);
-    let listener = TcpListener::bind(args.listen).await?;
     info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
 
     let done = Arc::new(AtomicBool::new(false));
+    let config = args.config();
     let refresher = refresher(
         Arc::clone(&source),
-        Duration::from_secs(args.refresh_secs),
+        config.refresh,
         Arc::clone(&done),
+        || {},
     )?;
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let config = ApiConfig {
-        max_connections: args.max_connections,
-        ..ApiConfig::default()
-    };
     serve_api(listener, source, config, async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
@@ -474,6 +519,46 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// An address in use ends `api`'s start naming the flag and the address, as the metrics binds name theirs
+    /// (`binding --listen <addr>`), and before the log is opened: the log here does not exist, and its error would
+    /// be the one said if the source were opened first.
+    #[tokio::test]
+    async fn a_listen_address_in_use_ends_the_start_before_the_log_is_opened() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap();
+        let words = format!("api --log /nonexistent/log --listen {addr}");
+        let args = ApiArgs::try_parse_from(words.split(' ')).unwrap();
+        let said = format!("{:#}", run(args).await.unwrap_err());
+        assert!(
+            said.starts_with(&format!("binding --listen {addr}")),
+            "{said}"
+        );
+    }
+
+    /// A read that panics is answered `500 internal` and is one internal error in the read layer's count, which
+    /// `/v1/status` reports and `/metrics` reads: the panic skips the count of the read's own method, so `read`
+    /// counts it.
+    #[tokio::test]
+    async fn a_read_that_panics_is_one_internal_error_in_the_one_count() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(risex_index::Index::open(&dir.path().join(risex_index::INDEX_DIR)).unwrap());
+        std::fs::create_dir_all(dir.path().join(rise_log::SEGMENTS_DIR)).unwrap();
+        let source = Arc::new(Source::open(dir.path(), Limits::default()).unwrap());
+        assert_eq!(source.error_count(ApiError::INTERNAL), 0);
+        let said = read(
+            &source,
+            Duration::from_secs(10),
+            |_| -> Result<(), ApiError> { panic!("a read that fails") },
+        )
+        .await;
+        assert!(matches!(said, Err(ApiError::Internal(why)) if why.contains("a read panicked")));
+        assert_eq!(source.error_count(ApiError::INTERNAL), 1);
+        let status = read(&source, Duration::from_secs(10), Source::status)
+            .await
+            .unwrap();
+        assert_eq!(status.counts["errors.internal"], 1);
+    }
 
     #[test]
     fn paths_are_routed_and_the_rest_is_unknown() {

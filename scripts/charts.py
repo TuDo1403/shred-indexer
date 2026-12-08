@@ -183,9 +183,9 @@ def shards():
 
 
 def flush_cost():
-    # docs/audit/2026-11-flush-cost.md §5: shred to verdict, live, microseconds, before and after plan 25.
+    # docs/audit/2026-11-flush-cost.md §5: shred to verdict, live, microseconds, before and after the flush-cost work.
     groups = ["1 shard\nmedian", "2 shards\nmedian", "1 shard\n99th percentile", "2 shards\n99th percentile"]
-    # The two shard figures of plan 25 counted a sample for a shard a flush gave nothing (docs/audit/2026-11-shard-handover.md): they
+    # The two shard figures counted a sample for a shard a flush gave nothing (docs/audit/2026-11-shard-handover.md): they
     # are replaced by the control pair's mean on the stamp of one sample per flush, and have no before.
     before, after = [71, None, 1151, None], [55, 159, 703, 863]
     fig, axes = figure(9.5, 4.4, panels=2)

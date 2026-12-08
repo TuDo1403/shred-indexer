@@ -1,0 +1,30 @@
+[package]
+name = "risex-api"
+description = "Read layer for account history: an account's transactions, a transaction by hash and an account's state at a point, over the log, the index and the state engine"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "json-abi", "dyn-abi"] }
+risex-abi.workspace = true
+risex-dapp.workspace = true
+rise-history.workspace = true
+risex-index.workspace = true
+rise-log.workspace = true
+risex-state.workspace = true
+risex-views.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }
+rise-source.workspace = true
+rise-store.workspace = true
+rocksdb.workspace = true
+tempfile.workspace = true

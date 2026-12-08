@@ -1,16 +1,25 @@
 //! `risex-audit index`: stat, an account, a transaction, and the comparison with a scan.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use alloy::{
     primitives::{Address, B256, Bytes, aliases::U56},
     sol_types::SolEvent,
 };
+use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
 use risex_audit::index::{AccountArgs, CheckArgs, StatArgs, TxArgs, account, check, stat, tx};
-use risex_index::{Index, Pos, build::build};
-use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
+use risex_index::{
+    INDEX_DIR, Index, IndexError, Pos,
+    build::{BuildReport, index_pass},
+};
+
+/// One pass of the builder over the log in `dir`, in the store `dir/index`, which it opens and closes again.
+fn build(dir: &Path, stop: &AtomicBool) -> Result<BuildReport, IndexError> {
+    let index = Index::open(&dir.join(INDEX_DIR))?;
+    index_pass(&index, dir, stop, &mut None, &mut |_| {})
+}
 
 const fn tracked() -> Address {
     Address::repeat_byte(0xee)
@@ -107,7 +116,7 @@ fn blocks() -> Vec<LoggedBlock> {
 
 fn built(dir: &Path) {
     write_segment(dir, &meta(), &blocks(), 3).unwrap();
-    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    build(dir, &AtomicBool::new(false)).unwrap();
 }
 
 #[test]
@@ -237,6 +246,7 @@ fn anchor_with_user_six(dir: &Path) {
         perps_manager: a(0xa1),
         orders_manager: a(0xa2),
         collateral_manager: a(0xa3),
+        collateral_limit_keeper: a(0xa9),
         fee_manager: a(0xa4),
         funding: a(0xa5),
         account_registry: a(0xa6),
@@ -245,16 +255,32 @@ fn anchor_with_user_six(dir: &Path) {
     });
     state.register(a(6), 6);
     let path = dir.join("start-9.snap");
-    risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
-    risex_history::add_anchor(dir, &path).unwrap();
+    rise_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        9,
+        B256::repeat_byte(9),
+        1_009,
+        &state,
+    )
+    .unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
 }
 
+/// The newest anchor is another reducer's: the builder sets it aside, as no failure, and the addresses of its registry
+/// come from events alone. The check expects the same and finds no difference, where it used to end in the error of
+/// reading that anchor. A damaged newest anchor is a failure still.
 #[test]
-fn check_expects_the_addresses_of_the_newest_anchor() {
+fn check_sets_aside_a_newest_anchor_another_reducer_wrote_as_the_builder_does() {
     let dir = tempfile::tempdir().unwrap();
     write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
-    anchor_with_user_six(dir.path());
-    build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let path = rise_history::anchor_path(dir.path(), 9);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    rise_store::write(&path, old, 4153, 9, B256::repeat_byte(9), 1_009, &0u64).unwrap();
+    let built = build(dir.path(), &AtomicBool::new(false)).unwrap();
+    assert!(built.anchor_failed.is_none(), "{:?}", built.anchor_failed);
     let args = CheckArgs {
         log: dir.path().into(),
         accounts: 10,
@@ -264,6 +290,69 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
     };
     let report = check(&args).unwrap();
     assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    assert!(
+        report.set_aside_anchor.is_some(),
+        "the report says the anchor is set aside"
+    );
+
+    std::fs::write(&path, b"junk").unwrap();
+    let error = check(&args).unwrap_err();
+    assert!(format!("{error:#}").contains("9.snap"), "{error:#}");
+}
+
+/// An index that a build which could read the newest anchor seeded, audited once that anchor is another reducer's (an
+/// archived log checked by a newer build): the registry the build seeded cannot be told from a real difference, since
+/// the anchor is not decoded, so the report says the anchor is set aside and what that does to the differences.
+#[test]
+fn check_says_a_set_aside_newest_anchor_over_an_index_seeded_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
+    anchor_with_user_six(dir.path());
+    let built = build(dir.path(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(built.seeded, 1);
+    let path = rise_history::anchor_path(dir.path(), 9);
+    std::fs::remove_file(&path).unwrap();
+    let old = "0.0.1+contracts-v0.1.30+state-3";
+    rise_store::write(&path, old, 4153, 9, B256::repeat_byte(9), 1_009, &0u64).unwrap();
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert!(report.difference_count > 0, "the seeded addresses differ");
+    // Read through the JSON, which the command prints: the field is only there when something is said.
+    let said = serde_json::to_value(&report).unwrap();
+    let said = said["set_aside_anchor"]
+        .as_str()
+        .expect("the report says the anchor is set aside");
+    assert!(said.contains("block 9") && said.contains(old), "{said}");
+    assert!(said.contains("in the index and not in the log"), "{said}");
+}
+
+#[test]
+fn check_expects_the_addresses_of_the_newest_anchor() {
+    let dir = tempfile::tempdir().unwrap();
+    write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
+    anchor_with_user_six(dir.path());
+    build(dir.path(), &AtomicBool::new(false)).unwrap();
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    // An anchor this build reads is not set aside, so the report has no line about it.
+    assert!(
+        report.set_aside_anchor.is_none(),
+        "{:?}",
+        report.set_aside_anchor
+    );
     // `0x06` is user 6 now: its transaction is on the timeline and nothing waits under its address.
     assert_eq!(report.expected.pend, 0);
     assert_eq!(report.expected.addr, 2);
@@ -278,6 +367,7 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
             perps_manager: a(0xa1),
             orders_manager: a(0xa2),
             collateral_manager: a(0xa3),
+            collateral_limit_keeper: a(0xa9),
             fee_manager: a(0xa4),
             funding: a(0xa5),
             account_registry: a(0xa6),
@@ -286,8 +376,17 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
         });
         state.register(a(5), 55);
         let path = conflict.path().join("start-9.snap");
-        risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
-        risex_history::add_anchor(conflict.path(), &path).unwrap();
+        rise_store::write(
+            &path,
+            &risex_state::reducer_version(),
+            4153,
+            9,
+            B256::repeat_byte(9),
+            1_009,
+            &state,
+        )
+        .unwrap();
+        rise_history::add_anchor::<risex_dapp::Risex>(conflict.path(), &path).unwrap();
     }
     // The builder refuses it; the audit reads the index of a build made before the anchor arrived.
     let plain = tempfile::tempdir().unwrap();

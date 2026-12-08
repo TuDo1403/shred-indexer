@@ -1,0 +1,36 @@
+[package]
+name = "risex-state"
+description = "Pure reducer that rebuilds settled RISEx perps state from events"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+risex-abi.workspace = true
+alloy = { workspace = true, features = ["std", "serde"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[features]
+# A state with a value of its own in every field, for pinning the snapshot encoding in tests.
+fixture = []
+
+[dev-dependencies]
+proptest = "1"
+bincode.workspace = true
+# The fixture state the moved snapshot tests encode.
+risex-state = { path = ".", features = ["fixture"] }
+tempfile.workspace = true
+# Test-only: reading the recorded mainnet block. The library itself stays free of I/O crates.
+criterion = "0.7"
+rise-source.workspace = true
+rise-store.workspace = true
+risex-testkit.workspace = true
+
+[[bench]]
+name = "reduce"
+harness = false

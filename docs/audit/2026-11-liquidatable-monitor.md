@@ -1,7 +1,7 @@
 # The liquidatable monitor (plan 20)
 
-Results of `docs/superpowers/plans/2026-11-15-risex-indexer-20-liquidatable-monitor.md`, design
-`docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md`. Branch `tudo/monitor-7bc227`, from `main` at `9967e64`
+Results of `docs/superpowers/plans/2026-11-15-risex-indexer-20-liquidatable-monitor.md` at `81f3780c`, design
+`docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md` at `81f3780c`. Branch `tudo/monitor-7bc227`, from `main` at `9967e64`
 (main has since gained three CI-only commits). Nothing is pushed or merged. Chain: RISE mainnet (4153), contracts v0.1.30.
 
 What exists: the reducer reports the accounts and markets a transaction touched (`State::report_touched`, `take_touched_into`);

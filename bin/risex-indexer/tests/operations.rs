@@ -11,14 +11,16 @@ use std::{
 
 use alloy::primitives::B256;
 use common::{
-    VecSource, blocks, capture, monitor_options, options, run_from_logged, shreds,
+    VecSource, blocks, capture, glue, monitor_options, options, run_from_logged, shreds,
     with_snapshot_block,
 };
-use risex_indexer::{monitor::MonitorOptions, run::BookConfigs, run::write_report_file};
+use rise_engine::run::write_report_file;
+use risex_indexer::glue::NodeReads;
+use risex_indexer::monitor::MonitorOptions;
 
 struct NoBook;
 
-impl BookConfigs for NoBook {
+impl NodeReads for NoBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         pending().await
     }
@@ -37,44 +39,45 @@ fn poisoned() -> Arc<Mutex<()>> {
 }
 
 /// A shard thread that dies is named in the log where the run finds out, at `error`, and the run ends with it.
-#[tokio::test]
-async fn a_dead_shard_is_logged_where_it_is_found() {
-    let (captured, _guard) = capture();
-    let dir = tempfile::tempdir().unwrap();
-    let mut options = options();
-    options.monitor = Some(MonitorOptions {
-        shards: 2,
-        shard_hold: Some((poisoned(), None)),
-        ..monitor_options()
+#[test]
+fn a_dead_shard_is_logged_where_it_is_found() {
+    common::real_time_test(|| async {
+        let (captured, _guard) = capture();
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = MonitorOptions {
+            shards: 2,
+            shard_hold: Some((poisoned(), None)),
+            ..monitor_options()
+        };
+        let blocks = with_snapshot_block(blocks(30));
+        let ended = run_from_logged(
+            dir.path(),
+            VecSource {
+                blocks: blocks.clone(),
+                latency: Duration::from_millis(20),
+            },
+            shreds(&blocks[1..]),
+            &options(),
+            glue(NoBook).with_monitor(Some(monitor)),
+            tokio::time::sleep(Duration::from_secs(3)),
+            pending(),
+            None,
+        )
+        .await;
+        let log = captured.log();
+        assert!(
+            log.lines().any(|l| l.contains("ERROR")
+                && l.contains("of a critical plugin")
+                && l.contains("ended: its output stopped")),
+            "{log}"
+        );
+        assert!(
+            ended
+                .unwrap_err()
+                .to_string()
+                .contains("ended: its output stopped")
+        );
     });
-    let blocks = with_snapshot_block(blocks(30));
-    let ended = run_from_logged(
-        dir.path(),
-        VecSource {
-            blocks: blocks.clone(),
-            latency: Duration::from_millis(20),
-        },
-        shreds(&blocks[1..]),
-        &options,
-        &NoBook,
-        tokio::time::sleep(Duration::from_secs(3)),
-        pending(),
-        None,
-    )
-    .await;
-    let log = captured.log();
-    assert!(
-        log.lines().any(|l| l.contains("ERROR")
-            && l.contains("monitor shard")
-            && l.contains("ended: its verdicts stopped")),
-        "{log}"
-    );
-    assert!(
-        ended
-            .unwrap_err()
-            .to_string()
-            .contains("ended: its verdicts stopped")
-    );
 }
 
 #[test]
@@ -102,7 +105,7 @@ fn an_unwritable_report_is_a_warning() {
 #[test]
 fn taking_the_locks_makes_the_out_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = risex_indexer::run::RunPaths {
+    let paths = rise_engine::run::RunPaths {
         out_snapshot: dir.path().join("state.snap"),
         out: dir.path().join("out"),
         log: None,

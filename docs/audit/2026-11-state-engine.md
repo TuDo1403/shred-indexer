@@ -1,7 +1,7 @@
 # The state engine and start-up from the log
 
-Plan 16 (`docs/superpowers/plans/2026-11-13-risex-indexer-16-state-engine.md`), step 2 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153, contracts v0.1.30.
+Plan 16 (`docs/superpowers/plans/2026-11-13-risex-indexer-16-state-engine.md` at `81f3780c`), step 2 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153, contracts v0.1.30.
 
 What changed in the code: a new crate, `risex-history`, keeps three things beside the event log of plan 15 in its
 directory: anchors (`anchors/<block>.snap`, a state imported from the chain, kept for good), history snapshots

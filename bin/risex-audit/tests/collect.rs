@@ -9,14 +9,15 @@ use alloy::primitives::{B256, U256, b256};
 use common::{
     LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML, fixture_diff_json, fixture_preimages, fixture_slots,
 };
+use rise_source::{BlockSource, FileSource};
 use risex_audit::{
-    collect::{Attributor, PrestateDiff, class_of},
-    layout::Layout,
-    resolve::Roots,
+    collect::{Attributor, CollectArgs, PrestateDiff, class_of, run},
+    ctx::ChainArgs,
     trace::Preimages,
 };
 use risex_config::Emitters;
-use risex_source::{BlockSource, FileSource};
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 
 const TX: B256 = b256!("675357510d13e83dd318d99cb64f53e032abca33d1b993587b582b8ebd7c6540");
 const ORDER_RISK: &str = "risex.storage.perps.market.TradingAccount+0[0x2][0x883]+2";
@@ -151,4 +152,62 @@ async fn class_is_sorted_and_deduplicated() {
     );
     let logless = block.txs.iter().find(|t| t.logs.is_empty()).unwrap();
     assert_eq!(class_of(logless, &emitters), "");
+}
+
+/// A range that ends before it starts samples nothing, and the command went on to write an empty file and exit 0:
+/// it is refused at the start, before the chain files are read: they are not there, so a check made after loading
+/// them would fail on that instead.
+#[tokio::test]
+async fn a_range_that_ends_before_it_starts_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(CollectArgs {
+        chain: ChainArgs {
+            config: dir.path().join("missing.toml"),
+            roots: dir.path().join("missing-roots.toml"),
+            layout: dir.path().join("missing-layout.json"),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.path().to_path_buf(),
+        from: 5,
+        to: 4,
+        per_class: 3,
+        out: dir.path().join("rows.jsonl"),
+        txs: Vec::new(),
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), "--from 5 is after --to 4");
+    assert!(!dir.path().join("rows.jsonl").exists());
+}
+
+/// A `--out` that cannot be made is refused before the recordings are read, or the run is lost after them: the
+/// directory holds no block, so a read first would fail on that instead.
+#[tokio::test]
+async fn an_out_that_cannot_be_made_is_refused_before_the_recordings_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let out = file.join("rows.jsonl");
+    let error = run(CollectArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            // Nothing listens here: the node is never reached.
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.path().to_path_buf(),
+        from: 1,
+        to: 1,
+        per_class: 3,
+        out: out.clone(),
+        txs: Vec::new(),
+    })
+    .await
+    .unwrap_err();
+    let said = format!("{error:#}");
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
 }

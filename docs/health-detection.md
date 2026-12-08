@@ -3,11 +3,11 @@
 How the indexer finds the accounts below their maintenance margin, what that costs as the exchange grows,
 and how it compares with `risex-liquidator`, the Go backend and other exchanges. Figures are the recorded
 ones (`docs/audit/2026-11-liquidatable-monitor.md`, `2026-11-monitor-loop-cost.md`,
-`2026-11-hot-loop-split.md`); nothing here is a new measurement. Code: `crates/risex-views`
-(`risk.rs`, `publish.rs`, `shard.rs`, `wake.rs`), driven from `bin/risex-indexer/src/pending.rs`.
+`2026-11-hot-loop-split.md`); nothing here is a new measurement. Code: `crates/plugins/risex-risk`
+(`risk.rs`, `publish.rs`, `shard.rs`, `wake.rs`), run by the plugin host (`crates/rise/rise-engine/src/host`) on the pending thread.
 
 Names: the **exact recheck** and the **wake filter** were called step B and step C in the plans and audit
-documents, and still are in some code comments and test names.
+documents.
 
 ## 1. The problem
 
@@ -123,12 +123,13 @@ What does not scale, stated plainly:
 - **Cross-margin accounts have no single liquidation price.** A unit's boundary in one market moves with
   the others, so the per-market threshold is a bound, re-registered after every check. Splitting the slack
   equally among the legs is simple and not optimal: a unit can be woken by a market that barely affects it.
-- **The publisher is on the pending thread.** Its flush still compares every market row after an oracle
-  write and the shard recomputes every leg of a rechecked account; plan 25 cuts both.
+- **The publisher is on the pending thread.** After a feed write its flush compares only the markets bound to
+  that feed; after an oracle written as a whole, or a move of the block's time, it compares every market row
+  (`publish.rs`, `flush` and `time_moved`). The shard keeps each leg's contribution and recomputes only the
+  legs whose record or market row changed.
 - **A hand-over to a shard thread costs about 10 to 25 µs**, so threads pay off only when a recheck costs
   more than about 50 µs: at 16x always, at 1x only in the larger markets.
-- **Shards on other machines are designed for, not built**, and the latency stamp for threaded shards
-  currently stops at the publisher (also plan 25).
+- **Shards on other machines are designed for, not built** (section 7).
 
 ## 5. Compared with the other two RISEx detectors
 
@@ -205,10 +206,8 @@ What the public designs have in common, and where this one differs:
 
 In order of expected effect on time from shred to verdict:
 
-1. Plan 25: stamp the verdict at the shard, compare only the rows a feed is bound to, keep each leg's
-   contribution in the shard.
-2. One queue message per shard per flush: tried (plan 26) and reverted twice. On a verdict stamped once per flush the
-   two shard median was not lower than the stamp-only binary's (`docs/audit/2026-11-shard-handover.md`).
-3. Divide the slack by sensitivity rather than equally, to wake fewer units per tick; needs a benchmark
+1. One queue message per shard per flush: tried and reverted twice. On a verdict stamped once per flush the
+   two shard median was not lower than without the hand-over (`docs/audit/2026-11-shard-handover.md`).
+2. Divide the slack by sensitivity rather than equally, to wake fewer units per tick; needs a benchmark
    and the same equality tests.
-4. Shards as separate processes fed the ordered updates, when one machine's cores are not enough.
+3. Shards as separate processes fed the ordered updates, when one machine's cores are not enough.

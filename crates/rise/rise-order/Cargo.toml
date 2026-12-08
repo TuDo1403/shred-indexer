@@ -1,0 +1,22 @@
+[package]
+name = "rise-order"
+description = "Orders live shreds and sealed blocks into one stream of transactions, seals and rollbacks"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-plugin.workspace = true
+rise-source.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+serde_json.workspace = true
+stateright = "0.31.0"

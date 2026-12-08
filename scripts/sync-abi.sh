@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds crates/risex-abi/abi/risex_events.json: every event declared by an artifact compiled from the contracts
+# Builds crates/risex/risex-abi/abi/risex_events.json: every event declared by an artifact compiled from the contracts
 # repo's src/ tree, one entry per distinct signature.
 #
 # usage: scripts/sync-abi.sh <path-to-risex-contracts>   (run `forge build` there first)
 set -euo pipefail
 
 contracts="${1:?usage: sync-abi.sh <path-to-risex-contracts>}"
-abi_dir="$(cd "$(dirname "$0")/.." && pwd)/crates/risex-abi/abi"
+abi_dir="$(cd "$(dirname "$0")/.." && pwd)/crates/risex/risex-abi/abi"
 
 # Artifacts outside src/ whose events RISEx contracts emit on mainnet. Add a name here instead of widening the
 # src/ filter, so test and mock events stay out.

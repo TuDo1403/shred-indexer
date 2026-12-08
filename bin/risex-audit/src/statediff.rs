@@ -10,8 +10,8 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use eyre::{WrapErr, bail, ensure};
-use risex_reducer::{reducer::InexactRow, write_jsonl};
+use eyre::{WrapErr, ensure};
+use risex_dapp::{InexactRow, write_jsonl};
 use risex_state::{
     gaps::Gaps,
     reduce::Inexact,
@@ -24,7 +24,7 @@ use crate::diff::{diff_books, diff_gaps, diff_oracle};
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct StateDiff {
-    /// `registry`, `market`, `position`, `balance`, `fee`, `book`, `gaps` or `oracle`.
+    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `book`, `gaps` or `oracle`.
     pub area: &'static str,
     /// Which instance: `market 2 user 9`.
     pub key: String,
@@ -40,7 +40,7 @@ pub struct StateDiff {
 #[derive(Debug, Default, Serialize)]
 pub struct DiffSummary {
     /// Keys compared: positions, balances, markets, accounts, fee tiers, books, gap entries, oracle
-    /// markets.
+    /// markets, unknown Isolated pairs (`isolatedUnknown`; their differences are under `position`).
     pub compared: BTreeMap<&'static str, u64>,
     /// Fields that differ. An area without a difference has no entry.
     pub different: BTreeMap<&'static str, u64>,
@@ -62,10 +62,12 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 ///
 /// `inexact` is what the left state's run reported. Exactly what each report spoils is excluded, and
 /// counted: a `TakerFlip` the position and its owner's balances, an `IsolatedMakerCredit` the position's
-/// isolated balance (only that earmark is wrong), a `RestingGap` the account's gaps in that market. A gap
+/// isolated balance (only that earmark is wrong), either of them the pair's unknown mark too (the reducer
+/// marks the balance unknown where it reports it), a `RestingGap` the account's gaps in that market. A gap
 /// the left state does not know is excluded and counted the same way, reported or not. A key only one
 /// side holds is compared with the default the other side reads for it, so a position that is all zero
-/// on the side that has it is no difference.
+/// on the side that has it is no difference. The oracle is compared for every market either side holds, and
+/// the Isolated balances unknown (`State::isolated_unknowns`) must be the same pairs on both sides.
 #[expect(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
@@ -236,6 +238,26 @@ pub fn diff_states(
         }
     }
 
+    // The Isolated balances a side does not know: the same pairs must be unknown on both sides. The reducer
+    // marks a pair unknown where it reports it, and an import never does, so a reported pair is excluded.
+    let unknown: BTreeSet<(u16, u32)> = both.iter().flat_map(|s| s.isolated_unknowns()).collect();
+    let mut unknown_compared = 0;
+    for (market, user) in unknown {
+        if excluded_isolated.contains(&(market, user)) || excluded_pairs.contains(&(market, user)) {
+            excluded += 1;
+            continue;
+        }
+        unknown_compared += 1;
+        field(
+            "position",
+            &format!("market {market} user {user}"),
+            "isolatedUnknown",
+            &left.isolated_unknown(market, user),
+            &right.isolated_unknown(market, user),
+        );
+    }
+    compared("isolatedUnknown", unknown_compared);
+
     let balances: BTreeSet<(Address, u32)> = both
         .iter()
         .flat_map(|s| s.balances().map(|(key, _)| key))
@@ -255,6 +277,71 @@ pub fn diff_states(
             "balance",
             &left.balance(token, user),
             &right.balance(token, user),
+        );
+    }
+
+    // The manager's limits: the keeper's policy, the global bucket as configured, the balance of each token.
+    let (a, b) = (left.limit_policy(), right.limit_policy());
+    field(
+        "limits",
+        "policy",
+        "tokenCapBps",
+        &a.token_cap_bps,
+        &b.token_cap_bps,
+    );
+    field(
+        "limits",
+        "policy",
+        "globalCapBps",
+        &a.global_cap_bps,
+        &b.global_cap_bps,
+    );
+    field(
+        "limits",
+        "policy",
+        "tokenWindowBlocks",
+        &a.token_window_blocks,
+        &b.token_window_blocks,
+    );
+    field(
+        "limits",
+        "policy",
+        "globalWindowBlocks",
+        &a.global_window_blocks,
+        &b.global_window_blocks,
+    );
+    let bucket = |s: &State| {
+        s.global_bucket()
+            .map_or("unknown".to_owned(), |b| format!("{b:?}"))
+    };
+    field(
+        "limits",
+        "global bucket",
+        "config",
+        &bucket(left),
+        &bucket(right),
+    );
+    let tokens: BTreeSet<Address> = both.iter().flat_map(|s| s.manager_tokens()).collect();
+    compared("limits", tokens.len() + 2);
+    for token in tokens {
+        let held = |s: &State| {
+            s.manager_balance(&token)
+                .map_or("none".to_owned(), |b| b.to_string())
+        };
+        field(
+            "limits",
+            &format!("token {token}"),
+            "managerBalance",
+            &held(left),
+            &held(right),
+        );
+        let listed = |s: &State| format!("{:?}", s.token_supported(&token));
+        field(
+            "limits",
+            &format!("token {token}"),
+            "supported",
+            &listed(left),
+            &listed(right),
         );
     }
 
@@ -373,8 +460,11 @@ pub fn diff_states(
     }
     compared("gaps", gap_keys);
 
-    let last = markets.last().copied().unwrap_or(0);
-    compared("oracle", usize::from(last));
+    // Every market either side's oracle holds, 0 included: the oracle has markets the perps do not. An id
+    // neither holds reads as the default on both sides, equal by definition, so it is not counted.
+    let held: BTreeSet<u16> = both.iter().flat_map(|s| s.oracle().market_ids()).collect();
+    compared("oracle", held.len());
+    let last = held.last().copied().unwrap_or(0);
     for diff in diff_oracle(left.oracle(), right.oracle(), last) {
         field(
             "oracle",
@@ -410,10 +500,8 @@ pub struct DiffArgs {
 /// Runs the `diff-snapshots` command: writes the differences and prints the summary. `Ok(false)` when
 /// anything differs.
 pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
-    let (left_header, left) = risex_store::read(&args.left)
-        .wrap_err_with(|| format!("reading {}", args.left.display()))?;
-    let (right_header, right) = risex_store::read(&args.right)
-        .wrap_err_with(|| format!("reading {}", args.right.display()))?;
+    let (left_header, left) = crate::ctx::read_snapshot(&args.left)?;
+    let (right_header, right) = crate::ctx::read_snapshot(&args.right)?;
     ensure!(
         (left_header.chain_id, left_header.block) == (right_header.chain_id, right_header.block),
         "the snapshots are of different blocks: {} and {}",
@@ -435,21 +523,13 @@ pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
             rows.push(serde_json::from_str(line).wrap_err("parsing an inexact row")?);
         }
     }
-    let pairs = rows
+    let pairs: Vec<_> = rows
         .iter()
-        .map(|row| {
-            let why = match row.reason.as_str() {
-                "TakerFlip" => Inexact::TakerFlip,
-                "IsolatedMakerCredit" => Inexact::IsolatedMakerCredit,
-                "RestingGap" => Inexact::RestingGap,
-                other => bail!("unknown inexact reason `{other}`"),
-            };
-            Ok((row.market, row.user, why))
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
+        .map(|row| (row.market, row.user, row.reason))
+        .collect();
     let mut by_reason: BTreeMap<&str, u64> = BTreeMap::new();
     for row in &rows {
-        *by_reason.entry(&row.reason).or_default() += 1;
+        *by_reason.entry(row.reason.name()).or_default() += 1;
     }
     let (diffs, summary) = diff_states(&left, &right, &pairs);
     write_jsonl(&args.out, &diffs)?;

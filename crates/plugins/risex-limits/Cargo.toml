@@ -1,0 +1,19 @@
+[package]
+name = "risex-limits"
+description = "The limit keeper as a plugin: the intent to sync the collateral manager's withdrawal limits once its TVL has moved"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }
+rise-plugin.workspace = true
+risex-state.workspace = true
+
+[dev-dependencies]
+risex-dapp.workspace = true
+risex-testkit.workspace = true

@@ -1,6 +1,6 @@
 # Exact from the shred's storage changes: proof and numbers
 
-Date: 2026-11-17. Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-27-exact-from-storage.md`.
+Date: 2026-11-17. Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-27-exact-from-storage.md` at `81f3780c`.
 Tool: `risex-audit shreds record` and `shreds check` (this branch).
 
 ## Task 1: are a shred's storage words complete and equal to the state?
@@ -316,14 +316,16 @@ re-graded by what a user would get:
   attempts with words only, and did not say how much of A was the fallback; corrected above, with
   `exact_from_prior` to count it.
 - **Deferred minors.** The prior is the value before the mark, not before the shred, so a shred that arrives
-  without `stateChanges` leaves marks that the next shred with words can settle with a stale prior, and a leftover
+  without `stateChanges` left marks that the next shred with words settled with a stale prior (fixed: with `Raw`
+  the stream gives such a frame the text `null`, and its marks are given up), and a leftover
   can cross a block through a transaction without logs; a node that lists net changes only could restore an
   intermediate value (Task 1 proves only that a changed field is listed); a sealed `TakerFlip` sets an explicit
   zero balance for every token the user never held, which makes `states_equal` false with two or more collateral
   tokens; the counters count a replayed shred twice and `patched` includes zero-field settles; the cost with the
   flags on and no mark is a copy of about 3 KB per shred, one map insert per shred and one lookup per emitted
   transaction (1.4 % of parse; the live round shows no difference); no run-level test has a rollback with the
-  layout flags on, two kinds of mark on one account in one shred, or a shred with no storage followed by one with.
+  layout flags on, or two kinds of mark on one account in one shred; a shred with no storage followed by one with is now
+  `bin/risex-indexer/tests/exact.rs::a_shred_without_state_changes_gives_up_its_marks_for_good`.
 
 After the review, for the pull request's gates: `bin/risex-audit/src/shreds.rs` (883 lines, over the 800 limit)
 was split into `shreds/mod.rs`, `recording.rs` and `checking.rs` as a pure move (`Move: yes`, `scripts/check-move.sh`

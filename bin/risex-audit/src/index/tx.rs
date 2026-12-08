@@ -1,8 +1,8 @@
 use std::fmt::Debug;
 
 use alloy::primitives::Address;
+use rise_log::Reader;
 use risex_index::Table;
-use risex_log::Reader;
 use serde::Serialize;
 
 use super::{TxArgs, open};

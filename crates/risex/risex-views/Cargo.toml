@@ -1,0 +1,29 @@
+[package]
+name = "risex-views"
+description = "Read functions over the reducer state: account margin and health, market prices and depth"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "serde"] }
+risex-state.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# Test-only: events for the reducer, to reach states only it can produce.
+risex-abi.workspace = true
+bincode.workspace = true
+rise-source.workspace = true
+criterion = "0.7"
+rise-store.workspace = true
+risex-testkit.workspace = true
+
+[[bench]]
+name = "views"
+harness = false
+

@@ -1,6 +1,6 @@
 # The account history service: what it answers and what it refuses
 
-Date: 2026-11-23. Plan 37 (`docs/superpowers/plans/2026-11-20-risex-indexer-37-account-history.md`), which supersedes plan 21.
+Date: 2026-11-23. Plan 37 (`docs/superpowers/plans/2026-11-20-risex-indexer-37-account-history.md` at `81f3780c`), which supersedes plan 21.
 Built and measured on a copy (`data/api-work`) of the mainnet log of 2026-11-14: blocks 26,996,811 to 27,065,797 (68,987 blocks,
 69 sealed segments to 27,065,179 and an open segment of 618 blocks), three anchors (27,032,810, 27,052,810, 27,065,179), 16
 history snapshots. Release build, Apple silicon, 14 cores, 36 GB. `data/mainnet` was never written: the segments are links, the
@@ -258,7 +258,7 @@ moved from a dev-dependency to a dependency of `risex-index`, and `risex-api` us
 
 ## 11. The whole-branch review
 
-A fresh-context review (Opus 5.5, read-only, the plan's Review Focus verbatim) found no Critical issue and approved with fixes.
+A fresh-context review (read-only, the plan's Review Focus verbatim) found no Critical issue and approved with fixes.
 **Fixed in one pass:** (1) the open segment's tail was built under a global mutex while waiting for a permit, so one waiting request
 blocked warm ones and a timeout cascaded; it is now looked up under the lock and built outside it; (2) `refresh` read the open segment
 twice while holding the index write lock, stalling every request every 2 s; the files are now read with no lock held, and refreshes

@@ -3,12 +3,14 @@
 //! until the writer laps it rejoins, says so, and goes on, or, with `--no-rejoin`, exits 1 as before.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use risex_feed::{
-    Mirror, ReadError, Reader, Writer,
-    frame::Frame,
-    full::{full_path, write_full},
-};
-use risex_views::{At, Publisher, Shard, Update};
+mod common;
+
+use common::{after_tx, push_frame, start, wait_until_open, write_full};
+use rise_feed::{Mirror, ReadError, Reader, Writer, frame::Frame, full::full_path};
+use rise_plugin::{At, Frame as Plugged};
+use risex_risk::Shard;
+use risex_risk::{RING_ID, RiskItem, mirror_worker};
+use risex_testkit::child::Reaped;
 use risex_watch::watch::{Line, Watcher};
 use std::{
     cell::Cell,
@@ -38,36 +40,30 @@ fn write_joinable_ring(
     state.report_touched(true);
     state.take_touched();
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut writer = Writer::create(path, bytes).unwrap();
-    let mut publisher = Publisher::new(1);
-    let mut shard = Shard::with_wake(true);
+    let mut writer = Writer::create(path, bytes, RING_ID).unwrap();
+    let (mut publisher, opening) = start(&state);
+    let mut shard = Shard::with_wake(true).keep_rechecked();
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let counted = Cell::new(0usize);
-    let mut users: Vec<u32> = Vec::new();
     let mut clock = 1_000_000_000u64;
-    let mut emit = |update: Update, at: At, shard: &mut Shard, writer: &mut Writer| {
+    let mut emit = |frame: Plugged<RiskItem>, shard: &mut Shard, writer: &mut Writer| {
         let mut changes = Vec::new();
-        if matches!(update, Update::Commit) {
+        if let Plugged::Commit(at) = frame {
             clock += 1_000;
             writer.push_commit(at, clock);
-            shard.apply(update, &mut changes);
-            let lines = watcher.commit(shard, &users, &changes, at);
-            users.clear();
+            shard.apply(frame, &mut changes);
+            let lines = watcher.commit(shard, &changes, at);
             commits.push((at, lines));
             counted.set(commits.len());
         } else {
-            writer.push_update(&update);
-            if let Update::Record(record) = &update {
-                users.push(record.user);
-            }
-            shard.apply(update, &mut changes);
+            push_frame(writer, &frame);
+            shard.apply(frame, &mut changes);
         }
     };
-    let start = At { block: 0, tx: 0 };
-    publisher.start(&state, &mut |_, update| {
-        emit(update, start, &mut shard, &mut writer);
-    });
+    for frame in opening {
+        emit(frame, &mut shard, &mut writer);
+    }
     let (mut percent, mut pushed, mut cut) = (100, 0usize, 0);
     for (b, block) in all.iter().take(blocks).enumerate() {
         if b == join_at + 1 {
@@ -83,9 +79,9 @@ fn write_joinable_ring(
                 block: block.number,
                 tx: tx.tx_index,
             };
-            publisher.after_tx(&mut state, !report.is_clean(), at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in after_tx(&mut publisher, &mut state, !report.is_clean(), at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
         publisher.sealed(block.number);
         if b % 5 == 4 && pushed < 5 {
@@ -98,9 +94,9 @@ fn write_joinable_ring(
                 block: block.number,
                 tx: u32::MAX,
             };
-            publisher.after_tx(&mut state, false, at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in after_tx(&mut publisher, &mut state, false, at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
         if b == join_at {
             write_full(&full_path(path), writer.run_id(), block.number, &state).unwrap();
@@ -123,10 +119,10 @@ fn a_watcher_started_after_the_opening_set_was_overwritten_joins_and_reports_wha
     let ring = dir.path().join("updates.ring");
     let (commits, cut) = write_joinable_ring(&ring, 32 << 20, 25, 19);
     assert!(
-        matches!(Reader::open(&ring), Err(ReadError::TooLate)),
+        matches!(Reader::open(&ring, RING_ID), Err(ReadError::TooLate)),
         "the test needs the opening set gone"
     );
-    let joined = Mirror::join(&ring, true, Duration::ZERO);
+    let joined = Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true));
     assert!(
         joined.is_ok(),
         "and the cut still there: {:?}",
@@ -184,15 +180,17 @@ fn a_watcher_started_after_the_opening_set_was_overwritten_joins_and_reports_wha
 /// Returns the writer, to lap the program while it sleeps.
 fn opening_set_only(ring: &Path) -> Writer {
     let state = risex_testkit::replay_state();
-    let mut writer = Writer::create(ring, 4 << 20).unwrap();
-    Publisher::new(1).start(&state, &mut |_, update| match update {
-        Update::Commit => {
-            writer.push_commit(At { block: 0, tx: 0 }, 1);
+    let mut writer = Writer::create(ring, 4 << 20, RING_ID).unwrap();
+    for frame in start(&state).1 {
+        match frame {
+            Plugged::Commit(at) => {
+                writer.push_commit(at, 1);
+            }
+            frame => {
+                push_frame(&mut writer, &frame);
+            }
         }
-        update => {
-            writer.push_update(&update);
-        }
-    });
+    }
     writer
 }
 
@@ -201,14 +199,15 @@ fn opening_set_only(ring: &Path) -> Writer {
 fn lap_it(writer: &mut Writer, ring: &Path) {
     let state = risex_testkit::replay_state();
     for _ in 0..(4 << 20) / 8 + 1_000 {
-        writer.push(&Frame::Update(Update::Settled));
+        writer.push(&Frame::<RiskItem>::Settled);
     }
     writer.block_starts(101, None);
     writer.push_commit(At { block: 101, tx: 0 }, 2);
     write_full(&full_path(ring), writer.run_id(), 100, &state).unwrap();
 }
 
-fn slow(ring: &Path, out: &Path, extra: &[&str]) -> std::process::Child {
+/// A `feed-watch` that polls slowly, killed if the test fails before it waits: the child holds the test's output.
+fn slow(ring: &Path, out: &Path, extra: &[&str]) -> Reaped {
     let mut args = vec![
         "--feed",
         ring.to_str().unwrap(),
@@ -220,11 +219,13 @@ fn slow(ring: &Path, out: &Path, extra: &[&str]) -> std::process::Child {
         out.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_feed-watch"))
-        .args(args)
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+    Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_feed-watch"))
+            .args(args)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -234,6 +235,7 @@ fn a_watcher_slowed_until_lapped_rejoins_says_so_and_goes_on() {
     let out = dir.path().join("lines.jsonl");
     let mut writer = opening_set_only(&ring);
     let child = slow(&ring, &out, &[]);
+    wait_until_open(&out);
     thread::sleep(Duration::from_millis(500));
     lap_it(&mut writer, &ring);
     let ran = child.wait_with_output().unwrap();
@@ -265,6 +267,7 @@ fn with_no_rejoin_a_lapped_watcher_exits_1_as_before() {
     let out = dir.path().join("lines.jsonl");
     let mut writer = opening_set_only(&ring);
     let child = slow(&ring, &out, &["--no-rejoin"]);
+    wait_until_open(&out);
     thread::sleep(Duration::from_millis(500));
     lap_it(&mut writer, &ring);
     let ran = child.wait_with_output().unwrap();

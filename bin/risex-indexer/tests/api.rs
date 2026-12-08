@@ -6,7 +6,7 @@ mod common;
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -15,14 +15,12 @@ use alloy::{
     sol_types::SolEvent,
 };
 use clap::Parser;
+use rise_engine::serve::READ_TIMEOUT;
+use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_api::{Limits, Source};
-use risex_indexer::{
-    api::{ApiArgs, ApiConfig, OPENAPI, ROUTES, serve_api},
-    serve::READ_TIMEOUT,
-};
-use risex_log::{LoggedBlock, Meta, OpenSegment, write_segment};
-use risex_source::{Block, TxLogs};
+use risex_indexer::api::{ApiArgs, ApiConfig, OPENAPI, ROUTES, serve_api};
 use risex_state::state::{Contracts, State};
 use serde_json::{Value, json};
 use tokio::{
@@ -100,6 +98,7 @@ fn log_dir() -> tempfile::TempDir {
         perps_manager: Address::repeat_byte(1),
         orders_manager: Address::repeat_byte(2),
         collateral_manager: CM,
+        collateral_limit_keeper: Address::repeat_byte(0x9a),
         fee_manager: Address::repeat_byte(4),
         funding: Address::repeat_byte(5),
         account_registry: Address::repeat_byte(6),
@@ -110,9 +109,18 @@ fn log_dir() -> tempfile::TempDir {
     state.set_token_decimals(TOKEN, 6);
     let path = dir.path().join("start.snap");
     let b = logged(100);
-    risex_store::write(&path, 4153, 100, b.hash, b.timestamp, &state).unwrap();
-    risex_history::add_anchor(dir.path(), &path).unwrap();
-    risex_index::build::build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    rise_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        b.hash,
+        b.timestamp,
+        &state,
+    )
+    .unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &path).unwrap();
+    common::build_index(dir.path());
     dir
 }
 
@@ -355,6 +363,30 @@ async fn a_request_over_its_time_is_504() {
     assert_eq!(reply.json()["error"], json!("timeout"));
 }
 
+/// The caller gives up on the read, which goes on and ends in `Timeout` itself: one request, one count.
+#[tokio::test]
+async fn a_request_that_ran_out_of_time_is_counted_once() {
+    let s = Service::start(
+        Limits {
+            request_timeout: Duration::ZERO,
+            ..Limits::default()
+        },
+        ApiConfig::default(),
+    )
+    .await;
+    assert_eq!(s.get("/v1/accounts/9/txs").await.code, 504);
+    // The read counts its request when it ends, after the reply; wait for that.
+    for _ in 0..500 {
+        let counts = s.source.status().unwrap().counts;
+        if counts.contains_key("requests.account_txs") {
+            assert_eq!(counts["errors.timeout"], 1, "{counts:?}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the read never ended");
+}
+
 #[tokio::test]
 async fn a_malformed_id_cursor_range_or_query_is_400() {
     let s = Service::default().await;
@@ -411,8 +443,11 @@ async fn a_limit_above_the_maximum_is_clamped_and_said() {
     );
 }
 
+/// `openapi.json` and [`ROUTES`] name the same paths, and each is a `GET`. `ROUTES` is a list kept beside the router's
+/// `match` and read by no code but this test, and the `match` cannot be enumerated: a path added to it alone is served
+/// and undocumented with this test green.
 #[test]
-fn every_route_is_in_openapi_json_and_the_reverse() {
+fn openapi_json_and_the_routes_list_name_the_same_paths_and_each_is_a_get() {
     let spec: Value = serde_json::from_str(OPENAPI).unwrap();
     let mut documented: Vec<&str> = spec["paths"]
         .as_object()
@@ -484,6 +519,129 @@ fn the_default_address_is_loopback_and_every_limit_has_a_flag() {
     );
     assert_eq!((args.cache_mb, args.heavy, args.timeout_secs), (64, 3, 5));
     assert_eq!((args.refresh_secs, args.max_connections), (1, 9));
+}
+
+/// A limit of 0 does nothing useful: `--page-max 0` clamps every page to no transactions and no cursor,
+/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`), `--timeout-secs 0` answers every read
+/// `504`, `--max-connections 0` closes every connection, `--cold-segments 0` and `--heavy 0` run as 1, and
+/// `--refresh-secs 0` reopens every 100 ms. The parser's range refuses it.
+fn zero_is_refused(flag: &str) {
+    let refused = ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).unwrap_err();
+    assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
+    assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "1"]).is_ok());
+}
+
+/// The service runs with the periods and the cap its flags say, not [`ApiConfig::default`]'s.
+#[test]
+fn the_listener_config_is_the_flags() {
+    let parse = |extra: &[&str]| ApiArgs::try_parse_from([&["api", "--log", "x"], extra].concat());
+    let args = parse(&["--refresh-secs", "30", "--max-connections", "9"]).unwrap();
+    let config = args.config();
+    assert_eq!(config.refresh, Duration::from_secs(30));
+    assert_eq!(config.max_connections, 9);
+    assert_eq!(config.slow, ApiConfig::default().slow);
+    let defaults = parse(&[]).unwrap().config();
+    assert_eq!(defaults.refresh, ApiConfig::default().refresh);
+    assert_eq!(
+        defaults.max_connections,
+        ApiConfig::default().max_connections
+    );
+}
+
+#[test]
+fn a_page_max_of_zero_is_refused() {
+    zero_is_refused("--page-max");
+}
+
+#[test]
+fn a_page_default_of_zero_is_refused() {
+    zero_is_refused("--page-default");
+}
+
+#[test]
+fn a_cold_segment_limit_of_zero_is_refused() {
+    zero_is_refused("--cold-segments");
+}
+
+#[test]
+fn a_heavy_limit_of_zero_is_refused() {
+    zero_is_refused("--heavy");
+}
+
+#[test]
+fn a_timeout_of_zero_is_refused() {
+    zero_is_refused("--timeout-secs");
+}
+
+#[test]
+fn a_refresh_period_of_zero_is_refused() {
+    zero_is_refused("--refresh-secs");
+}
+
+/// `--refresh-secs` runs from 1 to 86,400 (a day), as `index --idle` does: a refresher that waits longer is a setting
+/// no one means. It is input validation, not what keeps the refresher from a panic: `waiting::wait` refuses by itself a
+/// period past what the clock counts (`u64::MAX` seconds), as its own error.
+#[test]
+fn a_refresh_period_past_a_day_is_refused() {
+    let parse = |secs: &str| ApiArgs::try_parse_from(["api", "--log", "x", "--refresh-secs", secs]);
+    for refused in ["86401", "18446744073709551615"] {
+        let kind = parse(refused).unwrap_err().kind();
+        assert_eq!(kind, clap::error::ErrorKind::ValueValidation, "{refused}");
+    }
+    assert!(parse("86400").is_ok());
+}
+
+/// `--cache-mb` becomes bytes by a shift of 20 in a `u64`, which drops the high bits from 2^44 megabytes: the parser
+/// stops at 2^44 - 1, the last count the shift keeps whole. No cache at all (0) is a setting.
+#[test]
+fn a_cache_that_does_not_fit_in_bytes_is_refused() {
+    let parse = |mb: &str| ApiArgs::try_parse_from(["api", "--log", "x", "--cache-mb", mb]);
+    for refused in ["17592186044416", "17592186044417", "18446744073709551615"] {
+        let kind = parse(refused).unwrap_err().kind();
+        assert_eq!(kind, clap::error::ErrorKind::ValueValidation, "{refused}");
+    }
+    let largest = parse("17592186044415").unwrap().cache_mb;
+    assert_eq!((largest << 20) >> 20, largest);
+    assert_eq!(parse("0").unwrap().cache_mb, 0);
+}
+
+#[test]
+fn a_connection_cap_of_zero_is_refused() {
+    zero_is_refused("--max-connections");
+}
+
+/// A default page above the maximum would answer every request that names no limit with the maximum and
+/// `limit_clamped: true`, for a limit the request never gave: the start is refused, before the log is opened.
+#[tokio::test]
+async fn a_default_page_above_the_maximum_is_refused_at_start() {
+    let args = ApiArgs::try_parse_from([
+        "api",
+        "--log",
+        "/nonexistent",
+        "--page-default",
+        "600",
+        "--page-max",
+        "500",
+    ])
+    .unwrap();
+    let error = risex_indexer::api::run(args).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "--page-default 600 is above --page-max 500"
+    );
+}
+
+/// The cap is a tokio semaphore's permits, which it panics above: the flag's parser refuses the first count past the
+/// most it holds, naming the flag, and takes that most.
+#[test]
+fn a_connection_cap_above_the_semaphore_limit_is_refused_by_its_parser() {
+    let most = tokio::sync::Semaphore::MAX_PERMITS;
+    let parse = |cap: usize| {
+        ApiArgs::try_parse_from(["api", "--log", "x", "--max-connections", &cap.to_string()])
+    };
+    assert!(parse(most).is_ok());
+    let error = parse(most + 1).unwrap_err().to_string();
+    assert!(error.contains("--max-connections"), "{error}");
 }
 
 #[tokio::test]
@@ -615,16 +773,21 @@ fn the_command_listens_answers_and_stops_cleanly_on_sigterm() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Command, Stdio};
 
+    use risex_testkit::child::Reaped;
+
     let dir = log_dir();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
-        .args(["api", "--log"])
-        .arg(dir.path())
-        .args(["--listen", "127.0.0.1:0"])
-        .env("NO_COLOR", "1")
-        .stderr(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    // Killed if the test fails before it waits: `api` serves until it is signalled.
+    let mut child = Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+            .args(["api", "--log"])
+            .arg(dir.path())
+            .args(["--listen", "127.0.0.1:0"])
+            .env("NO_COLOR", "1")
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let mut lines = BufReader::new(child.stderr.take().unwrap());
     let addr = loop {
         let mut line = String::new();

@@ -11,10 +11,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+use alloy::primitives::B256;
 use criterion::{Criterion, criterion_group, criterion_main};
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use rise_engine::host::Host;
+use rise_plugin::At;
+use rise_source::TxLogs;
+use risex_dapp::Risex;
+use risex_indexer::monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
+use risex_risk::{Risk, RiskWorker, Unit};
 use risex_testkit::{multiplied, replay_state, scale_mark};
-use risex_views::At;
+
+/// The units that are not healthy, over all shards; waits for the shard threads to take what was sent.
+fn units(host: &mut Host<Risex>) -> Vec<Unit> {
+    host.probe::<Risk, _>(|worker: &RiskWorker| worker.shard().units())
+        .into_iter()
+        .flatten()
+        .collect()
+}
 
 fn width(c: &mut Criterion) {
     let base = multiplied(&replay_state(), 16);
@@ -36,23 +49,23 @@ fn width(c: &mut Criterion) {
     for shards in [1usize, 2, 4, 8] {
         for (name, markets) in [("mark_largest", vec![largest]), ("mark_all", all.clone())] {
             for part in ["until_done", "loop"] {
-                let mut state = base.clone();
-                let mut monitor = Monitor::start(
-                    &MonitorOptions {
-                        shards,
-                        wake: true,
-                        queue: 1_024,
-                        shard_queue: 65_536,
-                        batch: 1,
-                        out: None,
-                        hold: None,
-                        shard_hold: None,
-                        feed: None,
-                    },
-                    &mut state,
-                )
+                let mut state = Risex::new(base.clone());
+                let plugins = MonitorOptions {
+                    shards,
+                    wake: true,
+                    queue: MONITOR_QUEUE,
+                    shard_queue: SHARD_QUEUE,
+                    batch: 1,
+                    out: None,
+                    hold: None,
+                    shard_hold: None,
+                    feed: None,
+                }
+                .plugins()
                 .unwrap();
-                monitor.units();
+                let mut monitor =
+                    Host::start(plugins.hosted, &plugins.options, &mut state).unwrap();
+                units(&mut monitor);
                 let mut tx = 0u32;
                 group.bench_function(format!("{shards}_shards/{name}/{part}"), |b| {
                     b.iter_custom(|iters| {
@@ -60,19 +73,33 @@ fn width(c: &mut Criterion) {
                         for _ in 0..iters {
                             for (num, den) in [(95, 100), (100, 95)] {
                                 for &market in &markets {
-                                    scale_mark(&mut state, market, num, den);
+                                    scale_mark(&mut state.state, market, num, den);
                                 }
                                 tx += 1;
                                 let began = Instant::now();
-                                monitor.after_tx(&mut state, false, At { block: 1, tx }, None);
+                                let logs = TxLogs {
+                                    tx_index: tx,
+                                    tx_hash: B256::ZERO,
+                                    from: Default::default(),
+                                    first_log_index: 0,
+                                    logs: Vec::new(),
+                                };
+                                monitor.note_tx(
+                                    &mut state,
+                                    &logs,
+                                    false,
+                                    At { block: 1, tx },
+                                    None,
+                                );
+                                monitor.flush(&state);
                                 let sent = began.elapsed();
                                 if part == "until_done" {
-                                    black_box(monitor.units());
+                                    black_box(units(&mut monitor));
                                     spent += began.elapsed();
                                 } else {
                                     spent += sent;
                                     // Not timed: let the shards finish before the next move.
-                                    black_box(monitor.units());
+                                    black_box(units(&mut monitor));
                                 }
                             }
                         }

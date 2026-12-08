@@ -5,8 +5,9 @@ use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
-use risex_history::{Coverage, History, Stop, snapshots_dir};
-use risex_log::Reader;
+use rise_history::{Coverage, StateRange, Stop, snapshot_blocks, snapshot_path};
+use rise_log::Reader;
+use risex_dapp::Risex;
 use serde::Serialize;
 
 /// The `history` subcommands.
@@ -18,8 +19,8 @@ pub enum HistoryCommand {
     Snapshots(SnapshotsArgs),
     /// Write the state at a block, or after a transaction of it, as a snapshot that `diff-snapshots` reads.
     StateAt(StateAtArgs),
-    /// Print the anchors, the stops, the state ranges, what the log holds and its gaps, and the history
-    /// snapshots.
+    /// Print the anchors, the stops, the state ranges and the ranges set aside (another reducer wrote their
+    /// anchors), what the log holds and its gaps, and the history snapshots.
     Status(StatusArgs),
 }
 
@@ -43,19 +44,21 @@ pub struct AnchorReport {
 
 /// Runs `history anchor`.
 pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
+    let _live = rise_log::lock(&args.log)?;
     Ok(AnchorReport {
-        block: risex_history::add_anchor(&args.log, &args.snapshot)?,
+        block: rise_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
     })
 }
 
 /// Arguments of `history snapshots`.
 #[derive(Debug, clap::Args)]
 pub struct SnapshotsArgs {
-    /// The log directory.
+    /// The log directory: one that is no log is refused.
     #[arg(long)]
     pub log: PathBuf,
     /// A snapshot at every block whose number is a multiple of this.
-    #[arg(long, default_value_t = 3_600, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_history::DEFAULT_HISTORY_EVERY)]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     pub every: u64,
 }
 
@@ -70,8 +73,11 @@ pub struct SnapshotsReport {
 
 /// Runs `history snapshots`.
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
+    // Before the lock, which makes the directory: a mistyped path is no log to write snapshots into.
+    rise_log::require_log(&args.log)?;
+    let _live = rise_log::lock(&args.log)?;
     let began = Instant::now();
-    let written = History::open(&args.log)?.fill_snapshots(args.every)?;
+    let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;
     Ok(SnapshotsReport {
         written,
         millis: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -114,12 +120,14 @@ pub struct StateAtReport {
 
 /// Runs `history state-at`.
 pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
-    let history = History::open(&args.log)?;
+    let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
+    let history = risex_dapp::history::open(&args.log)?;
     let began = Instant::now();
     let at = history.state_at(args.block, args.tx)?;
     let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-    risex_store::write(
+    rise_store::write(
         &args.out_snapshot,
+        &risex_state::reducer_version(),
         at.chain_id,
         at.block,
         at.hash,
@@ -140,17 +148,17 @@ pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
 /// Arguments of `history status`.
 #[derive(Debug, clap::Args)]
 pub struct StatusArgs {
-    /// The log directory.
+    /// The log directory: one that is no log is refused.
     #[arg(long)]
     pub log: PathBuf,
 }
 
-/// A range of blocks that have state.
+/// A range of blocks from an anchor: in `state_ranges` this build holds it, in `set_aside_ranges` it sets it aside.
 #[derive(Debug, Serialize)]
 pub struct RangeRow {
     /// The anchor's block.
     pub anchor: u64,
-    /// The last block with state.
+    /// The last block the range reaches.
     pub last: u64,
 }
 
@@ -161,8 +169,12 @@ pub struct StatusReport {
     pub anchors: Vec<u64>,
     /// Where state stopped.
     pub stops: Vec<Stop>,
-    /// The ranges that have state.
+    /// The ranges this build holds: it reads their anchors' reducer (a damaged anchor is held too, for a query in its
+    /// range to say what is wrong).
     pub state_ranges: Vec<RangeRow>,
+    /// The ranges whose anchors another reducer wrote: this build does not read them, and sets them aside
+    /// ([`rise_history::SET_ASIDE`]).
+    pub set_aside_ranges: Vec<RangeRow>,
     /// Inclusive ranges the log holds.
     pub log_coverage: Vec<(u64, u64)>,
     /// Ranges missing between the first and the last block the log holds.
@@ -175,35 +187,34 @@ pub struct StatusReport {
 
 /// Runs `history status`.
 pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
-    let log_coverage = Reader::open(&args.log)?.coverage();
+    // A mistyped path is no log, not an empty one: `Reader::open` lists nothing for a directory it does not find.
+    rise_log::require_log(&args.log)?;
+    let reader = Reader::open(&args.log)?;
+    let log_coverage = reader.coverage();
     let coverage = Coverage::load(&args.log)?;
-    let (mut snapshots, mut snapshot_bytes) = (0, 0);
-    if let Ok(entries) = std::fs::read_dir(snapshots_dir(&args.log)) {
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().ends_with(".snap.zst") {
-                snapshots += 1;
-                snapshot_bytes += entry.metadata()?.len();
-            }
-        }
-    }
-    Ok(StatusReport {
-        anchors: coverage.anchors().to_vec(),
-        stops: coverage.stops().to_vec(),
-        state_ranges: coverage
-            .state_ranges(&log_coverage)
+    let (held, set_aside) = risex_dapp::history::open_with(&args.log, reader)?.held_and_set_aside();
+    let rows = |ranges: Vec<StateRange>| -> Vec<RangeRow> {
+        ranges
             .into_iter()
             .map(|r| RangeRow {
                 anchor: r.anchor,
                 last: r.last,
             })
-            .collect(),
-        log_gaps: log_coverage
-            .windows(2)
-            .map(|w| (w[0].1 + 1, w[1].0 - 1))
-            .collect(),
+            .collect()
+    };
+    let blocks = snapshot_blocks(&args.log);
+    let snapshot_bytes = blocks
+        .iter()
+        .map(|block| Ok(std::fs::metadata(snapshot_path(&args.log, *block))?.len()))
+        .sum::<eyre::Result<u64>>()?;
+    Ok(StatusReport {
+        anchors: coverage.anchors().to_vec(),
+        stops: coverage.stops().to_vec(),
+        state_ranges: rows(held),
+        set_aside_ranges: rows(set_aside),
+        log_gaps: crate::log::gaps(&log_coverage),
         log_coverage,
-        snapshots,
+        snapshots: blocks.len() as u64,
         snapshot_bytes,
     })
 }

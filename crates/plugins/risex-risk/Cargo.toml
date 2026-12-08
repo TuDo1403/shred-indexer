@@ -1,0 +1,36 @@
+[package]
+name = "risex-risk"
+description = "The liquidatable monitor as a plugin: the records it extracts, the worker that keeps the verdicts, and the bytes of its feed"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-plugin.workspace = true
+risex-state.workspace = true
+risex-views.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+criterion = "0.7"
+proptest = "1"
+rise-feed.workspace = true
+rise-source.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true
+rise-store.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "risk"
+harness = false
+
+[[bench]]
+name = "monitor"
+harness = false

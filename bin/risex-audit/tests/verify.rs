@@ -11,13 +11,16 @@ use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_audit::{
     collect::{PrestateDiff, SlotRow},
     ctx::VerifyCtx,
-    layout::Layout,
-    locate::{Step, locate},
-    resolve::Roots,
-    verify::{Carried, PreState, TxVerdict, VerifyTotals, verify_tx},
+    verify::{
+        Carried, InexactAt, PreState, ReasonCounts, TxVerdict, VerifyTotals, count_reasons,
+        verify_tx,
+    },
 };
-use risex_config::{Emitters, load_tokens};
-use risex_state::{book::Book, ids::WideOrderId};
+use risex_config::Emitters;
+use risex_layout::layout::Layout;
+use risex_layout::locate::{Step, locate};
+use risex_layout::roots::Roots;
+use risex_state::{book::Book, ids::WideOrderId, reduce::Inexact};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -79,7 +82,7 @@ fn verify(f: &Fixture) -> TxVerdict {
 /// Verifies with `written`: the attribution rows of the slots the transaction wrote.
 fn verify_with(f: &Fixture, written: &[SlotRow]) -> TxVerdict {
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
@@ -260,6 +263,32 @@ fn an_unchecked_gap_write_is_uncovered() {
     assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
 }
 
+/// A slot whose preimage the trace never showed is unknown, not out of scope: it is reported.
+#[test]
+fn a_changed_slot_with_no_path_is_uncovered() {
+    let f = load("maker_settlement");
+    let slot = gaps_slot(ISOLATED_MAKER.0, 0xdead_beef);
+    let mut unknown = row(slot, "", &[]);
+    unknown.field = None;
+    let v = verify_with(&f, &[unknown]);
+    let [uncovered] = v.uncovered.as_slice() else {
+        panic!("{:?}", v.uncovered)
+    };
+    assert!(uncovered.contains(&format!("{slot:#x}")), "{uncovered}");
+}
+
+/// The documented sample (`docs/audit/attribution.md`) holds order slots `resolve` cannot place. Order storage
+/// is `replay`'s, not a check of `verify`, so they are not a finding here.
+#[test]
+fn an_unattributed_order_slot_is_not_uncovered() {
+    let f = load("maker_settlement");
+    let mut order = row(U256::from(0xf3e8_be6f_u64), "", &[]);
+    order.field = None;
+    order.contract = "orders_manager".to_owned();
+    let v = verify_with(&f, &[order]);
+    assert!(v.uncovered.is_empty(), "{:?}", v.uncovered);
+}
+
 #[test]
 fn a_wrong_reducer_result_is_reported() {
     let mut f = load("taker_fill");
@@ -418,7 +447,7 @@ fn a_transaction_that_is_not_fully_applied_drops_the_books_it_names() {
         ..Carried::default()
     };
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
@@ -449,7 +478,7 @@ fn a_carried_gap_is_checked_against_the_pre_state() {
     };
     let run = |carried_gaps| {
         let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-        let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+        let tokens = emitters.token_decimals();
         let (roots, layout) = (roots(), layout());
         let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
         let mut carried = Carried::default();
@@ -484,13 +513,12 @@ fn a_carried_gap_is_checked_against_the_pre_state() {
     assert_eq!(after, Some(stored));
 }
 
-#[test]
-fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
-    // A synthetic resting placement with an empty pre-state: the gap slot is not there to compare, and
-    // without an oracle the write is reported inexact. Neither may count as a compared write.
+/// The verdict of a synthetic resting placement of user 7 in market 1, with an empty pre-state and no oracle: the
+/// write of its gap is reported inexact.
+fn resting_placement() -> TxVerdict {
     use alloy::sol_types::SolEvent;
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let mut place = risex_abi::RisexEvents::PlaceOrder {
@@ -505,7 +533,7 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
         address: emitters.address("orders_manager").unwrap(),
         data: place.encode_log_data(),
     };
-    let v = verify_tx(
+    verify_tx(
         B256::ZERO,
         "synthetic",
         &[log],
@@ -515,7 +543,14 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
         &ctx,
         &mut Carried::default(),
         0,
-    );
+    )
+}
+
+#[test]
+fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
+    // The gap slot is not in the empty pre-state to compare, and without an oracle the write is reported inexact.
+    // Neither may count as a compared write.
+    let v = resting_placement();
     assert!(v.error.is_none(), "{:?}", v.error);
     assert_eq!(
         (v.gap_writes, v.gap_writes_inexact, v.gap_writes_compared),
@@ -523,18 +558,82 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
     );
 }
 
+#[test]
+fn an_inexact_position_is_written_as_text_and_counted_once_a_transaction_for_each_of_its_reasons() {
+    let placement = resting_placement();
+    assert_eq!(
+        serde_json::to_value(&placement).unwrap()["inexact"],
+        serde_json::json!(["RestingGap market 1 user 0x7"])
+    );
+    // Two positions of one reason are one count.
+    let at = |why, market, user| InexactAt { why, market, user };
+    let flips = TxVerdict {
+        inexact: vec![
+            at(Inexact::TakerFlip, 1, 5),
+            at(Inexact::TakerFlip, 2, 5),
+            at(Inexact::IsolatedMakerCredit, 1, 5),
+        ],
+        ..TxVerdict::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&flips).unwrap()["inexact"],
+        serde_json::json!([
+            "TakerFlip market 1 user 0x5",
+            "TakerFlip market 2 user 0x5",
+            "IsolatedMakerCredit market 1 user 0x5"
+        ])
+    );
+    let mut counts = ReasonCounts::new();
+    for verdict in [&placement, &flips, &placement] {
+        count_reasons(&mut counts, verdict);
+    }
+    assert_eq!(
+        format!("{counts:?}"),
+        r#"{"IsolatedMakerCredit": 1, "RestingGap": 2, "TakerFlip": 1}"#
+    );
+}
+
 // The command's exit code: `VerifyTotals::failed`.
 
 #[test]
 fn verify_without_a_mismatch_error_or_uncovered_write_passes() {
-    assert!(!VerifyTotals::default().failed());
+    assert!(!clean_totals().failed());
+}
+
+/// One transaction, one value compared, nothing wrong.
+fn clean_totals() -> VerifyTotals {
+    VerifyTotals {
+        txs: 1,
+        compared: 1,
+        ..VerifyTotals::default()
+    }
+}
+
+#[test]
+fn verify_fails_when_it_checked_nothing() {
+    assert!(
+        VerifyTotals {
+            txs: 0,
+            ..clean_totals()
+        }
+        .failed(),
+        "no transaction"
+    );
+    assert!(
+        VerifyTotals {
+            compared: 0,
+            ..clean_totals()
+        }
+        .failed(),
+        "no value"
+    );
 }
 
 #[test]
 fn verify_fails_on_a_mismatch() {
     let totals = VerifyTotals {
         mismatching: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -543,7 +642,7 @@ fn verify_fails_on_a_mismatch() {
 fn verify_fails_on_an_error() {
     let totals = VerifyTotals {
         errors: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -552,7 +651,7 @@ fn verify_fails_on_an_error() {
 fn verify_fails_on_an_uncovered_write() {
     let totals = VerifyTotals {
         uncovered: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -628,4 +727,266 @@ fn a_fee_tier_write_no_event_names_is_uncovered() {
         panic!("{:?}", v.uncovered)
     };
     assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
+}
+
+const COLLATERAL_MANAGER: &str = "0x2c03c7d7e2974c6599b6b108879109281ef3f818";
+const KEEPER: &str = "0x736fa7302976b42ebc67d301779c31e828070fad";
+const USDC: &str = "0xe436820ba0c69702c1d3e601d421c0ef38262739";
+const GUARD: &str = "risex.storage.collateral.Guard";
+const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
+
+/// The slot of a member of the manager's global bucket.
+fn bucket_slot(member: &'static str) -> U256 {
+    let path = [Step::Member("globalBucket"), Step::Member(member)];
+    locate(&roots(), &layout(), GUARD, &path).unwrap().slot
+}
+
+/// The slot of the manager's balance of the bridged USDC: the entry of the token's mapping at slot 9.
+fn manager_balance_slot() -> U256 {
+    risex_layout::locate::token_balance_slot(COLLATERAL_MANAGER.parse().unwrap(), 9)
+}
+
+/// Mainnet block 27,984,602: the keeper's `sync()`. Its three logs are the manager's two `ConfigUpdated` and the
+/// keeper's `LimitsSynced`; the manager's balance of the token is read from the token's own storage, and the TVL the
+/// event states is the sum the mirror holds. The global bucket the sync left is what the manager's storage holds.
+#[test]
+fn a_sync_verifies_the_global_bucket_and_the_tvl_against_storage() {
+    let v = verify(&load("limits_sync"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    // The three members of the bucket and the manager's balance.
+    assert!(v.compared >= 4, "{}", v.compared);
+    assert!(v.changed >= 2, "{v:?}");
+
+    for member in ["capacity", "refillPerBlock"] {
+        let mut wrong = load("limits_sync");
+        let manager: Address = COLLATERAL_MANAGER.parse().unwrap();
+        let slot = bucket_slot(member);
+        let word = wrong.diff.post[&manager].storage[&slot];
+        let at = locate(
+            &roots(),
+            &layout(),
+            GUARD,
+            &[Step::Member("globalBucket"), Step::Member(member)],
+        )
+        .unwrap();
+        // One more wei in the member, the rest of the word as it was.
+        let bumped = word + (U256::from(1) << (8 * usize::from(at.byte_offset)));
+        wrong
+            .diff
+            .post
+            .get_mut(&manager)
+            .unwrap()
+            .storage
+            .insert(slot, bumped);
+        let v = verify(&wrong);
+        assert!(
+            v.mismatches
+                .iter()
+                .any(|m| m.field == format!("globalBucket.{member}")),
+            "{member}: {:#?}",
+            v.mismatches
+        );
+    }
+}
+
+/// A sync whose TVL the mirror does not hold is the reducer's error, which `verify` reports: the balance the
+/// pre-state holds is one wei of the token short.
+#[test]
+fn a_sync_at_another_balance_than_the_events_tvl_is_an_error() {
+    let mut f = load("limits_sync");
+    let (storage, k) = pre_slot(&mut f.pre, USDC, manager_balance_slot());
+    let word = storage[&k].as_str().unwrap().parse::<U256>().unwrap() - U256::from(1);
+    storage.insert(k, Value::String(format!("{word:#066x}")));
+    let error = verify(&f).error.unwrap();
+    assert!(error.contains("limits synced at TVL"), "{error}");
+}
+
+/// A deposit and a withdrawal: the token's transfer moves the manager's balance, which the token's storage then
+/// holds, and a transfer the mirror did not apply is a mismatch.
+#[test]
+fn a_transfer_to_or_from_the_manager_moves_its_balance_as_the_tokens_storage_does() {
+    for case in ["token_deposit", "token_withdrawal"] {
+        let v = verify(&load(case));
+        assert!(v.error.is_none(), "{case}: {:?}", v.error);
+        assert!(v.mismatches.is_empty(), "{case}: {:#?}", v.mismatches);
+        assert!(v.changed >= 1, "{case}: {v:?}");
+
+        let mut wrong = load(case);
+        let token: Address = USDC.parse().unwrap();
+        let slot = manager_balance_slot();
+        let word = wrong.diff.post[&token].storage[&slot];
+        wrong
+            .diff
+            .post
+            .get_mut(&token)
+            .unwrap()
+            .storage
+            .insert(slot, word + U256::from(1));
+        let v = verify(&wrong);
+        assert!(
+            v.mismatches
+                .iter()
+                .any(|m| m.field == "token.balanceOf(manager)"),
+            "{case}: {:#?}",
+            v.mismatches
+        );
+    }
+}
+
+/// `setPolicy`: the keeper stores the policy and emits it. No recorded transaction of it is in reach of the node
+/// (the one policy event is at block 16,608,117), so the transaction is made up: the word before, the event, and
+/// the word it left.
+#[test]
+fn a_policy_update_is_compared_with_the_keepers_storage() {
+    use alloy::sol_types::SolEvent;
+    use risex_abi::RisexEvents::PolicyUpdated;
+    let mut policy = PolicyUpdated::default();
+    policy.policy.tokenCapBps = 1_000;
+    policy.policy.globalCapBps = 1_500;
+    policy.policy.tokenWindowBlocks = 7_200;
+    policy.policy.globalWindowBlocks = 14_400;
+    let keeper: Address = KEEPER.parse().unwrap();
+    let log = Log {
+        address: keeper,
+        data: policy.encode_log_data(),
+    };
+    let path = [Step::Member("policy"), Step::Member("tokenCapBps")];
+    let slot = locate(&roots(), &layout(), LIMIT_KEEPER, &path)
+        .unwrap()
+        .slot;
+    // The four members packed from the low-order end: two `uint16` and two `uint32`.
+    let after = U256::from(1_000)
+        | (U256::from(1_500) << 16)
+        | (U256::from(7_200) << 32)
+        | (U256::from(14_400) << 64);
+    let make = |left: U256| {
+        let mut diff = PrestateDiff::default();
+        diff.post
+            .entry(keeper)
+            .or_default()
+            .storage
+            .insert(slot, left);
+        Fixture {
+            tx: B256::repeat_byte(1),
+            logs: vec![log.clone()],
+            pre: serde_json::json!({ KEEPER: { "storage": { format!("{slot:#066x}"): format!("{:#066x}", U256::from(1)) } } }),
+            diff,
+        }
+    };
+    let v = verify(&make(after));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert_eq!(v.compared, 4);
+    // A word that holds another global window than the event says.
+    let v = verify(&make(after + (U256::from(1) << 64)));
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "policy.globalWindowBlocks");
+}
+
+/// The attribution of the slots a sync writes names the global bucket's slots as in scope, and the checks cover both
+/// of them; the per-token bucket is written too and is not held, so it is not asked for.
+#[test]
+fn a_syncs_in_scope_writes_are_all_covered() {
+    use risex_audit::{collect::Attributor, trace::Preimages};
+    let f = load("limits_sync");
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let (roots, layout) = (roots(), layout());
+    let mut rows = Attributor {
+        roots: &roots,
+        layout: &layout,
+        emitters: &emitters,
+    }
+    .attribute(f.tx, 0, "limits", &f.diff, &Preimages::default());
+    // The fixture has no trace, so the per-token bucket's slots have no path; a real trace shows their
+    // preimage, and a slot with no path at all is reported as unknown.
+    for row in rows.iter_mut().filter(|r| r.field.is_none()) {
+        row.path = Some("per-token bucket".to_owned());
+    }
+    let bucket = rows
+        .iter()
+        .filter(|r| r.field.as_deref() == Some("risex.storage.collateral.Guard.globalBucket"))
+        .count();
+    assert_eq!(bucket, 2, "{rows:#?}");
+    let v = verify_with(&f, &rows);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.uncovered.is_empty(), "{:?}", v.uncovered);
+}
+
+/// The root slot of the manager's set of supported tokens.
+fn supported_set_root() -> U256 {
+    let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
+    let set = locate(
+        &roots(),
+        &layout(),
+        "risex.storage.shared.token.Token",
+        &path,
+    )
+    .unwrap()
+    .slot;
+    let root = alloy::primitives::keccak256(
+        [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
+    );
+    U256::from_be_bytes(root.0)
+}
+
+/// A sync states the TVL over the tokens the manager lists, and the pre-state's set says which: with the token out of
+/// it the mirror's TVL is nothing and the event's is not, which is the reducer's error.
+#[test]
+fn a_sync_is_seeded_with_the_tokens_the_pre_states_set_lists() {
+    let mut f = load("limits_sync");
+    let (storage, key) = pre_slot(&mut f.pre, COLLATERAL_MANAGER, supported_set_root());
+    // Listed, as mainnet's pre-state has it: the sync verifies (the test above); dropped, it cannot.
+    assert!(storage[&key].as_str().unwrap().contains("e436820b"));
+    storage.insert(key, Value::String(format!("{:#066x}", U256::ZERO)));
+    let error = verify(&f).error.unwrap();
+    assert!(error.contains("limits synced at TVL"), "{error}");
+}
+
+/// `setIsCollateralToken(token, false)`: the manager drops the token and emits it. The tokens set the transaction left in
+/// storage is the one the state holds afterwards; made up, as the policy's is.
+#[test]
+fn a_dropped_token_is_compared_with_the_managers_set_in_storage() {
+    use alloy::sol_types::SolEvent;
+    use risex_abi::RisexEvents::SupportedCollateralToken;
+    let token: Address = USDC.parse().unwrap();
+    let manager: Address = COLLATERAL_MANAGER.parse().unwrap();
+    let log = Log {
+        address: manager,
+        data: SupportedCollateralToken {
+            sender: Address::repeat_byte(1),
+            token,
+            isSupported: false,
+        }
+        .encode_log_data(),
+    };
+    let root = supported_set_root();
+    let listed = U256::from_be_slice(token.as_slice()) << 96;
+    let make = |after: U256| {
+        let mut diff = PrestateDiff::default();
+        diff.post
+            .entry(manager)
+            .or_default()
+            .storage
+            .insert(root, after);
+        Fixture {
+            tx: B256::repeat_byte(2),
+            logs: vec![log.clone()],
+            pre: serde_json::json!({ COLLATERAL_MANAGER: { "storage": { format!("{root:#066x}"): format!("{listed:#066x}") } } }),
+            diff,
+        }
+    };
+    // The set is empty afterwards, as the event says.
+    let v = verify(&make(U256::ZERO));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert_eq!(v.compared, 1);
+    // The storage still lists it: the event and the storage disagree.
+    let v = verify(&make(listed));
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "token.supported");
 }

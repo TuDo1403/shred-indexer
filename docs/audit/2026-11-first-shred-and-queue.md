@@ -1,6 +1,6 @@
 # The first shred's hold and the queue stage
 
-Plan 11 (`docs/superpowers/plans/2026-11-13-risex-indexer-11-first-shred-and-queue.md`). RISE mainnet, chain
+Plan 11 (`docs/superpowers/plans/2026-11-13-risex-indexer-11-first-shred-and-queue.md` at `81f3780c`). RISE mainnet, chain
 id 4153, contracts v0.1.30. The baseline is plan 10's run (`docs/audit/2026-11-latency.md`). Two runs on
 2026-11-13: run A with more counters and no other change, run B with the changes run A allowed.
 

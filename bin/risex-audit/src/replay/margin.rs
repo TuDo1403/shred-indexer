@@ -1,3 +1,4 @@
+use alloy::eips::BlockId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::{
@@ -17,11 +18,12 @@ use url::Url;
 
 use crate::{
     chain::view,
-    ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, key, signed},
-    import::{RpcStorage, Storage},
-    locate::{Step, extract, locate},
+    ctx::{FUNDING_RATE, PERPS_MARKET, VerifyCtx, key, signed},
     verify::Carried,
 };
+use risex_import::import::{RpcStorage, Storage};
+use risex_layout::decode::decode_position;
+use risex_layout::locate::{Step, extract, locate};
 
 use super::{
     CONCURRENT_FETCHES, MARGIN_SAMPLE, getActiveMarketsCall, getAddressCall,
@@ -46,45 +48,34 @@ fn member(
     Ok(extract(*word, &at))
 }
 
-/// The stored position of a user at the storage's block, and the market's max leverage.
+/// The stored position of a user at the storage's block, and the market's max leverage: three words in one
+/// request, the position read by the decoder `verify` and the import read it by.
 pub(super) fn stored_position(
     storage: &mut impl Storage,
     ctx: &VerifyCtx<'_>,
     market: u16,
     user: u32,
 ) -> eyre::Result<(Position, u8)> {
-    let mut read = |namespace, path: &[Step<'_>]| {
-        member(storage, ctx, ctx.contracts.perps_manager, namespace, path)
-    };
-    let mut field = |name| {
-        let path = [
-            Step::Member("tradingAccountByMarketId"),
-            key(market.into()),
-            key(user.into()),
-            Step::Member("position"),
-            Step::Member(name),
-        ];
-        read(TRADING_ACCOUNT, &path)
-    };
-    let position = Position {
-        size: signed(field("size")?, 16),
-        quote: signed(field("quoteAmount")?, 16),
-        last_funding: signed(field("lastFundingPayment")?, 16),
-        leverage: field("leverage")?.to(),
-        margin_mode: if field("marginMode")?.is_zero() {
-            MarginMode::Cross
-        } else {
-            MarginMode::Isolated
-        },
-        isolated_balance: field("isolatedUsdcBalance")?.to(),
-    };
+    let slots = ctx.slots();
+    let [size, funding] = slots
+        .position(market, user)
+        .ok_or_else(|| eyre!("the layout has no position words"))?;
     let max_leverage = [
         Step::Member("marketById"),
         key(market.into()),
         Step::Member("config"),
         Step::Member("maxLeverage"),
     ];
-    Ok((position, read(PERPS_MARKET, &max_leverage)?.to()))
+    let leverage = locate(ctx.roots, ctx.layout, PERPS_MARKET, &max_leverage)
+        .ok_or_else(|| eyre!("the layout has no member at {max_leverage:?}"))?;
+    let words = storage.words(slots.perps_manager, &[size, funding, leverage.slot])?;
+    let [first, second, config] = words[..] else {
+        eyre::bail!("{} storage words for three slots", words.len())
+    };
+    Ok((
+        decode_position(first, second),
+        extract(config, &leverage).to(),
+    ))
 }
 
 /// The market ids set in `getActiveMarkets`' bitmaps: bit `b` of word `w` is market `256 * w + b`.
@@ -307,7 +298,7 @@ pub(super) async fn compare_margin(
         .filter(|(_, _, markets)| markets.iter().all(|m| carried.books.contains_key(m)))
         .take(MARGIN_SAMPLE);
 
-    let mut storage = RpcStorage::new(rpc.clone(), block);
+    let mut storage = RpcStorage::new(rpc.clone(), BlockId::number(block));
     let mut config = BTreeMap::new();
     for &market in carried.books.keys() {
         let accumulated = [

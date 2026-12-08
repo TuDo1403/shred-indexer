@@ -1,7 +1,7 @@
 # The index store
 
-Plan 18 (`docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md`), step 4 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153, contracts v0.1.30.
+Plan 18 (`docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md` at `81f3780c`), step 4 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153, contracts v0.1.30.
 
 All figures are from one laptop (Apple M4 Max, 14 cores, macOS 27.2) with other applications running. The data is the
 event log of plan 17 as a work copy (`data/index-work`: the 69 sealed segments linked, anchors and snapshots copied): 68,369
@@ -212,11 +212,22 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
 
 - The builder never flushed. A planned call in its last step did not land, so a build left its tables in RocksDB's write-ahead log; the
   data was safe, a `stat` of a finished build undercounted its bytes, and a stop left work for the next open. `a_finished_build_leaves_every_table_in_files`.
-- **A long-lived reader went stale after the writer flushed.** A secondary instance keeps what it replayed from the writer's log in memory, and a
-  key written again (the coverage of a table is, every batch) hides the newer value in the flushed file until the reader opens again. The
-  coverage a reader reported was older than the store's. `refresh` now opens the reader again when the set of the writer's table files has
-  changed (about 40 ms, rare) and otherwise only reads the log. `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
-  The cost for plan 19: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
+- **A long-lived reader went stale after the writer flushed.** A secondary instance keeps what it replayed from the writer's log in memory,
+  and a key written again (the coverage of a table is, every batch) hides the newer value in the flushed file until the reader opens again.
+  The coverage a reader reported was older than the store's. `refresh` now opens the reader again when the set of the writer's table files has
+  changed (about 40 ms; in three builder passes 33 of 80 refreshes did) and otherwise only reads the log.
+  `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
+  The cost for plan 19 then: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
+  The 40 ms is an open with no write-ahead log to replay. An open replays the log the writer keeps, and a builder pass kept all of it, because
+  the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an open took
+  1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an open of a
+  store whose writer had stopped took 0.13 to 0.31 s and 292 to 675 MB, medians of three; the 33 reopens of a reader that followed three
+  builder passes, the writer running, took 193 ms at the median and 678 ms at the longest; the cap bounds the log replayed, not the time; the
+  pass is as fast), and `Index::reopened` lets the service open the new reader under the read lock requests share, and take the write lock for
+  the swap and for the in-place catch-up only: no request waits for an open, except a retried one (`Source::retrying`), which runs a reopen or
+  waits for the refresher's, and a request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47 catch-ups timed in three
+  builder passes, the reader refreshing every 2 s). In three other passes with `/v1/status` polled every 50 ms the slowest request was 102,
+  156 and 128 ms; in three more with the base binaries, which open the store under the write lock, 1,386 to 1,483 ms.
 
 ## 10b. What the whole-branch review added
 
@@ -249,7 +260,7 @@ The signs differ and both are inside the spread of either set. `git diff main` o
 - Inexact marks on real data (section 8).
 - A kill of the builder inside a single `write` is RocksDB's atomic batch, not a thing the tests inject; the kills above fall between writes
   or inside the replay, and a store killed in the middle of a write was never seen half-written.
-- The standing run of section 6 predates the two fixes; the readers' reopen after a flush has a unit test and no mainnet run.
+- The standing run of section 6 predates the two fixes; the readers' reopen after a flush has a unit test and, over `mainnet-r6`, a timing (section 10's 33 reopens) but no comparison of what they read.
 - A purge of the operating system's file cache needs `sudo`: "cold" means a fresh process, not cold disk.
 - The size of the index at 19 million blocks, and a bulk load from sorted files: projected, not run.
 - `risex-indexer index` is glue (signals and a thread) and has no unit test of its own; sections 3 and 6 are its proof.

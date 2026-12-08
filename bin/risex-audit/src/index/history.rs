@@ -4,8 +4,8 @@
 //! engine's. A sample the tables cannot answer (an account with no record, a market without a book) is the
 //! replay's in the API, and is counted as fallen back.
 
-use risex_history::History;
-use risex_index::{Index, Pos, Table};
+use risex_dapp::history::History;
+use risex_index::{Index, Pos, Table, point_keys, ranges::subtract};
 use risex_state::state::State;
 use risex_views::{MarketRow, account_record, account_view, market_row, view_of};
 use serde::Serialize;
@@ -59,6 +59,12 @@ pub struct HistoryReport {
     pub different: u64,
     /// The first differences.
     pub differences: Vec<Difference>,
+    /// How many state ranges were set aside because another reducer wrote their anchors: this build has no state there
+    /// to compare with ([`rise_history::SET_ASIDE`]), so no point is drawn in them. (`history status` lists them, as
+    /// `set_aside_ranges`.)
+    pub set_aside_range_count: u64,
+    /// The blocks `inex` covers after the anchors of those ranges, which no sample could be drawn from.
+    pub set_aside_blocks: u64,
 }
 
 /// Users that hold something in `state`, and all of them.
@@ -76,7 +82,10 @@ fn users(state: &State) -> (Vec<u32>, Vec<u32>) {
         .collect();
     held.sort_unstable();
     held.dedup();
-    (held, state.accounts().map(|(user, _)| user).collect())
+    // Sorted too: `accounts` iterates a randomly seeded map, and `--seed` must give the same samples.
+    let mut all: Vec<u32> = state.accounts().map(|(user, _)| user).collect();
+    all.sort_unstable();
+    (held, all)
 }
 
 /// The most differences listed; the count goes on.
@@ -122,16 +131,12 @@ impl Run<'_> {
     ) -> eyre::Result<()> {
         let reached = self.engine.state_at(at.block, at.tx)?;
         let state = &reached.state;
-        let pos = Pos {
-            block: u32::try_from(at.block)?,
-            tx: at
-                .tx
-                .map_or(u16::MAX, |t| u16::try_from(t).unwrap_or(u16::MAX)),
-        };
-        let since = Pos {
-            block: u32::try_from(anchor)?,
-            tx: u16::MAX,
-        };
+        let (pos, since) = point_keys(at.block, at.tx, anchor).ok_or_else(|| {
+            eyre::eyre!(
+                "block {} or anchor {anchor} does not fit a position",
+                at.block
+            )
+        })?;
         self.report.points += 1;
         let header = self.index.header(at.block)?;
         if header != Some((reached.hash, reached.timestamp)) {
@@ -154,6 +159,10 @@ impl Run<'_> {
         }
         let bookless = rows.iter().any(|row| !row.has_book);
         let (held, all) = users(state);
+        // A state with no account has no user to draw: its header and rows were compared above.
+        if all.is_empty() {
+            return Ok(());
+        }
         for i in 0..per_point.min(usize::try_from(left).unwrap_or(usize::MAX)) {
             // Two thirds of the samples hold something: the empty accounts are all one thing.
             let user = if i % 3 == 2 || held.is_empty() {
@@ -206,24 +215,87 @@ impl Run<'_> {
     }
 }
 
+/// What a run says when it trips a bound and ranges were set aside, out of its draws.
+fn set_aside_clause(ranges: u64) -> String {
+    if ranges == 0 {
+        return String::new();
+    }
+    format!("; state ranges set aside, their anchors written by another reducer: {ranges}")
+}
+
 /// `index history`.
 pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let index = open(&args.log)?;
-    let engine = History::open(&args.log)?;
-    let ranges = engine.state_ranges();
+    let engine = risex_dapp::history::open(&args.log)?;
+    // The engine answers a point in a set-aside range with its anchor's reducer error, and `inex` keeps what the old
+    // build indexed there: the draws are made in the held ranges.
+    let (ranges, set_aside) = engine.held_and_set_aside();
+    let size = |covered: &[(u64, u64)]| covered.iter().map(|&(a, b)| b - a + 1).sum::<u64>();
     let covered = index.coverage(Table::Inex)?;
-    let total: u64 = covered.iter().map(|&(a, b)| b - a + 1).sum();
+    let covered_all = size(&covered);
     eyre::ensure!(
-        total > 0,
+        covered_all > 0,
         "the index has no history to compare: `inex` covers nothing"
+    );
+    // The draws are over what `inex` covers less the set-aside ranges, so the bound below is not spent on them. A
+    // point is drawn after a range's anchor, up to its last block.
+    let excluded: Vec<_> = set_aside
+        .iter()
+        .filter(|r| r.anchor < r.last)
+        .map(|r| (r.anchor + 1, r.last))
+        .collect();
+    let covered = subtract(&covered, &excluded);
+    let total = size(&covered);
+    eyre::ensure!(
+        set_aside.is_empty() || (total > 0 && !ranges.is_empty()),
+        "no covered block lies in a held state range; anchors at blocks {}: {}",
+        set_aside
+            .iter()
+            .map(|r| r.anchor.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        rise_history::SET_ASIDE
+    );
+    // Only a shortcut for the draws below, and sound because an account is never removed from a state: a range whose
+    // last state has none has none anywhere in it. A range that cannot be replayed may have one, and the draws meet it
+    // as they always did.
+    let any_account =
+        ranges
+            .iter()
+            .filter(|r| r.anchor < r.last)
+            .any(|r| match engine.state_at(r.last, None) {
+                Ok(reached) => reached.state.accounts().next().is_some(),
+                Err(_) => true,
+            });
+    eyre::ensure!(
+        any_account,
+        "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges \
+         has one{}",
+        args.samples,
+        set_aside_clause(set_aside.len() as u64)
     );
     let mut draw = Draw(args.seed);
     let mut run = Run {
         index: &index,
         engine: &engine,
-        report: HistoryReport::default(),
+        report: HistoryReport {
+            set_aside_range_count: set_aside.len() as u64,
+            set_aside_blocks: covered_all - total,
+            ..HistoryReport::default()
+        },
     };
+    // A draw that lands in no state range takes no sample: bound them, or a log whose covered blocks
+    // all lie outside the ranges would never end.
+    let mut draws = 0u64;
     while run.report.samples < args.samples {
+        eyre::ensure!(
+            draws < args.samples.saturating_mul(1_000).saturating_add(1_000),
+            "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws{}",
+            run.report.samples,
+            args.samples,
+            set_aside_clause(run.report.set_aside_range_count)
+        );
+        draws += 1;
         let mut offset = draw.below(total);
         let block = covered
             .iter()
@@ -252,7 +324,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     Ok(run.report)
 }
 
-/// Prints one JSON line per difference listed and then the summary; whether there was none.
+/// Prints one JSON line per difference listed and then the summary; whether there was none and something was compared.
 pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
     for difference in &report.differences {
         println!("{}", serde_json::to_string(difference)?);
@@ -265,81 +337,13 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
             "compared": report.compared,
             "fell_back": report.fell_back,
             "different": report.different,
+            "set_aside_range_count": report.set_aside_range_count,
+            "set_aside_blocks": report.set_aside_blocks,
         })
     );
-    Ok(report.different == 0)
+    // A run that compared nothing (every sample fell back) proved nothing.
+    Ok(report.different == 0 && report.compared > 0)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
-
-    use alloy::primitives::{Address, I256};
-    use risex_index::{AccountHead, Index, Pos, build::build};
-
-    use super::*;
-
-    fn copy_of_the_fixture() -> tempfile::TempDir {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/replay");
-        let dir = tempfile::tempdir().unwrap();
-        for file in ["anchors/26946852.snap", "segments/26946853-26946952.rxl"] {
-            let to = dir.path().join(file);
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(fixture.join(file), to).unwrap();
-        }
-        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
-        dir
-    }
-
-    fn args(dir: &Path, samples: u64) -> HistoryArgs {
-        HistoryArgs {
-            log: dir.to_path_buf(),
-            samples,
-            users_per_point: 25,
-            seed: 1,
-        }
-    }
-
-    #[test]
-    fn the_stored_changes_of_the_fixture_are_the_engines() {
-        let dir = copy_of_the_fixture();
-        let report = history(&args(dir.path(), 250)).unwrap();
-        assert_eq!(report.different, 0, "{:?}", report.differences);
-        assert_eq!(report.samples, 250);
-        assert!(report.compared * 2 > report.samples, "{report:?}");
-    }
-
-    #[test]
-    fn a_changed_stored_value_is_found() {
-        let dir = copy_of_the_fixture();
-        // Every account's record says it holds 7 and lists no market.
-        {
-            let index = Index::open(&dir.path().join("index")).unwrap();
-            let mut keys = Vec::new();
-            index
-                .visit("hacc", |k, _| {
-                    keys.push((
-                        u32::from_be_bytes(k[..4].try_into().unwrap()),
-                        Pos {
-                            block: u32::from_be_bytes(k[4..8].try_into().unwrap()),
-                            tx: u16::from_be_bytes(k[8..10].try_into().unwrap()),
-                        },
-                    ))
-                })
-                .unwrap();
-            let mut batch = index.batch();
-            for (user, pos) in keys {
-                let head = AccountHead {
-                    address: Some(Address::ZERO),
-                    stored: Some(I256::try_from(7).unwrap()),
-                    markets: Vec::new(),
-                };
-                batch.head(user, pos, &head).unwrap();
-            }
-            index.write(batch, &[]).unwrap();
-        }
-        let report = history(&args(dir.path(), 100)).unwrap();
-        assert!(report.different > 0, "{report:?}");
-    }
-}
+mod tests;

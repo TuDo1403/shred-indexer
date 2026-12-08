@@ -8,9 +8,10 @@ use std::path::Path;
 use alloy::primitives::{U256, keccak256};
 use common::{ROOTS_TOML, fixture_preimages, fixture_slots};
 use risex_audit::{
-    resolve::{Roots, resolve},
+    resolve::resolve,
     trace::{Preimages, Step},
 };
+use risex_layout::roots::Roots;
 
 const ROOT: &str = "0cab9e2c0131755d595e7f6770fa22ba663e09f43158205a28470c72573da800";
 

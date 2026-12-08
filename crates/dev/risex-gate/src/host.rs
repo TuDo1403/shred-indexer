@@ -1,0 +1,123 @@
+use std::hint::black_box;
+
+use rise_engine::host::{
+    BATCH, Host, HostOptions, HostReport, Hosted, Slot, SlotOptions, one_worker,
+};
+use rise_engine::replay::replay_block;
+use rise_plugin::{Dapp, Partition};
+use rise_source::Block;
+use risex_dapp::Risex;
+use risex_delist::Delist;
+use risex_drift::Drift;
+use risex_funding::Funding;
+use risex_limits::Limits;
+use risex_risk::Risk;
+use risex_stale::Stale;
+use risex_state::state::State;
+
+use super::{blocks, start_state};
+
+/// Case 18: the shred path through the [`Host`], the one the other cases measure in pieces: the reducer's
+/// transactions noted for risk at one shard and the five other plugins (funding, stale, drift, delist, limits), the
+/// extract on this thread, the routing, a direct call for risk (critical, one worker) and a channel hand-off to
+/// the worker thread of each of the five, and the end of the run, which waits for every thread.
+///
+/// The host is lossless, as a replay's is, so that a plugin's queue that is full waits and nothing is dropped:
+/// every thread gets the same frames in every pass, whatever the order the threads run in. The counting allocator
+/// counts the whole process, so the workers' and the consumers' threads are in its counts, and those are not exact
+/// (see `DESIGN.md`); Valgrind counts the instructions of the bench thread only, which the threads spawned from it
+/// are not part of.
+#[allow(
+    missing_debug_implementations,
+    reason = "it holds the host, which holds plugins that need not be Debug"
+)]
+pub struct HostPass {
+    dapp: Risex,
+    host: Option<Host<Risex>>,
+    blocks: Vec<Block>,
+    /// What the host did, once [`HostPass::run`] has ended it.
+    pub report: Option<HostReport>,
+}
+
+impl HostPass {
+    /// The host started on the fixture's start state, as a run starts it; the threads are up and have the start's
+    /// full sets, which the pass is not charged for.
+    pub fn new() -> Self {
+        // Each of the five other plugins' slot is `one_worker()`: one worker with room for the whole pass in its
+        // queues, as the binary gives each.
+        let hosted: Vec<Box<dyn Hosted<Risex>>> = vec![
+            Box::new(Slot::<Risex, _>::new(
+                Risk::new(1, true),
+                SlotOptions {
+                    queue: 1_024,
+                    worker_queue: 65_536,
+                    ..one_worker()
+                },
+            )),
+            Box::new(Slot::<Risex, _>::new(Funding::default(), one_worker())),
+            Box::new(Slot::<Risex, _>::new(
+                Stale::from_options(None).expect("the default option is valid"),
+                one_worker(),
+            )),
+            Box::new(Slot::<Risex, _>::new(
+                Drift::from_options(None).expect("the default option is valid"),
+                one_worker(),
+            )),
+            Box::new(Slot::<Risex, _>::new(
+                Delist::from_options(None).expect("the default option is valid"),
+                one_worker(),
+            )),
+            Box::new(Slot::<Risex, _>::new(
+                Limits::from_options(None).expect("the default option is valid"),
+                one_worker(),
+            )),
+        ];
+        let mut dapp = <Risex as Dapp>::new(start_state());
+        let mut host = Host::start(
+            hosted,
+            &HostOptions {
+                batch: BATCH,
+                effects: None,
+                block: 0,
+                lossless: true,
+                partition: Partition::default(),
+            },
+            &mut dapp,
+        )
+        .expect("the plugins start on the fixture's state");
+        // A probe is answered once the plugin's worker thread has taken everything sent before it, the start's batch
+        // included: the pass starts when no thread is still at it, which the allocation count would catch.
+        host.probe::<Funding, _>(|_| ());
+        host.probe::<Stale, _>(|_| ());
+        host.probe::<Drift, _>(|_| ());
+        host.probe::<Delist, _>(|_| ());
+        host.probe::<Limits, _>(|_| ());
+        Self {
+            dapp,
+            host: Some(host),
+            blocks: blocks(),
+            report: None,
+        }
+    }
+
+    /// The state the pass applies to, which ends as the fixture's end state.
+    pub fn state(&self) -> &State {
+        self.dapp.state()
+    }
+
+    /// One pass, once: [`replay_block`] for each block, then the end of the run.
+    pub fn run(&mut self) {
+        let mut host = self.host.take().expect("a pass runs once");
+        for block in &self.blocks {
+            replay_block(&mut self.dapp, &mut host, block)
+                .expect("the fixture's blocks apply without a reducer error");
+        }
+        self.report = Some(black_box(host.finish()));
+    }
+}
+
+impl Default for HostPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}

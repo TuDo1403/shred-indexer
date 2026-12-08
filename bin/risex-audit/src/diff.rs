@@ -58,12 +58,13 @@ pub(crate) struct OracleDiff {
     pub(crate) storage: String,
 }
 
-/// Field differences between the mirrored oracle and the imported one, for markets `1..=markets` and the
-/// feeds storage binds them to.
+/// Field differences between the mirrored oracle and the imported one, for markets `0..=markets` (a mirror
+/// takes any id an event names, 0 too) and the feeds storage binds them to, and the markets one side has
+/// seeded and the other has not.
 pub(crate) fn diff_oracle(mirrored: &Oracle, imported: &Oracle, markets: u16) -> Vec<OracleDiff> {
     let mut out = Vec::new();
     let mut feeds = BTreeSet::new();
-    for market in 1..=markets {
+    for market in 0..=markets {
         let of = |oracle: &Oracle| oracle.market(market).copied().unwrap_or_default();
         let (a, b) = (of(mirrored), of(imported));
         if a != b {
@@ -71,6 +72,16 @@ pub(crate) fn diff_oracle(mirrored: &Oracle, imported: &Oracle, markets: u16) ->
                 what: format!("market {market}"),
                 mirrored: format!("{a:?}"),
                 storage: format!("{b:?}"),
+            });
+        }
+        // Whether a market has a mark live depends on it, not on a field: equal values that the mirror never
+        // saw seeded give no mark where the import's give one.
+        let (seeded_a, seeded_b) = (mirrored.is_seeded(market), imported.is_seeded(market));
+        if seeded_a != seeded_b {
+            out.push(OracleDiff {
+                what: format!("market {market} seeded"),
+                mirrored: seeded_a.to_string(),
+                storage: seeded_b.to_string(),
             });
         }
         feeds.extend([b.index_feed, b.mark_feed].into_iter().flatten());

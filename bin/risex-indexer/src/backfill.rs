@@ -2,11 +2,13 @@
 //!
 //! The fetch pass lists what the log lacks, newest first, and for each piece fetches its blocks with the
 //! routine the live catch-up uses, builds each block with [`LoggedBlock::from_block`] and writes the piece as
-//! one sealed segment. It never opens `open.rxl`, which belongs to the live writer: a segment is written
-//! whole (temporary file, sync, rename), so stopping or killing the process at any moment leaves no partial
-//! segment and loses at most the piece in progress. A piece with any block that could not be fetched is not
-//! written at all and stays listed as missing; the next pass tries it again. A standing run lists the log
-//! again after every segment, so that the newest gap is always the next one.
+//! one sealed segment. It never writes `open.rxl`, which belongs to the live writer, but every listing walks
+//! its frames, so as not to seal over the blocks it holds; an open file that does not read ends the run with
+//! that error, a standing run too. A segment is written whole (temporary file, sync, rename), so stopping or
+//! killing the process at any moment leaves no partial segment and loses at most the piece in progress. A
+//! piece with any block that could not be fetched is not written at all and stays listed as missing; the next
+//! pass tries it again. A standing run lists the log again after every segment (refreshing the listing it
+//! keeps), so that the newest gap is always the next one.
 
 use std::{
     future::Future,
@@ -14,19 +16,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::Address;
+use alloy::primitives::B256;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
-use risex_abi::{Event, RisexEvents::RisexEventsEvents};
-use risex_history::{History, Stop};
-use risex_log::{LoggedBlock, Reader, write_segment};
-use risex_source::{Block, SourceError};
+use rise_history::{CheckVerdict, Stop};
+use rise_log::{LoggedBlock, Reader, write_segment};
+use rise_source::{Block, SourceError};
+use risex_dapp::Risex;
+use risex_index::ranges::subtract;
 use serde::Serialize;
 use tracing::{info, warn};
 
-use risex_config::{Version, Versions};
+use risex_config::{Emitters, Version, Versions};
 
-use crate::{grid::confirm_grid, options::BookConfigs};
+use crate::{block_causes::of_block, glue::NodeReads, grid::confirm_grid};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]
@@ -80,7 +83,8 @@ pub struct BackfillReport {
 
 /// What the log lacks inside `floor..=ceiling`, newest first, split at version boundaries and into pieces of
 /// at most `segment_blocks`. A piece's ends are the gap's ends, not multiples of anything: pieces are cut from
-/// a gap's high end down. A range before the first version entry is left out.
+/// a gap's high end down. A range before the first version entry is left out. `coverage` is ascending and
+/// disjoint, as [`Reader::coverage`] gives it.
 pub fn missing<'v>(
     coverage: &[(u64, u64)],
     floor: u64,
@@ -88,23 +92,7 @@ pub fn missing<'v>(
     versions: &'v Versions,
     segment_blocks: u64,
 ) -> Vec<(u64, u64, &'v Version)> {
-    let mut gaps = Vec::new();
-    let mut next = floor;
-    for &(first, last) in coverage {
-        if last < next {
-            continue;
-        }
-        if first > ceiling {
-            break;
-        }
-        if first > next {
-            gaps.push((next, first - 1));
-        }
-        next = last + 1;
-    }
-    if next <= ceiling {
-        gaps.push((next, ceiling));
-    }
+    let gaps = subtract(&[(floor, ceiling)], coverage);
     let mut pieces = Vec::new();
     for &(from, to) in gaps.iter().rev() {
         for (low, high, version) in versions.split(from, to).into_iter().rev() {
@@ -183,12 +171,38 @@ where
     Ok(blocks)
 }
 
-/// The blocks the log lacks in the configured span, as listed now.
-fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
-    let coverage = Reader::open(&config.log)?.coverage();
-    let ceiling = match (config.ceiling, coverage.last()) {
-        (Some(ceiling), _) => ceiling,
-        (None, Some(&(_, last))) => last,
+/// The blocks the log lacks in the configured span, as listed now. `kept` is the listing of the pass before, or
+/// `None` at the first: a refresh of it reads the head of no segment it lists already, where a full open reads
+/// every one (a standing run lists after each segment it writes, and every `idle` when it has none to write).
+fn list<'c>(
+    config: &'c BackfillConfig,
+    kept: &mut Option<Reader>,
+) -> eyre::Result<Vec<(u64, u64, &'c Version)>> {
+    // A sealed segment with a damaged header, or a header that names another range, is left out of the listing, and its
+    // range is a gap here, which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
+    // A head ruined in place after it was listed stays listed until a restart: a refresh reuses the heads it has.
+    let (reader, damaged) = match kept {
+        Some(previous) => previous.refresh_lenient()?,
+        None => Reader::open_lenient(&config.log)?,
+    };
+    for (_, path) in &damaged {
+        warn!(
+            path = %path.display(),
+            "a sealed segment has a damaged header, or a header that names another range, and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
+        );
+    }
+    let coverage = reader.coverage();
+    *kept = Some(reader);
+    // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
+    // from the coverage alone the pass would find no gap above the last healthy segment. It is read from this
+    // listing: a second listing could see a segment the live writer sealed since, which the coverage lacks, and the
+    // pass would fetch its range again.
+    let named = damaged.iter().map(|&((_, last), _)| last).max();
+    let ceiling = match (
+        config.ceiling,
+        coverage.last().map(|&(_, last)| last).max(named),
+    ) {
+        (Some(ceiling), _) | (None, Some(ceiling)) => ceiling,
         (None, None) => {
             bail!("the log holds nothing, so there is no block to fill below: give a ceiling")
         }
@@ -226,11 +240,12 @@ where
 {
     tokio::pin!(stop);
     let began = Instant::now();
-    std::fs::create_dir_all(config.log.join(risex_log::SEGMENTS_DIR))
+    std::fs::create_dir_all(config.log.join(rise_log::SEGMENTS_DIR))
         .wrap_err_with(|| format!("creating {}", config.log.display()))?;
     let mut report = BackfillReport::default();
+    let mut kept = None;
     'passes: loop {
-        let pieces = list(config)?;
+        let pieces = list(config, &mut kept)?;
         let mut left = count(&pieces);
         let written = report.segments;
         for &(first, last, version) in &pieces {
@@ -247,7 +262,7 @@ where
                     continue;
                 }
             };
-            let meta = config.versions.meta(version, config.chain_id);
+            let meta = version.meta(config.chain_id);
             let stored: Vec<_> = blocks
                 .iter()
                 .map(|block| LoggedBlock::from_block(block, &meta.tracked))
@@ -290,7 +305,7 @@ where
             }
         }
     }
-    report.remaining_blocks = count(&list(config)?);
+    report.remaining_blocks = count(&list(config, &mut kept)?);
     report.seconds = began.elapsed().as_secs();
     Ok(report)
 }
@@ -304,27 +319,48 @@ pub struct ReplayReport {
     pub blocks_replayed: u64,
     /// Markets opened in the replayed blocks whose grid the order book confirmed.
     pub markets_confirmed: u64,
-    /// Where state ended in a range: a reducer error, or a grid the order book does not confirm. Each is
-    /// recorded in `coverage.json`; nothing was written past it in its range.
+    /// Where state ended in a range, on a cause the live run stops on too: a reducer error, an undecodable log
+    /// of a contract of ours, an upgrade to an implementation the versions file does not list, or a grid the
+    /// order book does not confirm. Each is recorded in `coverage.json`; nothing was written past it in its range.
     pub stops: Vec<Stop>,
     /// Wall time.
     pub seconds: u64,
 }
 
+/// The entries of `opened` (the reducer's record of the markets it created, `Risex::opened`) that `block` made: the
+/// newest ones, whose transaction is in the block. A market listed again creates nothing and has no entry. The match
+/// is exact because a transaction is in one block only, so no earlier block's entry has a transaction in this one; the
+/// reducer of a range is new, which only bounds the list to the range's own entries.
+fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u32, B256)] {
+    let ours = opened
+        .iter()
+        .rev()
+        .take_while(|(_, _, tx_hash)| block.txs.iter().any(|tx| tx.tx_hash == *tx_hash))
+        .count();
+    &opened[opened.len() - ours..]
+}
+
 /// Replays every state range of the log in `log`, writing a history snapshot every `every` blocks, and
-/// confirms the grid of each market a replayed block opens against the order book at that block's hash
-/// (the live indexer makes the same check, `confirm_grid`). Every block of a range is checked, not those
-/// after the last snapshot only: see `History::fill_snapshots_with`.
+/// confirms the grid of each market a replayed block opens against the order book at that block's hash. The
+/// markets are those the reducer recorded for the block, which the live indexer confirms too (`confirm_grid`). It
+/// also applies to each block the live run's tests of a block alone: an undecodable log of a contract of ours, and
+/// an upgrade of a proxy of ours ([`Emitters::ours`]) to an implementation `versions` does not list. A reducer error
+/// is the fourth cause, found by the replay itself. Every block of a range is checked, not those after the last
+/// snapshot only: see `History::fill_snapshots_with`.
 ///
-/// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected.
+/// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
+/// the node could not be asked for is an error, and records nothing: the next run checks it again. So is an anchor that
+/// cannot be read (a range whose anchor another reducer wrote is set aside, and no error). The error names the stops
+/// this run recorded, which no report then carries.
 pub async fn replay<B>(
     log: &Path,
     every: u64,
-    perps_manager: Address,
-    books: B,
+    tracked: Emitters,
+    versions: Versions,
+    node: B,
 ) -> eyre::Result<ReplayReport>
 where
-    B: BookConfigs + Send + 'static,
+    B: NodeReads + Send + 'static,
 {
     let began = Instant::now();
     let handle = tokio::runtime::Handle::current();
@@ -332,28 +368,28 @@ where
     // The replay is blocking work that waits on the node now and then, so it runs off the async threads.
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
-        let mut check = |state: &risex_state::state::State, block: &Block| -> Result<(), String> {
-            for log in block.txs.iter().flat_map(|tx| &tx.logs) {
-                if log.address != perps_manager {
-                    continue;
-                }
-                let Ok(Event::Risex(RisexEventsEvents::OpenMarket_0(opened))) =
-                    risex_abi::decode(log)
-                else {
-                    continue;
-                };
-                // As the live loop does: the grid the state holds, which is what a reducer that saw
-                // the event keeps, against what the order book stores.
-                let Some(market) = state.market(opened.marketId) else {
-                    continue;
-                };
-                let grid = (market.step_size, market.step_price);
-                handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash))?;
-                confirmed += 1;
+        let mut check = |risex: &Risex, block: &Block| -> CheckVerdict {
+            // What the block shows alone, by the tests the live run applies, and of its causes the one of the earliest
+            // transaction, as the live run records it.
+            let (causes, _) = of_block(&tracked, &versions, block, &risex.undecodable_rows);
+            if let Some(cause) = causes.into_iter().min_by_key(|c| c.tx_index) {
+                return CheckVerdict::Stop(cause.cause);
             }
-            Ok(())
+            // The markets the reducer created in this block, confirmed as `RisexGlue::causes` confirms them: the
+            // grid the state holds against what the order book stores.
+            for &(market, ..) in opened_in(block, &risex.opened) {
+                let Some(grid) = risex.state.market(market) else {
+                    continue;
+                };
+                let grid = (grid.step_size, grid.step_price);
+                match handle.block_on(confirm_grid(&node, market, grid, block.hash)) {
+                    CheckVerdict::Ok => confirmed += 1,
+                    other => return other,
+                }
+            }
+            CheckVerdict::Ok
         };
-        History::open(&log)
+        risex_dapp::history::open(&log)
             .and_then(|history| history.fill_snapshots_with(every, &mut check))
             .map(|filled| (filled, confirmed))
     })

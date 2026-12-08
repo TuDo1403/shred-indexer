@@ -8,7 +8,7 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: {{ .Values.name }}
-    owner: {{ .Values.owner | default "nobody" }}
+    owner: {{ include "owner" . }}
   annotations:
     version: {{ .Values.imageVersion | quote }}
     chartVersion: {{ .Chart.Version }}
@@ -30,9 +30,9 @@ spec:
         namespace: {{ .Values.namespace }}
         imageVersion: {{ .Values.imageVersion | quote }}
     spec:
-      # SIGTERM ends the process in every phase within 90 s: the run's drain takes up to 60 s, the rest is
-      # the index builder and the history service. docs/operations.md section 2.
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 90 }}
+      # SIGTERM ends the process in every phase within the grace period, which must be longer than that: the run's drain
+      # takes up to 60 s, the rest is the index builder and the history service. docs/operations.md section 2.
+      terminationGracePeriodSeconds: {{ required "terminationGracePeriodSeconds is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" .Values.terminationGracePeriodSeconds }}
       # The image runs as uid 10001; the volume must be writable by it.
       securityContext:
         runAsUser: 10001
@@ -53,7 +53,7 @@ spec:
       containers:
       - name: {{ .Values.name }}
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
-        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        imagePullPolicy: {{ include "image_pull_policy" . }}
         # The image's entrypoint is `shred-indexer` and its command `serve`.
         args: ["serve"]
         {{- with .Values.resources }}
@@ -66,58 +66,75 @@ spec:
         {{- end }}
         env:
         {{- include "envvar_inject" .Values | indent 8 }}
+        {{- /* Where the process listens, from `ports`: the values file has no entry for either. */}}
+        - name: LISTEN__METRICS
+          value: "0.0.0.0:{{ include "metrics_port" . }}"
+        - name: API__LISTEN
+          value: "0.0.0.0:{{ include "api_port" . }}"
         {{- if .Values.feed.enabled }}
+        {{- /* In the `feed` volume's mountPath below: a ring outside it is never shared with another container. */}}
         - name: FEED__PATH
           value: /feed/updates.ring
         {{- end }}
         ports:
-        {{- range .Values.services.multiPort }}
-        - containerPort: {{ .internalPort }}
-          name: {{ .internalPortName }}
-          protocol: {{ .protocol | default "TCP" }}
-        {{- end }}
+        - containerPort: {{ include "metrics_port" . }}
+          name: {{ include "metrics_port_name" . }}
+          protocol: TCP
+        - containerPort: {{ include "api_port" . }}
+          name: {{ include "api_port_name" . }}
+          protocol: TCP
         # Liveness is /livez: 200 whenever the process answers, also while importing or parked, so that a pod
         # waiting for a person is not killed into the same state. Readiness is /healthz: 503 while importing,
         # parked or unhealthy.
         startupProbe:
-          httpGet: { path: /livez, port: metric }
+          httpGet: { path: /livez, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 5
           failureThreshold: 60
         livenessProbe:
-          httpGet: { path: /livez, port: metric }
+          httpGet: { path: /livez, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 6
         readinessProbe:
-          httpGet: { path: /healthz, port: metric }
+          httpGet: { path: /healthz, port: {{ include "metrics_port_name" . }} }
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 3
         volumeMounts:
         - name: data
-          mountPath: /data
+          mountPath: {{ include "data_dir" . }}
         {{- if .Values.feed.enabled }}
+        {{- /* The directory of FEED__PATH above: change both together, or no other container shares the ring. */}}
         - name: feed
           mountPath: /feed
         {{- end }}
       {{- if .Values.indexSidecar.enabled }}
       # The account index builder as a process of its own (INDEX__ENABLED is off by default: the in-process builder
-      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps /data/log/index,
+      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps <DATA__DIR>/log/index,
       # which the history service reads. Never beside INDEX__ENABLED=true: one writer of the store.
       - name: index
         image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
-        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
-        args: ["index", "--log", "/data/log"]
+        imagePullPolicy: {{ include "image_pull_policy" . }}
+        args: ["index", "--log", "{{ include "data_dir" . }}/log", "--metrics", "0.0.0.0:{{ include "index_metrics_port" . }}"]
+        # Its counters (shred_indexer_index_*), which the ServiceMonitor's second endpoint scrapes: the indexer publishes none here.
+        ports:
+        - containerPort: {{ include "index_metrics_port" . }}
+          name: {{ include "index_metrics_port_name" . }}
         {{- with .Values.indexSidecar.resources }}
         resources:
           {{- toYaml . | nindent 10 }}
         {{- end }}
+        # The log filter is the values file's `env` entry of that name, as the indexer's is (the other entries are the
+        # indexer's alone).
         env:
-        - name: RUST_LOG
-          value: info
+        {{- range .Values.env }}
+        {{- if eq .name "RUST_LOG" }}
+        {{- include "envvar_inject" (dict "env" (list .)) | indent 8 }}
+        {{- end }}
+        {{- end }}
         volumeMounts:
         - name: data
-          mountPath: /data
+          mountPath: {{ include "data_dir" . }}
       {{- end }}
       {{- if .Values.feed.enabled }}
       volumes:
@@ -132,7 +149,8 @@ spec:
       name: data
     spec:
       accessModes: ["ReadWriteOnce"]
-      storageClassName: {{ .Values.storage.className }}
+      {{- /* The values file's alone: with none the cluster's default class would take the volume, and it may be EFS. */}}
+      storageClassName: {{ required "storage.className is not set: it belongs in values.mainnet.yaml, which the owner keeps in argocd" (default (dict) .Values.storage).className }}
       resources:
         requests:
           storage: {{ .Values.storage.size }}

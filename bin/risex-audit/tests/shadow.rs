@@ -3,10 +3,14 @@
 
 mod common;
 
-use alloy::primitives::{Address, B256, I256};
-use common::{TOKEN, shadow_fixture as fixture};
+use alloy::{
+    primitives::{Address, B256, I256, U256},
+    sol_types::SolEvent,
+};
+use common::{CM, TOKEN, shadow_fixture as fixture};
+use rise_source::write_envelope;
+use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
-use risex_source::write_envelope;
 use serde_json::json;
 
 #[tokio::test]
@@ -19,6 +23,30 @@ async fn shadow_refuses_a_snapshot_at_the_wrong_block() {
     let error = run(args).await.unwrap_err().to_string();
     assert!(error.contains("block 100"), "{error}");
     assert!(!dir.path().join("out.snap").exists());
+}
+
+/// The pair is refused as it is (the snapshot's block is fine here, 100 before `--from 101`), and a `--from` that does
+/// not follow the snapshot is refused naming both.
+#[tokio::test]
+async fn shadow_names_the_flag_and_the_block_it_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        from: 101,
+        to: 100,
+        ..fixture(dir.path())
+    };
+    let error = run(args).await.unwrap_err().to_string();
+    assert_eq!(error, "--from 101 is after --to 100");
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        from: 102,
+        ..fixture(dir.path())
+    };
+    let error = run(args).await.unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "--from 102 does not follow the snapshot, which is as of block 100: it must be 101"
+    );
 }
 
 #[tokio::test]
@@ -44,7 +72,11 @@ async fn shadow_writes_the_snapshot_at_the_end_block() {
     );
     assert!(report.apply_micros_total >= slowest[0].micros);
 
-    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, state) = rise_store::read::<risex_state::state::State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(
         (
             header.chain_id,
@@ -69,6 +101,157 @@ async fn shadow_writes_the_snapshot_at_the_end_block() {
     assert!(rows[0]["error"].as_str().unwrap().contains("no user id"));
     let inexact = std::fs::read_to_string(dir.path().join("shadow/inexact.jsonl")).unwrap();
     assert!(inexact.is_empty());
+}
+
+/// A known event whose data is cut short: the reducer cannot apply it, and says so.
+#[tokio::test]
+async fn shadow_fails_on_a_log_that_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": "0x01" }],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+    assert!(report.failed());
+    let rows = std::fs::read_to_string(dir.path().join("shadow/undecodable.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
+}
+
+/// A token or a router emits events the reducer has no use for: they do not decode, and are not a finding.
+#[tokio::test]
+async fn shadow_ignores_the_unknown_events_of_a_contract_it_does_not_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0x0", "address": TOKEN, "topics": [B256::repeat_byte(9)], "data": "0x" }],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 0);
+}
+
+/// The live run's rule: a log of any named emitter that does not decode is a finding, a router's included, and
+/// a token's is not.
+#[tokio::test]
+async fn shadow_counts_the_logs_of_every_named_emitter_but_a_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let router = Address::repeat_byte(0xcc);
+    std::fs::write(
+        args.config.as_ref().unwrap(),
+        format!(
+            "chain_id = 4153\n[emitters]\nrouter = \"{router}\"\ntoken = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6\n"
+        ),
+    )
+    .unwrap();
+    let log = |index: u8, address: Address| json!({ "logIndex": format!("{index:#x}"), "address": address, "topics": [B256::repeat_byte(9)], "data": "0x" });
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [log(0, TOKEN), log(1, router)],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+}
+
+/// Without `--config` the snapshot's nine contracts are the rule: a malformed log of one counts, a router's
+/// (which the reducer applies nothing of) does not.
+#[tokio::test]
+async fn shadow_without_a_config_counts_the_nine_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        config: None,
+        to: 103,
+        ..fixture(dir.path())
+    };
+    let router = Address::repeat_byte(0xcc);
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [
+            { "logIndex": "0x0", "address": router, "topics": [B256::repeat_byte(9)], "data": "0x" },
+            { "logIndex": "0x1", "address": CM, "topics": deposit.topics(), "data": "0x01" },
+        ],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    assert_eq!(run(args).await.unwrap().undecodable, 1);
+}
+
+/// The reducer keeps only the last thousand undecodable rows: a finding followed by more of them in one
+/// transaction is still counted.
+#[tokio::test]
+async fn shadow_finds_a_malformed_log_among_a_thousand_unknown_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let mut logs = vec![
+        json!({ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": "0x01" }),
+    ];
+    logs.extend((1..=1_001).map(|index| {
+        json!({ "logIndex": format!("{index:#x}"), "address": TOKEN, "topics": [B256::repeat_byte(9)], "data": "0x" })
+    }));
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": logs,
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+    let rows = std::fs::read_to_string(dir.path().join("shadow/undecodable.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
 }
 
 #[tokio::test]
@@ -124,4 +307,25 @@ async fn shadow_keeps_the_sixteen_slowest_transactions() {
     assert!(slowest.windows(2).all(|w| w[0].micros >= w[1].micros));
     assert!(slowest.iter().all(|t| (101..=120).contains(&t.block)));
     assert!(report.apply_micros_total >= slowest[0].micros);
+}
+
+/// A `--out` that cannot be made is refused before the blocks are applied, or the run is lost after them: block
+/// 103 is not recorded, so a read first would fail on that instead.
+#[tokio::test]
+async fn shadow_refuses_an_out_that_cannot_be_made_before_it_applies_a_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let args = ShadowArgs {
+        to: 103,
+        out: file.join("shadow"),
+        ..fixture(dir.path())
+    };
+    let out = args.out.clone();
+    let said = format!("{:#}", run(args).await.unwrap_err());
+    assert!(
+        said.contains(&format!("creating {}", out.display())),
+        "{said}"
+    );
+    assert!(!dir.path().join("out.snap").exists());
 }

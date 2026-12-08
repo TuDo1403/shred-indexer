@@ -12,15 +12,15 @@ use risex_state::{
     state::{Contracts, FeeTier, Funding, Market, State},
 };
 
-use super::PreState;
-use crate::{
-    ctx::{
-        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, VerifyCtx,
-        key as key_step, signed,
-    },
-    decode::{decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position},
-    locate::{Location, Step, extract, locate},
+use super::{
+    PreState,
+    limits::{Limits, seed_limits},
 };
+use crate::ctx::{ACCOUNT_REGISTRY, FEE, FUNDING_RATE, VerifyCtx, key as key_step, signed};
+use risex_layout::decode::{
+    decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position,
+};
+use risex_layout::locate::{Location, Step, extract, locate};
 
 /// Which part of the state a compared field belongs to, so the fields a reported inexactness makes
 /// meaningless can be left out.
@@ -76,6 +76,31 @@ pub(super) struct Check {
 /// Reads one field of a stored struct back out of the reducer, in storage encoding.
 pub(super) type Got<T> = fn(&T) -> U256;
 
+/// A position's six storage members as the contract stores them, each as `(check label, member name, word)`.
+/// One table for the verifier's seeds and for `shreds check`: the encoding the two compare against storage.
+pub(crate) fn position_members(p: &Position) -> [(&'static str, &'static str, U256); 6] {
+    [
+        ("position.size", "size", unsigned(p.size, 16)),
+        ("position.quoteAmount", "quoteAmount", unsigned(p.quote, 16)),
+        (
+            "position.lastFundingPayment",
+            "lastFundingPayment",
+            unsigned(p.last_funding, 16),
+        ),
+        ("position.leverage", "leverage", U256::from(p.leverage)),
+        (
+            "position.marginMode",
+            "marginMode",
+            U256::from(p.margin_mode as u8),
+        ),
+        (
+            "position.isolatedUsdcBalance",
+            "isolatedUsdcBalance",
+            U256::from(p.isolated_balance),
+        ),
+    ]
+}
+
 /// Reads fields out of the pre-state, remembering each one for the comparison.
 pub(super) struct Seeder<'a> {
     pub(super) ctx: &'a VerifyCtx<'a>,
@@ -109,7 +134,23 @@ impl Seeder<'_> {
         required: bool,
         got: impl Fn(&State) -> U256 + 'static,
     ) -> U256 {
-        let Some(at) = locate(self.ctx.roots, self.ctx.layout, namespace, path) else {
+        let at = locate(self.ctx.roots, self.ctx.layout, namespace, path);
+        self.field_at(field, key, scope, contract, at, required, got)
+    }
+
+    /// `field` for a member whose location the caller has: `None` is a member the layout does not reach.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn field_at(
+        &mut self,
+        field: &'static str,
+        key: &str,
+        scope: Scope,
+        contract: Address,
+        at: Option<Location>,
+        required: bool,
+        got: impl Fn(&State) -> U256 + 'static,
+    ) -> U256 {
+        let Some(at) = at else {
             self.missing
                 .push(format!("{field} has no location in the storage layout"));
             return U256::ZERO;
@@ -129,6 +170,14 @@ impl Seeder<'_> {
             got: Box::new(got),
         });
         word.map_or(U256::ZERO, |w| extract(w, &at))
+    }
+
+    /// The pre-state words at `slots` of `contract`: zero where the pre-state lacks one, or `slots` is `None`
+    /// (the layout does not reach the field, which `field_at` records).
+    fn words<const N: usize>(&self, contract: Address, slots: Option<[U256; N]>) -> [U256; N] {
+        slots.map_or([U256::ZERO; N], |slots| {
+            slots.map(|slot| self.pre.word(&contract, slot).unwrap_or_default())
+        })
     }
 
     /// The pre-state word holding the member at `path`. Zero when the pre-state lacks it or the layout has
@@ -265,62 +314,48 @@ impl Seeder<'_> {
     }
 
     pub(super) fn market(&mut self, id: u16) -> Market {
-        let (key, pm) = (format!("market {id}"), self.ctx.contracts.perps_manager);
-        let base = [Step::Member("marketById"), key_step(id.into())];
-        let config = |name| {
-            [
-                base.as_slice(),
-                &[Step::Member("config"), Step::Member(name)],
-            ]
-            .concat()
-        };
-        let open_interest = [base.as_slice(), &[Step::Member("openInterest")]].concat();
-        let fields: [(&'static str, Vec<Step<'_>>, Scope, Got<Market>); 6] = [
-            (
-                "market.maxLeverage",
-                config("maxLeverage"),
-                Scope::Other,
-                |m| U256::from(m.max_leverage),
-            ),
+        let (key, pm, slots) = (
+            format!("market {id}"),
+            self.ctx.contracts.perps_manager,
+            self.ctx.slots(),
+        );
+        let config: [(&'static str, &'static str, Got<Market>); 5] = [
+            ("market.maxLeverage", "maxLeverage", |m| {
+                U256::from(m.max_leverage)
+            }),
             (
                 "market.maintenanceMarginFactor",
-                config("maintenanceMarginFactor"),
-                Scope::Other,
+                "maintenanceMarginFactor",
                 |m| m.maintenance_margin_factor,
             ),
-            ("market.quote", config("quote"), Scope::Other, |m| {
+            ("market.quote", "quote", |m| {
                 U256::from_be_slice(m.quote_token.as_slice())
             }),
-            ("market.stepSize", config("stepSize"), Scope::Other, |m| {
-                U256::from(m.step_size)
-            }),
-            ("market.stepPrice", config("stepPrice"), Scope::Other, |m| {
+            ("market.stepSize", "stepSize", |m| U256::from(m.step_size)),
+            ("market.stepPrice", "stepPrice", |m| {
                 U256::from(m.step_price)
             }),
-            (
-                "market.openInterest",
-                open_interest.clone(),
-                Scope::OpenInterest(id),
-                |m| U256::from(m.open_interest),
-            ),
         ];
-        for (field, path, scope, got) in fields {
-            self.field(
-                field,
-                &key,
-                scope,
-                pm,
-                PERPS_MARKET,
-                &path,
-                true,
-                move |s| s.market(id).map_or(U256::ZERO, got),
-            );
+        for (field, name, got) in config {
+            let at = slots.market_member(id, &[Step::Member("config"), Step::Member(name)]);
+            self.field_at(field, &key, Scope::Other, pm, at, true, move |s| {
+                s.market(id).map_or(U256::ZERO, got)
+            });
         }
-        decode_market(
-            self.word(pm, PERPS_MARKET, &config("quote")),
-            self.word(pm, PERPS_MARKET, &config("stepSize")),
-            self.word(pm, PERPS_MARKET, &open_interest),
-        )
+        self.field_at(
+            "market.openInterest",
+            &key,
+            Scope::OpenInterest(id),
+            pm,
+            slots.open_interest(id),
+            true,
+            move |s| {
+                s.market(id)
+                    .map_or(U256::ZERO, |m| U256::from(m.open_interest))
+            },
+        );
+        let [quote, step_size, open_interest] = self.words(pm, slots.market(id));
+        decode_market(quote, step_size, open_interest)
     }
 
     pub(super) fn funding(&mut self, id: u16) -> Funding {
@@ -360,96 +395,66 @@ impl Seeder<'_> {
     }
 
     pub(super) fn position(&mut self, market: u16, user: u32, required: bool) -> Position {
-        let (key, pm) = (
+        let (key, pm, slots) = (
             format!("market {market} user {user:#x}"),
             self.ctx.contracts.perps_manager,
+            self.ctx.slots(),
         );
-        let path = |name| {
-            [
-                Step::Member("tradingAccountByMarketId"),
-                key_step(market.into()),
-                key_step(user.into()),
-                Step::Member("position"),
-                Step::Member(name),
-            ]
-        };
         let whole = Scope::Position(market, user);
-        let fields: [(&'static str, &'static str, Scope, Got<Position>); 6] = [
-            ("position.size", "size", whole, |p| unsigned(p.size, 16)),
-            ("position.quoteAmount", "quoteAmount", whole, |p| {
-                unsigned(p.quote, 16)
-            }),
-            (
-                "position.lastFundingPayment",
-                "lastFundingPayment",
-                whole,
-                |p| unsigned(p.last_funding, 16),
-            ),
-            ("position.leverage", "leverage", whole, |p| {
-                U256::from(p.leverage)
-            }),
-            ("position.marginMode", "marginMode", whole, |p| {
-                U256::from(p.margin_mode as u8)
-            }),
-            (
-                "position.isolatedUsdcBalance",
-                "isolatedUsdcBalance",
-                Scope::Isolated(market, user),
-                |p| U256::from(p.isolated_balance),
-            ),
-        ];
-        for (field, name, scope, got) in fields {
-            self.field(
+        for (i, (field, name, _)) in position_members(&Position::default())
+            .into_iter()
+            .enumerate()
+        {
+            // The isolated balance is only compared for an isolated position.
+            let scope = if name == "isolatedUsdcBalance" {
+                Scope::Isolated(market, user)
+            } else {
+                whole
+            };
+            self.field_at(
                 field,
                 &key,
                 scope,
                 pm,
-                TRADING_ACCOUNT,
-                &path(name),
+                slots.account(
+                    market,
+                    user,
+                    &[Step::Member("position"), Step::Member(name)],
+                ),
                 required,
-                move |s| got(&s.position(market, user)),
+                move |s| position_members(&s.position(market, user))[i].2,
             );
         }
-        decode_position(
-            self.word(pm, TRADING_ACCOUNT, &path("size")),
-            self.word(pm, TRADING_ACCOUNT, &path("lastFundingPayment")),
-        )
+        let [size, funding] = self.words(pm, slots.position(market, user));
+        decode_position(size, funding)
     }
 
     /// The account's resting gaps before the transaction, `None` when it never touched the slot: the
     /// contract reads it for a resting placement and for a chunk of an Isolated maker, and nothing the
     /// reducer does needs it otherwise. Only a slot the pre-state holds is compared.
     pub(super) fn gaps(&mut self, market: u16, user: u32) -> Option<Gaps> {
-        let pm = self.ctx.contracts.perps_manager;
-        let path = |side| {
-            [
-                Step::Member("tradingAccountByMarketId"),
-                key_step(market.into()),
-                key_step(user.into()),
-                Step::Member("restingGaps"),
-                Step::Member(side),
-            ]
+        let (pm, slots) = (self.ctx.contracts.perps_manager, self.ctx.slots());
+        let side = |side| {
+            slots.account(
+                market,
+                user,
+                &[Step::Member("restingGaps"), Step::Member(side)],
+            )
         };
-        let Some(at) = locate(
-            self.ctx.roots,
-            self.ctx.layout,
-            TRADING_ACCOUNT,
-            &path("bid"),
-        ) else {
+        let Some(bid) = side("bid") else {
             self.missing
                 .push("restingGaps has no location in the storage layout".to_owned());
             return None;
         };
-        self.pre.word(&pm, at.slot)?;
+        self.pre.word(&pm, bid.slot)?;
         let key = format!("market {market} user {user:#x}");
-        let mut read = |field, side, got: fn(Gaps) -> u128| {
-            self.field(
+        let mut read = |field, name, got: fn(Gaps) -> u128| {
+            self.field_at(
                 field,
                 &key,
                 Scope::Gaps(market, user),
                 pm,
-                TRADING_ACCOUNT,
-                &path(side),
+                side(name),
                 false,
                 move |s| {
                     s.gaps(market, user)
@@ -465,20 +470,15 @@ impl Seeder<'_> {
     }
 
     pub(super) fn balance(&mut self, token: Address, user: u32, required: bool) -> I256 {
-        let path = [
-            Step::Member("balance"),
-            Step::Key(token.into_word()),
-            key_step(user.into()),
-        ];
         let contract = self.ctx.contracts.collateral_manager;
         let key = format!("token {token} user {user:#x}");
-        decode_balance(self.field(
+        let at = self.ctx.slots().balance(token, user);
+        decode_balance(self.field_at(
             "balance",
             &key,
             Scope::Balance(user),
             contract,
-            TOKEN,
-            &path,
+            at,
             required,
             move |s| s.balance(token, user).into_raw(),
         ))
@@ -514,6 +514,8 @@ pub(crate) struct Entities {
     pub(crate) relayer_tiers: BTreeSet<Address>,
     /// Whether an event sets the perps protocol's default maker rate, and its default taker rate.
     pub(crate) default_fees: (bool, bool),
+    /// What the events say of the collateral manager's limits.
+    pub(crate) limits: Limits,
 }
 
 impl Entities {
@@ -523,7 +525,10 @@ impl Entities {
         reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
     )]
     pub(crate) fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
-        let mut e = Self::default();
+        let mut e = Self {
+            limits: Limits::collect(c, events),
+            ..Self::default()
+        };
         for (emitter, event) in events {
             let Event::Risex(event) = event else { continue };
             let from = |contract: Address| *emitter == contract;
@@ -757,5 +762,6 @@ pub(super) fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> (State, PreGa
         let balance = seeder.balance(token, user, required);
         state.set_balance(token, user, balance);
     }
+    seed_limits(seeder, &entities.limits, &mut state);
     (state, gaps)
 }

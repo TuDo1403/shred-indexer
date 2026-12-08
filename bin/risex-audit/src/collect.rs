@@ -14,20 +14,22 @@ use alloy::{
     primitives::{Address, B256, Bytes, Log, U64, U256},
     providers::{Provider, RootProvider},
 };
+use clap::builder::RangedU64ValueParser;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
+use rise_source::{BlockSource, FileSource, SourceError, TxLogs};
 use risex_abi::{decode, event_name};
 use risex_config::Emitters;
-use risex_source::{BlockSource, FileSource, SourceError, TxLogs};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
     ctx::ChainArgs,
-    layout::{Layout, changed_members, name},
-    resolve::{Roots, resolve},
+    resolve::{changed_members, name, resolve},
     trace::{Preimages, Step},
 };
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 
 /// The node's `prestateTracer` output in diff mode: the changed storage of each touched account, before and
 /// after. A slot set from zero appears only under `post`; a slot cleared to zero only under `pre`.
@@ -155,14 +157,14 @@ pub struct CollectArgs {
     /// Directory of recorded blocks to sample from.
     #[arg(long)]
     pub dir: PathBuf,
-    /// First recorded block, inclusive.
+    /// First recorded block, inclusive; at most `--to`.
     #[arg(long)]
     pub from: u64,
-    /// Last recorded block, inclusive.
+    /// Last recorded block, inclusive; at least `--from`.
     #[arg(long)]
     pub to: u64,
-    /// Transactions to take per event class, in chain order.
-    #[arg(long, default_value_t = 3)]
+    /// Transactions to take per event class, in chain order; at least 1.
+    #[arg(long, default_value_t = 3, value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub per_class: usize,
     /// Output file, one JSON row per line.
     #[arg(long)]
@@ -293,8 +295,14 @@ pub(crate) async fn receipt_logs(
 
 /// Runs the `collect` command.
 pub async fn run(args: CollectArgs) -> eyre::Result<()> {
+    if args.from > args.to {
+        bail!("--from {} is after --to {}", args.from, args.to);
+    }
     let (emitters, roots, layout) = args.chain.load()?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
+    // Made before the reads of the recordings and the node, which take minutes: a path that cannot be made costs
+    // nothing then.
+    let mut out = std::io::BufWriter::new(crate::ctx::make_file(&args.out)?);
 
     let mut samples = sample_recorded(&args, &emitters).await?;
     let classes = samples
@@ -358,9 +366,6 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
         layout: &layout,
         emitters: &emitters,
     };
-    let file = std::fs::File::create(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let mut out = std::io::BufWriter::new(file);
     let (mut rows, mut resolved, mut named) = (0u64, 0u64, 0u64);
     for (sample, diff) in samples.iter().zip(&diffs) {
         for row in attributor.attribute(sample.tx, sample.block, &sample.class, diff, &preimages) {

@@ -1,0 +1,21 @@
+[package]
+name = "risex-layout"
+description = "Where the contracts keep each field in storage: the layout walk, the namespace roots and the decoders of stored structs"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+eyre.workspace = true
+risex-state.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+risex-config.workspace = true

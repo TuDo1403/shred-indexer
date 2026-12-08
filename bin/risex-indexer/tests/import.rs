@@ -1,24 +1,28 @@
 //! Starting a run from the chain's state: what is taken and when, and what an import must refuse.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::fs;
+use std::{fs, path::Path};
 
-use alloy::primitives::{Address, B256, U256};
-use risex_config::{Emitters, Versions, load_tokens};
-use risex_history::Coverage;
+use alloy::primitives::{Address, B256};
+use rise_history::Coverage;
+use risex_config::Emitters;
 use risex_import::{
     import::{ImportCtx, MapStorage},
-    state::{BootstrapCtx, ImportReport},
+    state::{BootstrapCtx, ImportReport, import_state},
 };
 use risex_indexer::{
-    import::{
-        ImportAt, Next, check_implementations, import_start, refuse_failed_books, save_and_start,
-        start_or_import,
-    },
-    start::{StartFrom, find_start},
+    import::{ImportAt, Next, refuse_failed_books, save_and_start, start_or_import},
+    start::{Located, Start, StartFrom, Unusable, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
+
+/// A start that found no state and no refusal.
+const NOTHING: Located = Located {
+    found: None,
+    refused: None,
+    reach: None,
+};
 
 const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
 const ROOTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit/roots.toml");
@@ -36,17 +40,13 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         Layout::load(LAYOUT.as_ref()).unwrap(),
     );
     let contracts = emitters.contracts().unwrap();
-    let tokens: Vec<(Address, u8)> = load_tokens(CONFIG.as_ref()).unwrap().into_iter().collect();
+    let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
+    let slots = emitters.token_balance_slots();
     let ctx = BootstrapCtx {
-        import: ImportCtx {
-            roots: &roots,
-            layout: &layout,
-            orders_manager: contracts.orders_manager,
-            perps_manager: contracts.perps_manager,
-            account_registry: contracts.account_registry,
-        },
+        import: ImportCtx::new(&roots, &layout, &contracts),
         contracts,
         tokens: &tokens,
+        balance_slots: &slots,
         relayers: &[],
     };
     let at = ImportAt {
@@ -56,6 +56,17 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         timestamp: 1_700_000_000,
     };
     body(&ctx, &emitters, at)
+}
+
+/// What `import_at_tip` does after the guard: the import of an empty chain, written and started from.
+fn import_start(
+    ctx: &BootstrapCtx<'_>,
+    at: ImportAt,
+    out: &Path,
+    log: Option<&Path>,
+) -> eyre::Result<(Start, ImportReport)> {
+    let (state, report) = import_state(&mut MapStorage::default(), ctx)?;
+    save_and_start(state, report, at, out, log)
 }
 
 fn failed_book() -> ImportReport {
@@ -71,8 +82,7 @@ fn imports_writes_and_anchors() {
     // The log directory does not exist yet: a fresh disk.
     let (out, log) = (dir.path().join("out.snap"), dir.path().join("log"));
     with_ctx(|ctx, _, at| {
-        let (start, report) =
-            import_start(&mut MapStorage::default(), ctx, at, &out, Some(&log)).unwrap();
+        let (start, report) = import_start(ctx, at, &out, Some(&log)).unwrap();
         assert!(!report.failed());
         assert_eq!(
             (start.header.block, start.from, start.replayed),
@@ -82,7 +92,8 @@ fn imports_writes_and_anchors() {
             (start.header.block_hash, start.header.timestamp),
             (at.hash, at.timestamp)
         );
-        let (header, state) = risex_store::read(&out).unwrap();
+        let (header, state) =
+            rise_store::read::<State>(&out, &risex_state::reducer_version()).unwrap();
         assert_eq!(
             (
                 header.chain_id,
@@ -102,7 +113,7 @@ fn without_a_log_it_writes_only_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.snap");
     with_ctx(|ctx, _, at| {
-        let (start, _) = import_start(&mut MapStorage::default(), ctx, at, &out, None).unwrap();
+        let (start, _) = import_start(ctx, at, &out, None).unwrap();
         assert_eq!(start.from, StartFrom::Import);
     });
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -140,65 +151,60 @@ fn import_is_not_reached_when_a_start_is_found() {
     let own = dir.path().join("own.snap");
     with_ctx(|ctx, _, at| {
         let state = State::new(ctx.contracts);
-        risex_store::write(&own, at.chain_id, at.block, at.hash, at.timestamp, &state).unwrap();
+        rise_store::write(
+            &own,
+            &risex_state::reducer_version(),
+            at.chain_id,
+            at.block,
+            at.hash,
+            at.timestamp,
+            &state,
+        )
+        .unwrap();
     });
     let found = || find_start(Some(&own), None).unwrap().unwrap();
     for flag in [true, false] {
         assert!(matches!(
-            start_or_import(Some(found()), flag),
+            start_or_import(
+                Located {
+                    found: Some(found()),
+                    refused: None,
+                    reach: None
+                },
+                flag
+            ),
             Next::Start(_)
         ));
     }
-    assert!(matches!(start_or_import(None, true), Next::Import));
-    let Next::Fail(message) = start_or_import(None, false) else {
+    assert!(matches!(start_or_import(NOTHING, true), Next::Import));
+    let Next::Fail(error) = start_or_import(NOTHING, false) else {
         panic!("nothing on disk and no --import must fail");
     };
+    let message = format!("{error:#}");
     assert!(message.contains("risex-audit bootstrap"), "{message}");
 }
 
-/// The EIP-1967 implementation slot.
-const IMPLEMENTATION_SLOT: &str =
-    "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
-
-/// Storage where every tracked proxy runs its v0.1.31 implementation, as listed in config/versions.toml.
-fn at_v0_1_31(emitters: &Emitters, versions: &Versions) -> MapStorage {
-    let slot: U256 = IMPLEMENTATION_SLOT.parse().unwrap();
-    let mut map = MapStorage::default();
-    for proxy in emitters.addresses() {
-        let name = emitters.name(&proxy).unwrap();
-        let implementation = versions.at(27_922_370).unwrap().implementations[name][0];
-        map.0.insert(
-            (proxy, slot),
-            U256::from_be_slice(implementation.as_slice()),
-        );
-    }
-    map
-}
-
-/// An upgrade while nothing was following has no `Upgraded` log to stop on: the import reads every tracked
-/// proxy's implementation at its block and refuses one the versions file does not list.
+/// A refusal names the block to import after from what `locate` read with the log: nothing lists the log again.
 #[test]
-fn an_import_refuses_an_implementation_the_versions_file_does_not_list() {
-    let emitters = Emitters::load(CONFIG.as_ref()).unwrap();
-    let versions = Versions::load(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/versions.toml").as_ref(),
-        &emitters,
-    )
-    .unwrap();
-    let mut storage = at_v0_1_31(&emitters, &versions);
-    check_implementations(&mut storage, &emitters, &versions, 27_922_370).unwrap();
-
-    let oracle = emitters.address("oracle").unwrap();
-    let slot: U256 = IMPLEMENTATION_SLOT.parse().unwrap();
-    storage.0.insert((oracle, slot), U256::from(1));
-    let error = check_implementations(&mut storage, &emitters, &versions, 27_922_370)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-        error,
-        format!(
-            "at block 27922370 oracle runs {}, which config/versions.toml does not list",
-            Address::with_last_byte(1)
-        )
+fn a_refusal_names_the_block_the_start_read() {
+    let refused = Unusable::Reducer {
+        own: true,
+        found: "an older build".to_owned(),
+        expected: "this build".to_owned(),
+    };
+    let Next::Fail(error) = start_or_import(
+        Located {
+            found: None,
+            refused: Some(refused),
+            reach: Some(120),
+        },
+        false,
+    ) else {
+        panic!("a refusal with no --import must fail");
+    };
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("`risex-audit bootstrap` after block 120"),
+        "{message}"
     );
 }

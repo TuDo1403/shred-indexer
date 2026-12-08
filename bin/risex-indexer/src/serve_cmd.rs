@@ -1,32 +1,45 @@
 //! `shred-indexer serve`: the service as one command, configured from environment variables.
 //!
-//! Every setting is a variable with a default, named `SECTION__KEY` as the bridge's are, and also a flag of the
-//! same name in kebab case that wins over it (clap's order). A variable that is set but does not parse ends the
-//! start with an error naming it; nothing falls back to a default. Everything the run writes is under one
-//! directory, in a fixed layout ([`DataDir`]). The settings map onto the arguments `run` would get from the
-//! matching flags ([`ServeArgs::run_args`]), so the two commands run the same code.
+//! Every setting is a variable, with a default but for the two RPC endpoints (`RPC__HTTP_URL`, `RPC__WS_URL`),
+//! named `SECTION__KEY` as the bridge's are, and also a flag of the same name in kebab case that wins over it
+//! (clap's order). A variable that is set but does not parse ends the start with an error naming it; nothing falls
+//! back to a default. Everything the run writes is under one directory, in a fixed layout ([`DataDir`]). The
+//! settings map onto the arguments `run` would get from the matching flags ([`ServeArgs::run_args`]), so the two
+//! commands run the same code.
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use clap::{ArgAction, Args};
 use eyre::{WrapErr, bail};
-use risex_indexer::{
-    api::ApiConfig,
-    companions::{spawn_builder, spawn_history},
-    import::{ImportFiles, import_at_tip},
+use rise_engine::{
+    host::BATCH,
     recovery::Policy,
-    run::{RunPaths, RunReport},
     serve::serve_service_on_thread,
     service::{DataDir, Engine, Service},
-    start::Start,
-    status::{Limits, Status},
+    status::{HealthLimits, Status},
 };
-use risex_source::shred::StreamStats;
+use rise_plugin::Partition;
+use rise_source::shred::StreamStats;
+use risex_config::DEFAULT_VERSIONS;
+use risex_dapp::{Risex, history::LABELS};
+use risex_index::INDEX_DIR;
+use risex_indexer::{
+    api::ApiConfig,
+    builder::{IDLE, spawn_builder},
+    glue::Report,
+    history::spawn_history,
+    monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
+    start::Start,
+};
+use risex_state::{CONTRACTS_TAG, state::State};
 use tokio::sync::watch;
 use tracing::info;
 use url::Url;
 
-use crate::{Ctx, OnError, RunArgs};
+use crate::{
+    on_error::OnErrorArg,
+    run_cmd::{self, Ctx, RunArgs},
+};
 
 /// An environment this build can run in: the name `APP_ENV` takes and the files it selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +56,7 @@ pub(crate) struct Environment {
 const ENVIRONMENTS: &[Environment] = &[Environment {
     name: "mainnet",
     config: "config/mainnet.toml",
-    versions: "config/versions.toml",
+    versions: DEFAULT_VERSIONS,
 }];
 
 /// The storage roots and layout an import and the exact marks read; the image carries them under its working
@@ -81,7 +94,7 @@ pub(crate) struct ServeArgs {
     /// WebSocket endpoint serving the `shreds` subscription.
     #[arg(long, env = "RPC__WS_URL", value_name = "RPC__WS_URL")]
     pub(crate) rpc_ws_url: Url,
-    /// Everything the service writes: `log/`, `state.snap`, `out/`, `recovery.json`.
+    /// Everything the service writes: `log/`, `state.snap` and its `state.snap.lock`, `out/`, `recovery.json`.
     #[arg(
         long,
         env = "DATA__DIR",
@@ -98,36 +111,78 @@ pub(crate) struct ServeArgs {
     )]
     pub(crate) listen_metrics: SocketAddr,
     /// Keep the set of liquidatable accounts current (`run --monitor`).
-    #[arg(long, env = "MONITOR__ENABLED", value_name = "MONITOR__ENABLED", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "MONITOR__ENABLED", value_name = "MONITOR__ENABLED")]
+    #[arg(default_value_t = true, action = ArgAction::Set)]
     pub(crate) monitor_enabled: bool,
     /// How many shards the monitor splits the accounts into.
-    #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
+    #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS")]
+    #[arg(default_value_t = DEFAULT_SHARDS as u64, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
+    /// The share of the route keys this process follows, `K/N`: the keys with `key % N == K` (an account's registry
+    /// index, for the monitor), `N` at least 1 and `K` below it (`run --partition`). Run one process for each `K` of
+    /// `N` to scale out; a change of `N` between restarts needs nothing else. A market's values and what is for every
+    /// worker are followed whole. `0/1`: every key.
+    #[arg(
+        long,
+        env = "PARTITION",
+        value_name = "PARTITION",
+        default_value = "0/1"
+    )]
+    pub(crate) partition: Partition,
+    /// Plugins to run, by name, separated by commas; a plugin's options follow its name after a `:` and hold commas
+    /// of their own (`drift:raise_bps=100,clear_bps=50,blocks=5,stale`) (`run --plugin`): `risk` is what
+    /// `MONITOR__ENABLED` turns on, `funding` asks for each market's funding to be settled once its hour has passed
+    /// (dry-run: `intents.jsonl`), `stale` alerts (`alerts.jsonl`) while a Stork feed is older than
+    /// `stale:max_age_s=N` seconds (60), and `drift` alerts while a market's impact mid keeps more than
+    /// `drift:raise_bps=N` (100) basis points from its index; `delist` asks for the positions left in a delisted
+    /// market to be settled (dry-run: `intents.jsonl`), `delist:batch=N` users (50) at a time; `limits` asks for the
+    /// collateral manager's withdrawal limits to be synced once its TVL has moved more than `limits:move_bps=N` (500)
+    /// basis points from the one they were derived from (dry-run: `intents.jsonl`).
+    /// Unset: none beyond that.
+    #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
+    pub(crate) plugins_enabled: Vec<Given>,
     /// The monitor's feed ring, for readers in other processes (`run --feed`); put it on a memory volume.
     /// Unset: no feed.
     #[arg(long, env = "FEED__PATH", value_name = "FEED__PATH")]
     pub(crate) feed_path: Option<PathBuf>,
     /// The feed ring's size, in MiB.
-    #[arg(long, env = "FEED__SIZE_MB", value_name = "FEED__SIZE_MB", default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
+    #[arg(long, env = "FEED__SIZE_MB", value_name = "FEED__SIZE_MB")]
+    #[arg(default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
     pub(crate) feed_size_mb: u64,
     /// Keep the index store under `log/index` current on a thread of this process. Off by default: it was not
-    /// shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so the builder runs as a
-    /// second container (`shred-indexer index --log <DATA__DIR>/log`) unless this is turned on.
-    #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED", default_value_t = false, action = ArgAction::Set)]
+    /// shown to leave the live loop alone, so the builder runs as a second process (`shred-indexer index --log
+    /// <DATA__DIR>/log`), which the deployment starts whatever this says. Never both: with this on, see the
+    /// `INDEX__ENABLED` row of docs/operations.md section 2.
+    #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED")]
+    #[arg(default_value_t = false, action = ArgAction::Set)]
     pub(crate) index_enabled: bool,
     /// Serve the account history here (`api`), for example `0.0.0.0:8080`. Unset: no history service.
     #[arg(long, env = "API__LISTEN", value_name = "API__LISTEN")]
     pub(crate) api_listen: Option<SocketAddr>,
     /// After a stop on a cause, import the chain's state again instead of staying parked.
-    #[arg(long, env = "RECOVERY__REIMPORT", value_name = "RECOVERY__REIMPORT", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "RECOVERY__REIMPORT", value_name = "RECOVERY__REIMPORT")]
+    #[arg(default_value_t = false, action = ArgAction::Set)]
     pub(crate) recovery_reimport: bool,
     /// With `RECOVERY__REIMPORT`, the most imports in any 24 hours; past it the service parks.
-    #[arg(long, env = "RECOVERY__REIMPORTS_PER_DAY", value_name = "RECOVERY__REIMPORTS_PER_DAY", default_value_t = 3, value_parser = clap::value_parser!(u32).range(0..=100))]
+    #[arg(
+        long,
+        env = "RECOVERY__REIMPORTS_PER_DAY",
+        value_name = "RECOVERY__REIMPORTS_PER_DAY"
+    )]
+    #[arg(default_value_t = 3, value_parser = clap::value_parser!(u32).range(0..=100))]
     pub(crate) recovery_reimports_per_day: u32,
     /// For verification only, not a setting (no variable): `continue` records a cause and goes on past it with the
     /// state condemned, instead of stopping, as `run --on-error` does. `serve` then never parks on a cause.
     #[arg(long, value_enum, default_value_t, hide = true)]
-    pub(crate) on_error: OnError,
+    pub(crate) on_error: OnErrorArg,
+}
+
+/// The plugins one `PLUGINS__ENABLED` (or one `--plugins-enabled`) names: a list whose options hold commas.
+#[derive(Debug, Clone)]
+pub(crate) struct Given(Vec<String>);
+
+fn given(list: &str) -> Result<Given, String> {
+    risex_indexer::plugins::parse_list(list).map(Given)
 }
 
 impl ServeArgs {
@@ -139,15 +194,17 @@ impl ServeArgs {
     /// The arguments `run` would get from the flags matching these settings: the data directory's layout,
     /// `--import` (used only when the directory is empty) and today's defaults for the rest.
     pub(crate) fn run_args(&self) -> eyre::Result<RunArgs> {
-        if self.feed_path.is_some() && !self.monitor_enabled {
-            bail!("FEED__PATH is set and MONITOR__ENABLED is false: the feed is the monitor's");
-        }
+        let plugins: Vec<String> = self
+            .plugins_enabled
+            .iter()
+            .flat_map(|given| given.0.clone())
+            .collect();
+        let risk = risex_indexer::plugins::risk_on(self.monitor_enabled, &plugins);
         if self.data_dir.as_os_str().is_empty() {
             bail!("DATA__DIR is empty");
         }
         let data = self.data();
-        let monitor = self.monitor_enabled;
-        Ok(RunArgs {
+        let run = RunArgs {
             config: self.app_env.config.into(),
             snapshot: Some(data.snapshot()),
             ws: self.rpc_ws_url.clone(),
@@ -156,44 +213,57 @@ impl ServeArgs {
             out_snapshot: data.snapshot(),
             out: data.out(),
             on_error: self.on_error,
-            snapshot_every: 600,
-            history_every: 3_600,
+            snapshot_every: rise_engine::options::DEFAULT_SNAPSHOT_EVERY,
+            history_every: rise_history::DEFAULT_HISTORY_EVERY,
             log: Some(data.log()),
             versions: self.app_env.versions.into(),
-            log_segment_blocks: 1_000,
-            log_queue: 600,
-            monitor,
+            log_segment_blocks: rise_log::DEFAULT_SEGMENT_BLOCKS,
+            log_queue: rise_log::DEFAULT_QUEUE_BLOCKS as u64,
+            monitor: self.monitor_enabled,
+            plugin: plugins,
             shards: self.monitor_shards,
-            monitor_no_wake: false,
-            monitor_queue: 1_024,
-            monitor_out: monitor.then(|| data.out().join("verdicts.jsonl")),
-            monitor_batch: 32,
+            partition: self.partition,
+            monitor_no_wake: !DEFAULT_WAKE,
+            monitor_queue: MONITOR_QUEUE as u64,
+            monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
+            monitor_batch: BATCH as u64,
             feed: self.feed_path.clone(),
             feed_size: self.feed_size_mb << 20,
-            feed_full_every: 10,
+            feed_full_every: rise_engine::options::DEFAULT_FEED_FULL_EVERY,
             layout: Some(LAYOUT.into()),
             roots: Some(ROOTS.into()),
             import: true,
             relayers: None,
             metrics: Some(self.listen_metrics),
-            health_shred_silence: 30,
-        })
+            health_shred_silence: HealthLimits::default().shred_silence.as_secs(),
+        };
+        if run.feed_without_risk() {
+            bail!(
+                "FEED__PATH is set and {name} is off (MONITOR__ENABLED is false and PLUGINS__ENABLED has no {name}): \
+                 the feed is the monitor's",
+                name = risex_indexer::plugins::RISK.name
+            );
+        }
+        Ok(run)
     }
 }
 
-/// Sections whose variables are `serve`'s: a name in one of them that `serve` does not know is a misspelling.
-const SECTIONS: [&str; 7] = [
+/// Name prefixes whose variables are `serve`'s (the sections, and `PARTITION`, which has no section): a name that
+/// starts with one and that `serve` does not know is a misspelling.
+const PREFIXES: [&str; 9] = [
     "RPC__",
     "DATA__",
     "LISTEN__",
     "MONITOR__",
+    "PLUGINS__",
     "FEED__",
     "INDEX__",
     "API__",
+    "PARTITION",
 ];
 
-/// Refuses an environment variable in one of [`SECTIONS`] (or `RECOVERY__`) that no setting has: a misspelt name
-/// would otherwise be a default, silently.
+/// Refuses an environment variable that starts with one of [`PREFIXES`] (or `RECOVERY__`) and that no setting has: a
+/// misspelt name would otherwise be a default, silently (a `PARTITIONS=1/4` would run the whole as `0/1`).
 fn refuse_unknown_variables() -> eyre::Result<()> {
     use clap::CommandFactory;
     let cli = crate::Cli::command();
@@ -208,7 +278,7 @@ fn refuse_unknown_variables() -> eyre::Result<()> {
         .collect();
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy();
-        let ours = SECTIONS.iter().any(|section| name.starts_with(section))
+        let ours = PREFIXES.iter().any(|prefix| name.starts_with(prefix))
             || name.starts_with("RECOVERY__");
         if ours && !known.iter().any(|k| *k == name) {
             bail!(
@@ -241,39 +311,42 @@ struct Real {
 }
 
 impl Engine for Real {
-    async fn import(&mut self) -> eyre::Result<Start> {
-        let provider = self.ctx.books.provider.clone();
+    type Dapp = Risex;
+    type Report = Report;
+
+    fn history_labels(&self) -> &'static [&'static str] {
+        LABELS
+    }
+
+    fn remedy(&self) -> &'static str {
+        "repair what the reason names (the log, or state.snap), or import the chain's state with \
+         `risex-audit bootstrap` into the data directory's state.snap, with `serve` stopped"
+    }
+
+    fn derived_dir(&self) -> &str {
+        INDEX_DIR
+    }
+
+    fn fits(&self) -> impl Fn(&State) -> Result<(), String> + Send + 'static {
         let emitters = self.ctx.emitters.clone();
-        let (rpc, config) = (self.args.rpc.clone(), self.args.config.clone());
-        let snapshot = self.args.out_snapshot.clone();
-        let log = self.args.log.clone().unwrap_or_default();
-        let versions = self.args.versions.clone();
+        move |state| emitters.fits(state)
+    }
+
+    async fn import(&mut self) -> eyre::Result<Start> {
+        let (args, ctx) = (self.args.clone(), self.ctx.clone());
         // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
         // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
         // written: the snapshot is written whole or not at all, at the end.
-        tokio::spawn(async move {
-            let files = ImportFiles {
-                roots: ROOTS.as_ref(),
-                layout: LAYOUT.as_ref(),
-                relayers: None,
-                versions: &versions,
-            };
-            let kept = (snapshot.as_path(), Some(log.as_path()));
-            import_at_tip(&provider, &rpc, &emitters, &config, files, kept).await
-        })
-        .await
-        .wrap_err("the import task ended")?
+        tokio::spawn(async move { run_cmd::import(&args, &ctx).await })
+            .await
+            .wrap_err("the import task ended")?
     }
 
-    async fn run(
-        &mut self,
-        start: Start,
-        signals: watch::Receiver<u32>,
-    ) -> eyre::Result<RunReport> {
+    async fn run(&mut self, start: Start, signals: watch::Receiver<u32>) -> eyre::Result<Report> {
         let stats = Arc::new(StreamStats::default());
-        let status = Arc::new(Status::new(Arc::clone(&stats)));
+        let status = Arc::new(Status::new(Arc::clone(&stats), CONTRACTS_TAG));
         self.service.attach(Arc::clone(&status));
-        crate::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
+        run_cmd::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
     }
 }
 
@@ -292,6 +365,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         listen = %args.listen_metrics,
         monitor = args.monitor_enabled,
         shards = args.monitor_shards,
+        partition = %args.partition,
         feed = ?args.feed_path,
         index = args.index_enabled,
         api = ?args.api_listen,
@@ -303,17 +377,17 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let data = args.data();
     std::fs::create_dir_all(&data.0)
         .wrap_err_with(|| format!("creating DATA__DIR {}", data.0.display()))?;
-    let listener = std::net::TcpListener::bind(args.listen_metrics)
-        .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
-    let service = Arc::new(Service::default());
-    let limits = Limits {
-        shred_silence: Duration::from_secs(run_args.health_shred_silence),
-        ..Limits::default()
-    };
-    let guard = serve_service_on_thread(listener, Arc::clone(&service), limits)
-        .wrap_err("starting the listener")?;
-    info!(addr = %args.listen_metrics, "serving /livez, /healthz and /metrics");
-    // Bound now too, so that the history port answers `503 starting` through an import.
+    let service = Arc::new(Service::new(CONTRACTS_TAG));
+    let guard = crate::serve_metrics(
+        "LISTEN__METRICS",
+        args.listen_metrics,
+        "/livez, /healthz and /metrics",
+        |listener| {
+            serve_service_on_thread(listener, Arc::clone(&service), run_args.health_limits())
+        },
+    )?;
+    // Bound now too, so that the history port answers `503 starting` through an import. Its figure is 0 from here
+    // on, whatever the node or the import take, until the service opens.
     let api = match args.api_listen {
         Some(addr) => Some(
             tokio::net::TcpListener::bind(addr)
@@ -322,28 +396,22 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         ),
         None => None,
     };
+    if api.is_some() {
+        service.history_waits();
+    }
     let signals = crate::signals(None)?;
-    let paths = RunPaths {
-        out_snapshot: data.snapshot(),
-        out: data.out(),
-        log: Some(data.log()),
-    };
+    let paths = run_args.paths();
     // Held for the life of the process, through every run and import it makes.
     let _locks = paths.lock()?;
     // The node may hang: a signal ends the wait, as it ends every other phase.
     let (provider, emitters) = tokio::select! {
         found = crate::provider_of(&run_args.config, &run_args.rpc) => found?,
-        () = risex_indexer::service::counted(signals.clone(), 1) => return Ok(0),
+        () = rise_engine::service::counted(signals.clone(), 1) => return Ok(0),
     };
-    let contracts = emitters.contracts()?;
-    let books = crate::OrderBook {
-        provider,
-        orders_manager: contracts.orders_manager,
-        perps_manager: contracts.perps_manager,
-    };
+    let ctx = Ctx::new(paths, provider, emitters)?;
     let builder = args
         .index_enabled
-        .then(|| spawn_builder(data.log(), Duration::from_secs(60), Arc::clone(&service)))
+        .then(|| spawn_builder(data.log(), IDLE, Arc::clone(&service)))
         .transpose()
         .wrap_err("starting the index builder")?;
     let history = api.map(|listener| {
@@ -352,23 +420,19 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
             data.log(),
             risex_api::Limits::default(),
             ApiConfig::default(),
-            Duration::from_secs(2),
+            Arc::clone(&service),
         )
     });
     let mut engine = Real {
         args: run_args,
-        ctx: Ctx {
-            paths,
-            emitters,
-            books,
-        },
+        ctx,
         service: Arc::clone(&service),
     };
     let policy = Policy {
         reimport: args.recovery_reimport,
         per_day: args.recovery_reimports_per_day,
     };
-    let code = risex_indexer::service::serve(&mut engine, &data, policy, &service, signals).await;
+    let code = rise_engine::service::serve(&mut engine, &data, policy, &service, signals).await;
     if let Some(builder) = builder {
         builder.stop_within(BUILDER_STOP);
     }
@@ -380,154 +444,4 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use clap::{CommandFactory, Parser};
-
-    use crate::{Cli, Command};
-
-    /// `serve`'s and `run`'s arguments from these command lines: serve's are flags here, not variables, since
-    /// both go through the same argument and a test that set the environment would race the others.
-    fn both(serve: &[&str], run: &[&str]) -> (String, String) {
-        let parsed = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
-        let Command::Serve(serve) = parsed(&[&["x", "serve"], serve].concat()) else {
-            panic!()
-        };
-        let Command::Run(run) = parsed(&[&["x", "run"], run].concat()) else {
-            panic!()
-        };
-        (
-            format!("{:?}", serve.run_args().unwrap()),
-            format!("{run:?}"),
-        )
-    }
-
-    const URLS: [&str; 4] = [
-        "--rpc-http-url=http://node:8545",
-        "--rpc-ws-url=ws://node:8546",
-        "--rpc=http://node:8545",
-        "--ws=ws://node:8546",
-    ];
-
-    /// What every `run` below shares: the layout of `/data`, the environment's files, `--import`.
-    const LAYOUT: [&str; 11] = [
-        "--config=config/mainnet.toml",
-        "--versions=config/versions.toml",
-        "--snapshot=/data/state.snap",
-        "--out-snapshot=/data/state.snap",
-        "--out=/data/out",
-        "--log=/data/log",
-        "--layout=audit/layout/layout.json",
-        "--roots=audit/roots.toml",
-        "--import",
-        "--metrics=0.0.0.0:9090",
-        "--monitor-out=/data/out/verdicts.jsonl",
-    ];
-
-    /// Each setting gives `run` exactly what the matching flag gives it, and the rest is `run`'s defaults.
-    #[test]
-    fn every_setting_maps_onto_the_flag_run_would_get() {
-        let serve_urls = &URLS[..2];
-        let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 7] = [
-            // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
-            // yet carry. A cause is then recorded and gone past, and the state is condemned.
-            (
-                &["--on-error=continue"],
-                &["--monitor", "--on-error", "continue"],
-            ),
-            (&[], &["--monitor"]),
-            (&["--monitor-shards=4"], &["--monitor", "--shards=4"]),
-            (
-                &["--feed-path=/feed/updates.ring", "--feed-size-mb=128"],
-                &[
-                    "--monitor",
-                    "--feed=/feed/updates.ring",
-                    "--feed-size=134217728",
-                ],
-            ),
-            (
-                &["--listen-metrics=127.0.0.1:9184"],
-                &["--monitor", "--metrics=127.0.0.1:9184"],
-            ),
-            (&["--data-dir=/srv"], &["--monitor"]),
-            // Settings that `run` does not have change nothing of its arguments.
-            (
-                &[
-                    "--index-enabled=false",
-                    "--api-listen=0.0.0.0:8080",
-                    "--recovery-reimport=true",
-                    "--recovery-reimports-per-day=1",
-                ],
-                &["--monitor"],
-            ),
-        ];
-        for (serve, run) in rows {
-            let serve = [serve_urls, serve].concat();
-            let mut run = [run_urls, &LAYOUT, run].concat();
-            if serve.iter().any(|a| a.starts_with("--listen-metrics")) {
-                run.retain(|a| *a != "--metrics=0.0.0.0:9090");
-            }
-            if serve.iter().any(|a| a.starts_with("--data-dir")) {
-                let moved: Vec<String> = run.iter().map(|a| a.replace("/data/", "/srv/")).collect();
-                let moved: Vec<&str> = moved.iter().map(String::as_str).collect();
-                let (s, r) = both(&serve, &moved);
-                assert_eq!(s, r, "{serve:?}");
-                continue;
-            }
-            let (s, r) = both(&serve, &run);
-            assert_eq!(s, r, "{serve:?}");
-        }
-        // Without the monitor there is no monitor output either.
-        let serve = [serve_urls, &["--monitor-enabled=false"]].concat();
-        let run: Vec<&str> = [run_urls, &LAYOUT]
-            .concat()
-            .into_iter()
-            .filter(|a| !a.starts_with("--monitor-out"))
-            .collect();
-        let (s, r) = both(&serve, &run);
-        assert_eq!(s, r);
-    }
-
-    /// The documented table: every variable, its flag and its default.
-    #[test]
-    fn every_variable_is_documented_with_its_default() {
-        let table: [(&str, Option<&str>); 13] = [
-            ("APP_ENV", Some("mainnet")),
-            ("RPC__HTTP_URL", None),
-            ("RPC__WS_URL", None),
-            ("DATA__DIR", Some("/data")),
-            ("LISTEN__METRICS", Some("0.0.0.0:9090")),
-            ("MONITOR__ENABLED", Some("true")),
-            ("MONITOR__SHARDS", Some("1")),
-            ("FEED__PATH", None),
-            ("FEED__SIZE_MB", Some("64")),
-            ("INDEX__ENABLED", Some("false")),
-            ("API__LISTEN", None),
-            ("RECOVERY__REIMPORT", Some("false")),
-            ("RECOVERY__REIMPORTS_PER_DAY", Some("3")),
-        ];
-        let cli = Cli::command();
-        let serve = cli.find_subcommand("serve").unwrap();
-        let args: Vec<_> = serve
-            .get_arguments()
-            .filter(|a| a.get_env().is_some())
-            .collect();
-        assert_eq!(args.len(), table.len());
-        for (name, default) in table {
-            let arg = args
-                .iter()
-                .find(|a| a.get_env().unwrap() == name)
-                .unwrap_or_else(|| panic!("{name}"));
-            let flag = name.to_lowercase().replace("__", "-").replace('_', "-");
-            assert_eq!(arg.get_long(), Some(flag.as_str()), "{name}");
-            let got: Vec<_> = arg
-                .get_default_values()
-                .iter()
-                .map(|v| v.to_str().unwrap())
-                .collect();
-            assert_eq!(got, default.into_iter().collect::<Vec<_>>(), "{name}");
-        }
-    }
-}
+mod tests;

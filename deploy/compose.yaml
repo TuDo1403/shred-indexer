@@ -14,21 +14,32 @@ services:
       APP_ENV: ${APP_ENV:-mainnet}
       RPC__HTTP_URL: ${RISEX_RPC}
       RPC__WS_URL: ${RISEX_WS}
+      # /data is written four times in this file: here, the `state:/data` mount of each service and the `index` service's
+      # `--log=/data/log`. A YAML alias stands for a whole value, and the mount and the flag join the path to more text,
+      # so they stay literal: change all four together, or the builder waits for ever for a log the indexer never opens
+      # (IndexStalled pages that).
       DATA__DIR: /data
-      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
+      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15). Its directory is the
+      # `feed:/feed` mounts' and its path the watch service's `--feed` below: a path that differs makes the watch exit 1
+      # and restart. These are this file's copies; the chart's are `FEED__PATH` and the `feed` volume's `mountPath` in
+      # helm/shred-indexer/templates/statefulset.yaml, and docs/operations.md section 15 gives the path in prose.
       FEED__PATH: /feed/updates.ring
       FEED__SIZE_MB: ${RISEX_FEED_SIZE_MB:-64}
       # The builder is the `index` service below, a process of its own (docs/operations.md section 2).
       INDEX__ENABLED: ${INDEX__ENABLED:-false}
+      # Its port is the container side of the published `8080` below, which compose cannot take from this value: an
+      # `API__LISTEN` on another port needs that mapping changed with it, or the published port answers nothing.
       API__LISTEN: ${API__LISTEN:-0.0.0.0:8080}
       RECOVERY__REIMPORT: ${RECOVERY__REIMPORT:-false}
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - state:/data
+      # The directory of FEED__PATH above, and of the watch service's `--feed`.
       - feed:/feed
     # Published on this machine only: neither port has authentication.
     ports:
       - "127.0.0.1:${RISEX_METRICS_PORT:-9184}:9090"
+      # The container side is the port of `API__LISTEN` above (8080 unless it is set).
       - "127.0.0.1:${RISEX_API_PORT:-8080}:8080"
     healthcheck:
       # 200 is ok or starting (catching up); 503 is importing, parked (with the cause) or unhealthy.
@@ -48,10 +59,14 @@ services:
   # The account index builder, as a process of its own: the in-process builder (INDEX__ENABLED) was not shown to leave
   # the live loop alone, and this one cannot take its thread's time. It reads the segments the indexer seals and
   # keeps /data/log/index, which the history service in the indexer reads. Never beside INDEX__ENABLED=true: one
-  # writer of the store.
+  # writer of the store. Its counters (shred_indexer_index_passes_total, shred_indexer_index_failures_total,
+  # shred_indexer_index_covered_block) are at its own /metrics, port 9091 of this network, which Prometheus scrapes
+  # beside the indexer's: the indexer publishes no shred_indexer_index_* while the builder is not in its process. This
+  # service starts whatever INDEX__ENABLED says; what to do with INDEX__ENABLED=true is the INDEX__ENABLED row of
+  # docs/operations.md section 2, which is the one place that says it.
   index:
     image: shred-indexer:local
-    command: ["index", "--log=/data/log"]
+    command: ["index", "--log=/data/log", "--metrics=0.0.0.0:9091"]
     environment:
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
@@ -70,22 +85,27 @@ services:
     image: shred-indexer:local
     entrypoint: ["feed-watch"]
     command:
+      # The indexer's FEED__PATH above.
       - --feed=/feed/updates.ring
       - --poll-us=${RISEX_WATCH_POLL_US:-200}
     volumes:
+      # The directory of `--feed` above and of the indexer's FEED__PATH, the same volume.
       - feed:/feed:ro
     restart: on-failure
     depends_on:
       - indexer
 
   prometheus:
+    # This service's name and port 9090 are the url of Grafana's datasource
+    # (grafana/provisioning/datasources/prometheus.yaml): change them together, or Grafana has no datasource that
+    # answers.
     image: prom/prometheus:v2.55.1
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=30d
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # The directory, not its files: prometheus.yml names the rules relative to itself, so no path is written twice.
+      - ./prometheus:/etc/prometheus:ro
       - prometheus:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
@@ -98,6 +118,8 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      # The `path` of the provider in grafana/provisioning/dashboards/dashboards.yaml, which names this directory: with
+      # another, Grafana shows no dashboard.
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana:/var/lib/grafana
     ports:
@@ -107,11 +129,17 @@ services:
 
 volumes:
   state:
+    # Set it in the env file, and name no other environment's volume: a snapshot is of one chain only. It has no `:?`
+    # because docs/operations.md runs `logs` and `restart` without the env file. With none, on Compose v5.5.0 (the one
+    # probed) `docker compose up --dry-run --no-build` stops at this volume with `invalid volume name or ID: value is
+    # empty`, before any container; `config` still renders it (`state: {}`) and the feed's as `-feed`, which
+    # `docker volume create -- -feed` refuses (Docker 29.8.2).
     name: ${RISEX_VOLUME}
   # Memory, not disk: the ring is rewritten at the indexer's pace and nothing in it must outlive a stop. The size
   # is a ceiling, not a reservation (it takes memory for what is written); it bounds --feed-size. Owned by the
   # indexer's user (uid 10001).
   feed:
+    # The same variable, with a suffix: unset, it renders `-feed` (see `state`).
     name: ${RISEX_VOLUME}-feed
     driver: local
     driver_opts:

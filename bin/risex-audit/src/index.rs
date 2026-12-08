@@ -1,5 +1,5 @@
 //! `risex-audit index`: what the index store under `<log>/index` holds, one account or one transaction
-//! through it, and its comparison with a scan of the log.
+//! through it, its comparison with a scan of the log, and the history tables' comparison with the state engine.
 
 use std::{
     fmt::Debug,
@@ -20,11 +20,11 @@ pub enum IndexCommand {
     Account(AccountArgs),
     /// A transaction found by its hash through the index, and confirmed against the log.
     Tx(TxArgs),
-    /// Compares every table of the index with a scan of the log, and samples the queries; exits 1 on any
-    /// difference.
+    /// Compares the event tables of the index (`acct`, `addr`, `pend`, `txh`) with a scan of the log, and samples
+    /// the queries; exits 1 on any difference. It does not compare `inex`; `index history` compares the history tables.
     Check(CheckArgs),
     /// Compares the stored account and market changes with the state engine's replay at sampled points; exits
-    /// 1 on any difference.
+    /// 1 on any difference, or when nothing was compared.
     History(HistoryArgs),
 }
 
@@ -82,8 +82,8 @@ pub struct CheckArgs {
     /// Random hashes that must not be found.
     #[arg(long, default_value_t = 100)]
     pub misses: usize,
-    /// Seed of the draws.
-    #[arg(long, default_value_t = 1)]
+    /// Seed of the draws; at least 1.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     pub seed: u64,
 }
 
@@ -96,8 +96,8 @@ pub struct HistoryArgs {
     /// Account samples: a point and a user each.
     #[arg(long, default_value_t = 2_000)]
     pub samples: u64,
-    /// Users compared at one point, which costs one replay.
-    #[arg(long, default_value_t = 25)]
+    /// Users compared at one point, which costs one replay; at least 1.
+    #[arg(long, default_value_t = 25, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub users_per_point: usize,
     /// Seed of the draws.
     #[arg(long, default_value_t = 1)]
@@ -119,3 +119,26 @@ pub use check::{CheckReport, Totals, check};
 pub use history::{Difference, HistoryReport, history, print_history};
 pub use stat::{CoverageRow, StatReport, TableRow, stat};
 pub use tx::{TxFound, TxReport, tx};
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use clap::Subcommand;
+
+    use super::{IndexCommand, check::BUSIEST};
+
+    /// The help says how many of the busiest accounts `--accounts` compares first, and the figure is `BUSIEST`'s: the
+    /// constant stays its one owner.
+    #[test]
+    fn the_help_gives_the_busiest_accounts_the_check_takes_first() {
+        let help = IndexCommand::augment_subcommands(clap::Command::new("index"))
+            .find_subcommand("check")
+            .unwrap()
+            .clone()
+            .render_long_help()
+            .to_string();
+        // Words only: clap wraps the help wherever the width ends.
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(help.contains(&format!("the {BUSIEST} busiest")), "{help}");
+    }
+}

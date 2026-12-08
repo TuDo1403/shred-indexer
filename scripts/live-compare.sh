@@ -2,15 +2,20 @@
 # The live comparison of two builds of the indexer by a fixed protocol (docs/benchmarking.md).
 #
 #   scripts/live-compare.sh --base <binary> --head <binary> --config <toml> --roots <toml> --layout <json> \
-#       --ws <url> --rpc <url> --archive <url> --seconds 1200 --rounds 3 --out <dir> [--force] [--audit <binary>] \
+#       --ws <url> --rpc <url> --archive <url> --seconds 1200 --rounds 3 --out <dir> [--force] [--audit <binary>] [--base-audit <binary>] \
 #       [-- <extra flags for `shred-indexer run`>]
 #   scripts/live-compare.sh --summarise <dir>   the table and the verdict of the rounds already in <dir>
 #   scripts/live-compare.sh --self-test         the summary and validity logic, on canned reports
 #
-# Per round: one fresh `risex-audit bootstrap`, then four processes at once from that snapshot (base, base,
-# head, head; the launch order rotated from round to round), each in <dir>/round-N/<label>/ with its report
+# Per round: one fresh `risex-audit bootstrap` (the --audit binary, default the head's), then four processes at
+# once from that snapshot (base, base, head, head; the launch order rotated from round to round), each in
+# <dir>/round-N/<label>/ with its report
 # (`report.json`) and exit code (`exit`). Base against base and head against head are the control pairs: how
 # far two runs of one binary differ in this hour on this link.
+# --base-audit: the audit binary of the base build, default the --audit binary. When it is another one (the
+# base was built before a state-revision bump and cannot read the head's snapshot) the round bootstraps again
+# with it at the same block, and the base runs start from that snapshot (<dir>/round-N/snapshots.txt says which).
+# Before rounds 2.. the script waits up to 30 minutes for the load its own four processes left to fall.
 set -euo pipefail
 
 readonly METRICS='shred_to_applied shred_to_detected shred_to_verdict publish check'
@@ -40,11 +45,15 @@ summarise_round() {
         def bucket($v): if $v < 8 then 1 else pow(2; ($v | log2 | floor) - 3) end;
         def of($label): map(select(.label | startswith($label)));
         . as $runs
-        | ([$runs[] | select(.exit != 0) | "\(.label) exited \(.exit)"]
+        | if ($runs | length) == 0 then "INVALID: no runs (a round left by an aborted bootstrap)" else
+          ([$runs[] | select(.exit != 0) | "\(.label) exited \(.exit)"]
            + [$runs[] | select(report.states_equal != true) | "\(.label) states_equal is not true"]
            + [$runs[] | . as $r | [report.monitor.queue_overflows, report.monitor.shard_overflows, report.reducer_errors,
                                    report.pending_errors, report.fetch_errors, report.snapshot_failures]
                 | map(. // 0) | select(any(. > 0)) | "\($r.label) has an overflow or error counter above 0"]
+           # A metric a build does not report would read as 0 us and look like a gain: the round is not one.
+           + [$runs[] | select(.report != null) | . as $r | $metrics | split(" ")[] | . as $m
+              | select(($r | (stat($m).count // 0)) == 0) | "\($r.label) reports no \($m)"]
            + ([$runs[] | stat("shred_to_verdict").count // stat("shred_to_applied").count // 0] as $n
               | if ($n | min) == 0 or (($n | max) - ($n | min)) / ($n | min) > 0.05
                 then ["sample counts differ by more than 5 %: \($n)"] else [] end)) as $why
@@ -61,6 +70,7 @@ summarise_round() {
            | (($b | add) / ($b | length)) as $mean
            | "verdict \($m) \($p | rtrimstr("_us")) " + (if ($delta | fabs) > 2 * $control and ($delta | fabs) >= bucket($mean)
                                                      then (if $delta < 0 then "lower" else "higher" end) else "none" end))
+        end
     '
 }
 
@@ -176,6 +186,19 @@ self_test() {
     : >"$dir/empty/round-1/head2/report.json"
     expect "$dir/empty" 'INVALID: head2 exited 1' "an empty report"
 
+    # A build whose report lacks a metric reads 0 us at every percentile: the round is invalid, not a gain.
+    for label in base1 base2 head1 head2; do mk "$dir/missing/round-1" $label 0 true 100 200 400 1000; done
+    jq 'del(.monitor.publish)' "$dir/missing/round-1/head1/report.json" >"$dir/missing/x" && mv "$dir/missing/x" "$dir/missing/round-1/head1/report.json"
+    jq 'del(.monitor.publish)' "$dir/missing/round-1/head2/report.json" >"$dir/missing/x" && mv "$dir/missing/x" "$dir/missing/round-1/head2/report.json"
+    expect "$dir/missing" 'INVALID: head1 reports no publish' "a metric missing from the head's report"
+    expect "$dir/missing" 'no valid round' "the missing metric is not a verdict"
+
+    # A round with no runs (an aborted bootstrap) is invalid and does not hide the other rounds.
+    mkdir -p "$dir/norun/round-1"
+    for label in base1 base2 head1 head2; do mk "$dir/norun/round-2" $label 0 true 100 200 400 1000; done
+    expect "$dir/norun" '^INVALID: no runs' "a round with no runs"
+    expect "$dir/norun" 'verdict over 1 valid round' "the other round is still summarised"
+
     # A difference in two valid rounds and none in a third is not shown.
     cp -r "$dir/lower/round-1" "$dir/lower/round-2"
     mk "$dir/lower/round-3" base1 0 true 100 200 400 1000
@@ -184,37 +207,105 @@ self_test() {
     mk "$dir/lower/round-3" head2 0 true 100 200 400 1000
     expect "$dir/lower" '^shred_to_verdict p50: no difference shown' "a difference in two rounds of three"
 
+    # The wait between rounds: quiet at once, quiet after two polls, and never quiet within the limit.
+    polls=0
+    check_after_two() { polls=$((polls + 1)); ((polls > 2)); }
+    check_never() { return 1; }
+    check_now() { return 0; }
+    settle check_now 0 0 >/dev/null || { echo "self-test: settle: a quiet machine must pass at once" >&2; failed=1; }
+    settle check_never 0 0 >/dev/null && { echo "self-test: settle: limit 0 must refuse at once" >&2; failed=1; }
+    settle check_after_two 10 0 >/dev/null || { echo "self-test: settle: quiet after two polls must pass" >&2; failed=1; }
+    ((polls == 3)) || { echo "self-test: settle: expected 3 checks, got ${polls}" >&2; failed=1; }
+    settle check_never 2 1 >/dev/null && { echo "self-test: settle: never quiet must give up" >&2; failed=1; }
+
+    # One bootstrap per side: with one audit binary there is one snapshot, with two the base has its own at the
+    # same block. The fake audit binaries write their name and the block they were given into the snapshot.
+    printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --out) o=$2;; --block) b=$2;; esac; shift; done\necho "head $b" >"$o"\n' >"$dir/audit-head"
+    printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --out) o=$2;; --block) b=$2;; esac; shift; done\necho "base $b" >"$o"\n' >"$dir/audit-base"
+    chmod +x "$dir/audit-head" "$dir/audit-base"
+    config=c roots=r layout=l archive=a
+    mkdir -p "$dir/same" "$dir/split"
+    bootstrap_sides "$dir/same" 77 "$dir/audit-head" "$dir/audit-head"
+    [[ $(cat "$dir/same/start.snap") == "head 77" && ! -e "$dir/same/base.snap" && $(snapshot_of "$dir/same" base1) == start.snap ]] ||
+        { echo "self-test: bootstrap_sides: one audit binary must give one snapshot" >&2; failed=1; }
+    bootstrap_sides "$dir/split" 77 "$dir/audit-head" "$dir/audit-base"
+    [[ $(cat "$dir/split/start.snap") == "head 77" && $(cat "$dir/split/base.snap") == "base 77" &&
+        $(snapshot_of "$dir/split" base2) == base.snap && $(snapshot_of "$dir/split" head1) == start.snap ]] ||
+        { echo "self-test: bootstrap_sides: two audit binaries must give a base snapshot at the same block" >&2; failed=1; }
+    grep -q 'block 77' "$dir/split/snapshots.txt" || { echo "self-test: snapshots.txt must name the block" >&2; failed=1; }
+
     if ((failed)); then exit 1; fi
     echo "self-test: ok"
 }
 
-# The load of the last minute, and the time of one `eth_blockNumber` in seconds.
-quiet_or_die() {
-    local rpc=$1 force=$2 load took
+# One check of the machine and the link: the load of the last minute and the time of one `eth_blockNumber`.
+# Returns 1 when either is over its limit.
+quiet_check() {
+    local load took
     load=$(uptime | grep -oE 'load averages?: [0-9.,]+' | grep -oE '[0-9.]+' | head -n 1)
     took=$(curl -s -o /dev/null -w '%{time_total}' -X POST -H 'content-type: application/json' \
         --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$rpc")
     echo "load ${load}, eth_blockNumber ${took} s"
-    if awk "BEGIN { exit !(${load} > 3 || ${took} > 0.3) }"; then
-        if [[ $force == 1 ]]; then
-            echo "FORCED: not quiet (load ${load}, eth_blockNumber ${took} s)" >>"$out/forced.txt"
-        else
-            echo "refusing to start: the machine or the link is not quiet (use --force to run anyway; it is recorded)" >&2
-            exit 3
-        fi
+    ! awk "BEGIN { exit !(${load} > 3 || ${took} > 0.3) }"
+}
+
+# <check> <limit s> <interval s>: runs the check until it passes, for at most <limit> seconds, logging each wait.
+# Returns 1 when it never passed. A limit of 0 is one check and no wait.
+settle() {
+    local check=$1 limit=$2 interval=$3 waited=0
+    until "$check"; do
+        if ((waited >= limit)); then return 1; fi
+        echo "waiting for a quiet machine: ${waited} s of ${limit} s"
+        sleep "$interval"
+        waited=$((waited + interval))
+    done
+    ((waited == 0)) || echo "quiet after ${waited} s"
+}
+
+# <round dir> <block> <head audit> <base audit>: the head's snapshot at <block>, and when the base's audit
+# binary is another one (a base built before a state revision cannot read the head's snapshot), the base's own
+# snapshot at that same block. Which snapshot each run uses is written to <round dir>/snapshots.txt.
+bootstrap_sides() {
+    local dir=$1 block=$2 head_audit=$3 base_audit=$4
+    "$head_audit" bootstrap --config "$config" --roots "$roots" --layout "$layout" --rpc "$archive" \
+        --block "$block" --out "$dir/start.snap" >"$dir/bootstrap.json"
+    echo "block ${block}: head runs start from start.snap (${head_audit})" >"$dir/snapshots.txt"
+    if [[ $base_audit == "$head_audit" ]]; then
+        echo "block ${block}: base runs start from start.snap (${base_audit})" >>"$dir/snapshots.txt"
+    else
+        "$base_audit" bootstrap --config "$config" --roots "$roots" --layout "$layout" --rpc "$archive" \
+            --block "$block" --out "$dir/base.snap" >"$dir/bootstrap-base.json"
+        echo "block ${block}: base runs start from base.snap (${base_audit})" >>"$dir/snapshots.txt"
     fi
 }
 
+# <round dir> <label>: the snapshot file name of that run.
+snapshot_of() {
+    if [[ $2 == base* && -f $1/base.snap ]]; then echo base.snap; else echo start.snap; fi
+}
+
 run_rounds() {
-    local rounds=$1 seconds=$2 round i label run dir block
+    local rounds=$1 seconds=$2 round i label run dir block bin
     for ((round = 1; round <= rounds; round++)); do
         dir=$out/round-$round
         mkdir -p "$dir"
-        quiet_or_die "$rpc" "$force"
+        # The first round refuses at once; after one, the script's own four processes keep the load up for a
+        # while, so the later rounds wait for it to fall, for up to 30 minutes.
+        local limit=0
+        ((round > 1)) && limit=1800
+        # A pipe, not a process substitution: the script may exit 3 below, and the log must be complete by then.
+        if ! settle quiet_check "$limit" 30 | tee -a "$dir/wait.txt"; then
+            if [[ $force == 1 ]]; then
+                echo "FORCED: round ${round} not quiet after ${limit} s; last check: $(grep '^load' "$dir/wait.txt" | tail -n 1)" >>"$out/forced.txt"
+            else
+                echo "refusing to start: the machine or the link is not quiet (use --force to run anyway; it is recorded)" >&2
+                exit 3
+            fi
+        fi
         block=$(($(curl -s -X POST -H 'content-type: application/json' \
             --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$rpc" | jq -r .result) - 30))
-        "$audit" bootstrap --config "$config" --roots "$roots" --layout "$layout" --rpc "$archive" \
-            --block "$block" --out "$dir/start.snap" >"$dir/bootstrap.json"
+        bootstrap_sides "$dir" "$block" "$audit" "$base_audit"
+        cat "$dir/snapshots.txt"
         # The launch order rotates by one each round, so that no binary always starts first.
         local order=(base1 base2 head1 head2)
         for ((i = 0; i < 4; i++)); do echo -n "${order[$(((i + round - 1) % 4))]} "; done >"$dir/order"
@@ -226,7 +317,7 @@ run_rounds() {
             [[ $label == head* ]] && bin=$head
             (
                 set +e
-                "$bin" run --config "$config" --snapshot "$dir/start.snap" --ws "$ws" --rpc "$rpc" \
+                "$bin" run --config "$config" --snapshot "$dir/$(snapshot_of "$dir" "$label")" --ws "$ws" --rpc "$rpc" \
                     --seconds "$seconds" --out-snapshot "$run/end.snap" --out "$run" --monitor --shards 2 \
                     ${extra[@]+"${extra[@]}"} >"$run/report.json" 2>"$run/stderr.log"
                 echo $? >"$run/exit"
@@ -242,7 +333,7 @@ case ${1:-} in
 --self-test) self_test ;;
 --summarise) summarise "${2:?directory}" ;;
 "")
-    echo "usage: $0 --base <bin> --head <bin> --config <toml> --roots <toml> --layout <json> --ws <url> --rpc <url> --archive <url> [--seconds 1200] [--rounds 3] --out <dir> [--force] [-- <run flags>] | --summarise <dir> | --self-test" >&2
+    echo "usage: $0 --base <bin> --head <bin> --config <toml> --roots <toml> --layout <json> --ws <url> --rpc <url> --archive <url> [--seconds 1200] [--rounds 3] --out <dir> [--force] [--audit <bin>] [--base-audit <bin>] [-- <run flags>] | --summarise <dir> | --self-test" >&2
     exit 2
     ;;
 *)
@@ -261,6 +352,7 @@ case ${1:-} in
         --rounds) rounds=$2; shift 2 ;;
         --out) out=$2; shift 2 ;;
         --audit) audit=$2; shift 2 ;;
+        --base-audit) base_audit=$2; shift 2 ;;
         --force) force=1; shift ;;
         --) shift; extra=("$@"); break ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
@@ -269,6 +361,7 @@ case ${1:-} in
     : "${base:?--base}" "${head:?--head}" "${config:?--config}" "${roots:?--roots}" "${layout:?--layout}"
     : "${ws:?--ws}" "${rpc:?--rpc}" "${archive:?--archive}" "${out:?--out}"
     audit=${audit:-$(dirname "$head")/risex-audit}
+    base_audit=${base_audit:-$audit}
     mkdir -p "$out"
     run_rounds "$rounds" "$seconds"
     ;;

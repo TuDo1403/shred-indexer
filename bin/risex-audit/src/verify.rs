@@ -21,9 +21,8 @@ use alloy::{
 };
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, stream};
+use rise_source::TxLogs;
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_config::load_tokens;
-use risex_source::TxLogs;
 use risex_state::{
     book::Book,
     gaps::GapBook,
@@ -33,15 +32,16 @@ use risex_state::{
     reduce::{Inexact, ReduceError},
     state::Contracts,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
-    ctx::{ChainArgs, VerifyCtx},
-    locate::extract,
+    ctx::{ChainArgs, VerifyCtx, is_finding},
 };
+use risex_layout::locate::extract;
 
+mod limits;
 pub(crate) mod seed;
 
 use self::seed::{Entities, Scope, Seeder, seed};
@@ -76,6 +76,40 @@ pub struct Mismatch {
     pub got: String,
 }
 
+/// A position the reducer could not make exact, and why. It is written as text, `TakerFlip market 2 user 0x883`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InexactAt {
+    /// The reason the reducer gave.
+    pub why: Inexact,
+    /// The market.
+    pub market: u16,
+    /// The user whose position it is.
+    pub user: u32,
+}
+
+impl Serialize for InexactAt {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!(
+            "{} market {} user {:#x}",
+            self.why.name(),
+            self.market,
+            self.user
+        ))
+    }
+}
+
+/// The transactions that left each reason, by its name, as the reports print them.
+pub type ReasonCounts = BTreeMap<&'static str, u32>;
+
+/// Adds the reasons of `verdict` to `counts`: a transaction counts once for a reason, however many positions it left
+/// inexact for it.
+pub fn count_reasons(counts: &mut ReasonCounts, verdict: &TxVerdict) {
+    let reasons: BTreeSet<_> = verdict.inexact.iter().map(|at| at.why.name()).collect();
+    for reason in reasons {
+        *counts.entry(reason).or_default() += 1;
+    }
+}
+
 /// The outcome of verifying one transaction.
 #[derive(Debug, Default, Serialize)]
 pub struct TxVerdict {
@@ -90,9 +124,9 @@ pub struct TxVerdict {
     pub changed: u32,
     /// Values that differ.
     pub mismatches: Vec<Mismatch>,
-    /// Positions the reducer reported as not exact, `TakerFlip market 2 user 0x883`. Their affected fields are
-    /// left out of the comparison.
-    pub inexact: Vec<String>,
+    /// Positions the reducer reported as not exact, written `TakerFlip market 2 user 0x883`. Their affected fields
+    /// are left out of the comparison.
+    pub inexact: Vec<InexactAt>,
     /// Taker placements the contract settled in slices, with the position size before and after:
     /// `market 2 user 0x883 size -5 -> 3`. With an order book they are settled exactly and compared.
     #[serde(default)]
@@ -129,6 +163,10 @@ pub struct TxVerdict {
 /// The counts of transactions that decide the `verify` command's exit code.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct VerifyTotals {
+    /// Transactions verified.
+    pub txs: u32,
+    /// Settled-state values compared with storage, over all transactions.
+    pub compared: u64,
     /// Transactions with a value that differs from storage.
     pub mismatching: u32,
     /// Transactions with a reducer error or a missing slot.
@@ -140,7 +178,12 @@ pub struct VerifyTotals {
 impl VerifyTotals {
     /// Whether the command exits non-zero.
     pub const fn failed(&self) -> bool {
-        self.mismatching != 0 || self.errors != 0 || self.uncovered != 0
+        // Nothing verified or nothing compared is not a pass.
+        self.txs == 0
+            || self.compared == 0
+            || self.mismatching != 0
+            || self.errors != 0
+            || self.uncovered != 0
     }
 }
 
@@ -171,9 +214,34 @@ fn word_after(contract: &Address, slot: U256, pre: U256, diff: &PrestateDiff) ->
     }
 }
 
-/// The market of an order-book event the reducer would act on, and its kind: 0 taker level, 1 maker chunk,
-/// 2 resting placement, 3 cancel of a resting order, 4 reduce-only adjustment, 5 settlement call.
-pub(crate) fn book_event(c: &Contracts, emitter: &Address, event: &Event) -> Option<(u16, usize)> {
+/// The kinds of order-book event the reducer acts on; counted in arrays indexed by `kind as usize`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BookEvent {
+    /// A taker level.
+    TakeLevel,
+    /// A maker chunk.
+    MakerChunk,
+    /// A resting placement.
+    Rest,
+    /// The cancel of a resting order.
+    Cancel,
+    /// A reduce-only adjustment.
+    ReduceOnly,
+    /// A settlement call.
+    Settlement,
+}
+
+impl BookEvent {
+    /// How many kinds there are.
+    pub(crate) const COUNT: usize = Self::Settlement as usize + 1;
+}
+
+/// The market of an order-book event the reducer would act on, and its kind.
+pub(crate) fn book_event(
+    c: &Contracts,
+    emitter: &Address,
+    event: &Event,
+) -> Option<(u16, BookEvent)> {
     let Event::Risex(event) = event else {
         return None;
     };
@@ -181,16 +249,24 @@ pub(crate) fn book_event(c: &Contracts, emitter: &Address, event: &Event) -> Opt
         |protocol: &Address| *emitter == c.orders_manager && *protocol == c.perps_manager;
     let resting = |id: u64| WideOrderId(id).is_resting();
     match event {
-        Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => Some((e.marketId, 0)),
-        Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => Some((e.marketId, 1)),
+        Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => {
+            Some((e.marketId, BookEvent::TakeLevel))
+        }
+        Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
+            Some((e.marketId, BookEvent::MakerChunk))
+        }
         Ev::PlaceOrder(e) if from_book(&e.protocol) && resting(e.orderId.to()) => {
-            Some((e.marketId, 2))
+            Some((e.marketId, BookEvent::Rest))
         }
         Ev::CancelOrder(e) if from_book(&e.protocol) && resting(e.orderId.to()) => {
-            Some((e.marketId, 3))
+            Some((e.marketId, BookEvent::Cancel))
         }
-        Ev::ReduceOnlyOrderAdjusted(e) if from_book(&e.protocol) => Some((e.marketId, 4)),
-        Ev::SettlementProgressed(e) if from_book(&e.protocol) => Some((e.marketId, 5)),
+        Ev::ReduceOnlyOrderAdjusted(e) if from_book(&e.protocol) => {
+            Some((e.marketId, BookEvent::ReduceOnly))
+        }
+        Ev::SettlementProgressed(e) if from_book(&e.protocol) => {
+            Some((e.marketId, BookEvent::Settlement))
+        }
         _ => None,
     }
 }
@@ -250,7 +326,7 @@ pub fn verify_tx(
         class: class.to_owned(),
         ..TxVerdict::default()
     };
-    // A log that does not decode is not one of ours; `State::apply` checks the emitter of those that do.
+    // A log that does not decode is not an event of ours; `State::apply` checks the emitter of those that do.
     let events: Vec<(Address, Event)> = logs
         .iter()
         .filter_map(|log| Some((log.address, decode(log).ok()?)))
@@ -262,6 +338,7 @@ pub fn verify_tx(
         checks: Vec::new(),
         missing: Vec::new(),
     };
+    let listings = limits::Limits::collect(&ctx.contracts, &events);
     let (mut state, pre_gaps) = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
     // A transaction that is not applied in full leaves the books it has events for behind the chain: they
     // are dropped, so the caller sees a book failure instead of a mirror that silently skipped events.
@@ -272,6 +349,18 @@ pub fn verify_tx(
             }
         }
     };
+    // A log of a contract of ours that does not decode is not applied: the transaction is not checked.
+    let undecodable: Vec<String> = logs
+        .iter()
+        .filter(|log| is_finding(&ctx.contracts, Some(ctx.emitters), &log.address))
+        .filter_map(|log| decode(log).err())
+        .map(|e| e.to_string())
+        .collect();
+    if !undecodable.is_empty() {
+        verdict.error = Some(undecodable.join("; "));
+        drop_named(&mut carried.books);
+        return verdict;
+    }
     if !seeder.missing.is_empty() {
         verdict.error = Some(seeder.missing.join("; "));
         drop_named(&mut carried.books);
@@ -384,7 +473,7 @@ pub fn verify_tx(
     verdict.inexact = state
         .inexact()
         .iter()
-        .map(|(market, user, why)| format!("{why:?} market {market} user {user:#x}"))
+        .map(|&(market, user, why)| InexactAt { why, market, user })
         .collect();
     for check in &seeder.checks {
         if state
@@ -424,6 +513,10 @@ pub fn verify_tx(
         }
     }
 
+    let (compared, found) = limits::check_listings(&seeder, &listings, post, &state, tx);
+    verdict.compared += compared;
+    verdict.mismatches.extend(found);
+
     // The checks only look at what the events name. A write to the same kind of state for anyone else would
     // otherwise pass unseen, so every written in-scope slot must belong to a check.
     let covered: BTreeSet<(&str, U256)> = seeder
@@ -433,7 +526,10 @@ pub fn verify_tx(
         .collect();
     verdict.uncovered = written
         .iter()
-        .filter(|row| in_scope(row) && !covered.contains(&(row.contract.as_str(), row.slot)))
+        .filter(|row| {
+            (in_scope(row) || unattributed(row))
+                && !covered.contains(&(row.contract.as_str(), row.slot))
+        })
         .map(|row| {
             format!(
                 "{} slot {:#x} ({}) changed {}",
@@ -449,7 +545,26 @@ pub fn verify_tx(
     verdict
 }
 
-/// Whether a written slot holds state the reducer maintains, going by the field name `collect` attributed to it (`docs/audit/attribution.md`).
+/// Whether a changed slot `collect` could not attribute (a preimage it never saw) is in a contract whose fields
+/// the checks cover: it is unknown there, not out of scope. Order storage is `replay`'s, and its slots the
+/// sample leaves unresolved (`docs/audit/attribution.md`) must not fail a run.
+fn unattributed(row: &SlotRow) -> bool {
+    // The contracts that hold a label `in_scope` lists: a label in a new contract needs it here too.
+    const CHECKED: [&str; 5] = [
+        "perps_manager",
+        "collateral_manager",
+        "fee_manager",
+        "funding",
+        "collateral_limit_keeper",
+    ];
+    row.path.is_none()
+        && row.field.is_none()
+        && row.pre != row.post
+        && CHECKED.contains(&row.contract.as_str())
+}
+
+/// Whether a written slot holds state the reducer maintains, going by the field name `collect` attributed to it
+/// (`docs/audit/attribution.md`).
 fn in_scope(row: &SlotRow) -> bool {
     let changed = |members: &[&str]| row.changed.iter().any(|c| members.contains(&c.as_str()));
     match row.field.as_deref() {
@@ -457,6 +572,7 @@ fn in_scope(row: &SlotRow) -> bool {
             "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position"
             | "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].restingGaps"
             | "risex.storage.shared.token.Token.balance[·][·]"
+            | "risex.storage.collateral.LimitKeeper.policy"
             // The label does not carry the protocol: a tier of another protocol, which the reducer does
             // not hold, is reported uncovered too.
             | "risex.storage.shared.fee.Fee{·}.feeTiers[·].maker"
@@ -468,6 +584,11 @@ fn in_scope(row: &SlotRow) -> bool {
         ) => true,
         Some("risex.storage.shared.fee.Fee{·}") => {
             changed(&["defaultMakerFeeBps", "defaultTakerFeeBps"])
+        }
+        // The manager's global bucket and the keeper's policy: what a sync and `setPolicy` write. The bucket's
+        // available value and last block change with every withdrawal and are not held.
+        Some("risex.storage.collateral.Guard.globalBucket") => {
+            changed(&["capacity", "refillPerBlock", "enabled"])
         }
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
         Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => changed(&[
@@ -547,7 +668,7 @@ pub(crate) async fn fetch_states(
 /// Runs the `verify` command. `Ok(false)` when its totals [`VerifyTotals::failed`].
 pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let (emitters, roots, layout) = args.chain.load()?;
-    let tokens = load_tokens(&args.chain.config)?;
+    let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
 
@@ -567,11 +688,9 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let mut seen = BTreeSet::new();
     txs.retain(|tx| seen.insert(*tx));
 
-    let file = std::fs::File::create(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let mut out = std::io::BufWriter::new(file);
-    let (mut compared, mut changed, mut totals) = (0u64, 0u64, VerifyTotals::default());
-    let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
+    let mut out = std::io::BufWriter::new(crate::ctx::make_file(&args.out)?);
+    let (mut changed, mut totals) = (0u64, VerifyTotals::default());
+    let mut inexact = ReasonCounts::new();
     // `buffered` keeps the verdicts in input order.
     let mut fetched = stream::iter(&txs)
         .map(|tx| async { (*tx, fetch(&provider, *tx).await) })
@@ -601,176 +720,32 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
             &mut Carried::default(),
             timestamp,
         );
-        compared += u64::from(verdict.compared);
+        totals.txs += 1;
+        totals.compared += u64::from(verdict.compared);
         changed += u64::from(verdict.changed);
         totals.uncovered += u32::from(!verdict.uncovered.is_empty());
         totals.mismatching += u32::from(!verdict.mismatches.is_empty());
         totals.errors += u32::from(verdict.error.is_some());
-        // One transaction counts once per reason, however many positions it left inexact.
-        let reasons: BTreeSet<&str> = verdict
-            .inexact
-            .iter()
-            .filter_map(|why| why.split(' ').next())
-            .collect();
-        for reason in reasons {
-            *inexact.entry(reason.to_owned()).or_default() += 1;
-        }
+        count_reasons(&mut inexact, &verdict);
         serde_json::to_writer(&mut out, &verdict)?;
         out.write_all(b"\n")?;
     }
     out.flush()?;
+    // The uncovered-write check needs the written slots: only `--from-rows` brings them.
+    let uncovered = if args.from_rows.is_some() {
+        totals.uncovered.to_string()
+    } else {
+        "n/a".to_owned()
+    };
     println!(
-        "transactions {} compared {compared} changed {changed} mismatching {} errors {} uncovered {} inexact {inexact:?}",
+        "transactions {} compared {} changed {changed} mismatching {} errors {} uncovered {uncovered} inexact {inexact:?}",
         txs.len(),
+        totals.compared,
         totals.mismatching,
         totals.errors,
-        totals.uncovered
     );
     Ok(!totals.failed())
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use std::path::Path;
-
-    use risex_config::Emitters;
-    use risex_state::position::Position;
-
-    use super::*;
-    use crate::{
-        bootstrap::{BootstrapCtx, import_state},
-        ctx::{ACCOUNT_REGISTRY, PERPS_MARKET, TRADING_ACCOUNT, key},
-        import::{ImportCtx, MapStorage},
-        layout::Layout,
-        locate::{Step, locate},
-        resolve::Roots,
-    };
-
-    const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
-
-    /// The verifier's seeder and the bootstrap read a position through one decoder: the same two words
-    /// give the same position either way.
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
-    )]
-    fn seeder_and_import_decode_a_position_identically() {
-        let roots = Roots::load(Path::new(&format!("{MANIFEST}/../../audit/roots.toml"))).unwrap();
-        let layout = Layout::load(Path::new(&format!(
-            "{MANIFEST}/../../audit/layout/layout.json"
-        )))
-        .unwrap();
-        let emitters =
-            Emitters::load(Path::new(&format!("{MANIFEST}/../../config/mainnet.toml"))).unwrap();
-        let tokens = HashMap::new();
-        let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
-        let c = ctx.contracts;
-        let slot = |namespace: &str, path: &[Step<'_>]| {
-            locate(&roots, &layout, namespace, path).unwrap().slot
-        };
-        let position = |name| {
-            [
-                Step::Member("tradingAccountByMarketId"),
-                key(1),
-                key(1),
-                Step::Member("position"),
-                Step::Member(name),
-            ]
-        };
-        // Every field non-zero, the signed ones negative.
-        let first = (U256::from(400) << 128) | (U256::MAX >> 128);
-        let second = (U256::from(12) << 144) | (U256::from(0x0107) << 128) | (U256::MAX >> 128);
-        let words = [
-            (
-                c.perps_manager,
-                slot(TRADING_ACCOUNT, &position("size")),
-                first,
-            ),
-            (
-                c.perps_manager,
-                slot(TRADING_ACCOUNT, &position("leverage")),
-                second,
-            ),
-        ];
-
-        let pre = PreState {
-            accounts: BTreeMap::from([(
-                c.perps_manager,
-                Account {
-                    storage: words.iter().map(|(_, slot, word)| (*slot, *word)).collect(),
-                },
-            )]),
-        };
-        let mut seeder = Seeder {
-            ctx: &ctx,
-            pre: &pre,
-            checks: Vec::new(),
-            missing: Vec::new(),
-        };
-        let seeded = seeder.position(1, 1, true);
-        assert!(seeder.missing.is_empty(), "{:?}", seeder.missing);
-
-        // The least an import needs around the position: one user, one market with a quote token.
-        let mut map = MapStorage(words.into_iter().map(|(c, s, w)| ((c, s), w)).collect());
-        let mut put = |contract, namespace: &str, path: &[Step<'_>], word: U256| {
-            map.0.insert((contract, slot(namespace, path)), word);
-        };
-        put(
-            c.account_registry,
-            ACCOUNT_REGISTRY,
-            &[Step::Member("s_currentUserId")],
-            U256::from(1),
-        );
-        put(
-            c.account_registry,
-            ACCOUNT_REGISTRY,
-            &[Step::Member("s_packedAddresses"), key(0)],
-            U256::MAX,
-        );
-        put(
-            c.oracle,
-            "risex.storage.oracles.Perps",
-            &[Step::Member("maxMarketId")],
-            U256::from(1),
-        );
-        let quote = [
-            Step::Member("marketById"),
-            key(1),
-            Step::Member("config"),
-            Step::Member("quote"),
-        ];
-        put(c.perps_manager, PERPS_MARKET, &quote, U256::from(1));
-        let (state, _) = import_state(
-            &mut map,
-            &BootstrapCtx {
-                import: ImportCtx {
-                    roots: &roots,
-                    layout: &layout,
-                    orders_manager: c.orders_manager,
-                    perps_manager: c.perps_manager,
-                    account_registry: c.account_registry,
-                },
-                contracts: c,
-                tokens: &[],
-                relayers: &[],
-            },
-        )
-        .unwrap();
-
-        assert_eq!(state.position(1, 1), seeded);
-        assert_eq!(
-            seeded,
-            Position {
-                size: -1,
-                quote: 400,
-                last_funding: -1,
-                leverage: 7,
-                margin_mode: MarginMode::Isolated,
-                isolated_balance: 12,
-            }
-        );
-    }
-}
+mod tests;

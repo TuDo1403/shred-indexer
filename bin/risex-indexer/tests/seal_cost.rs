@@ -4,7 +4,7 @@
 //!
 //! `RISEX_LOG_DIR=<copy of a log directory> [RISEX_BLOCKS=2000] [RISEX_OUT=<final snapshot>]
 //! [RISEX_EXPECT=<snapshot the final state must equal>] [RISEX_ALTER_EVERY=<n>] [RISEX_PENDING_THREAD=1]
-//! [RISEX_SNAPSHOT_EVERY=<blocks between periodic snapshots, default 600>]
+//! [RISEX_SNAPSHOT_EVERY=<blocks between periodic snapshots, default `run`'s `state.snap` period>]
 //! cargo test --release -p risex-indexer --test seal_cost -- --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -18,21 +18,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{GatedSource, env, shreds};
+use common::{GatedSource, RunReport, env, shreds};
+use rise_engine::run::{OnError, RunOptions, RunPaths, run};
+use rise_source::{Block, shred::StreamItem};
+use rise_store::{Header, SCHEMA_VERSION};
 use risex_config::Emitters;
-use risex_history::History;
-use risex_indexer::{
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
-    start::{Start, StartFrom},
-};
-use risex_source::{Block, shred::StreamItem};
-use risex_store::{Header, SCHEMA_VERSION, reducer_version};
+use risex_indexer::glue::{NodeReads, RisexGlue};
+use risex_indexer::start::{Start, StartFrom};
+use risex_state::reducer_version;
 use tokio::sync::mpsc;
 
 /// The log holds every grid the run could ask about: nothing is confirmed against a node here.
 struct NoBooks;
 
-impl BookConfigs for NoBooks {
+impl NodeReads for NoBooks {
     async fn book_config(
         &self,
         _market: u16,
@@ -57,7 +56,11 @@ async fn run_it(
         start,
         shreds,
         source,
-        &NoBooks,
+        Arc::new(RisexGlue::new(
+            NoBooks,
+            Emitters::empty(),
+            common::no_implementations(),
+        )),
         stop,
         pending(),
         None,
@@ -67,7 +70,7 @@ async fn run_it(
 
 /// The shreds of `block`, with the first two swapped when `alter`: the receipts then differ from them in
 /// order, and the block rolls back.
-fn block_shreds(block: &Block, alter: bool) -> Vec<risex_source::shred::Shred> {
+fn block_shreds(block: &Block, alter: bool) -> Vec<rise_source::shred::Shred> {
     let mut shreds = shreds(std::slice::from_ref(block));
     // The log keeps only the transactions with logs, so its indexes have holes: the orderer wants the
     // shreds of a block numbered 0, 1, 2, ...
@@ -81,9 +84,14 @@ fn block_shreds(block: &Block, alter: bool) -> Vec<risex_source::shred::Shred> {
     shreds
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// On the engine's stack, as every test that polls `run` is: the libtest thread's 2 MiB is not enough for it.
+#[test]
+fn the_cost_of_a_seal_on_the_loop() {
+    common::threaded_test(measure);
+}
+
 #[expect(clippy::too_many_lines, reason = "one replay, start to report")]
-async fn the_cost_of_a_seal_on_the_loop() {
+async fn measure() {
     let Some(dir) = env("RISEX_LOG_DIR") else {
         eprintln!("RISEX_LOG_DIR is not set: nothing measured");
         return;
@@ -92,9 +100,10 @@ async fn the_cost_of_a_seal_on_the_loop() {
     let alter_every: Option<u64> = env("RISEX_ALTER_EVERY").map(|n| n.parse().unwrap());
     let dir = Path::new(&dir);
 
-    // The newest state range with room for `want` blocks after its anchor, else the widest.
-    let history = History::open(dir).unwrap();
-    let ranges = history.state_ranges();
+    // The newest state range this build holds with room for `want` blocks after its anchor, else the widest: a range
+    // whose anchor another build wrote has no state to start from.
+    let history = risex_dapp::history::open(dir).unwrap();
+    let (ranges, _) = history.held_and_set_aside();
     let range = ranges
         .iter()
         .rev()
@@ -127,9 +136,9 @@ async fn the_cost_of_a_seal_on_the_loop() {
         timestamp: at.timestamp,
         txs: Vec::new(),
     }];
-    let reader = risex_log::Reader::open(dir).unwrap();
+    let reader = rise_log::Reader::open(dir).unwrap();
     for block in reader.blocks(from + 1, from + count) {
-        blocks.push(block.unwrap().to_block());
+        blocks.push(block.unwrap().into_block());
     }
     let txs: usize = blocks.iter().map(|b| b.txs.len()).sum();
 
@@ -142,16 +151,15 @@ async fn the_cost_of_a_seal_on_the_loop() {
     let options = RunOptions {
         chain_id: at.chain_id,
         on_error: OnError::Continue,
-        snapshot_every: env("RISEX_SNAPSHOT_EVERY").map_or(600, |n| n.parse().unwrap()),
+        snapshot_every: env("RISEX_SNAPSHOT_EVERY")
+            .map_or(rise_engine::options::DEFAULT_SNAPSHOT_EVERY, |n| {
+                n.parse().unwrap()
+            }),
         history_every: 0,
         feed_full_every: 0,
         poll: Duration::from_millis(1),
-        tracked: Emitters::empty(),
-        versions: common::no_implementations(),
-        monitor: None,
-        sealed_queue: 1_024,
+        sealed_queue: rise_engine::options::DEFAULT_SEALED_QUEUE,
         pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),
-        exact: None,
     };
 
     // Shreds of a block go in and are taken by the loop before the block is opened to the source, so
@@ -212,8 +220,16 @@ async fn the_cost_of_a_seal_on_the_loop() {
         std::fs::copy(&paths.out_snapshot, path).unwrap();
     }
     if let Some(path) = env("RISEX_EXPECT") {
-        let (_, expected) = risex_store::read(Path::new(&path)).unwrap();
-        let (_, got) = risex_store::read(&paths.out_snapshot).unwrap();
+        let (_, expected) = rise_store::read::<risex_state::state::State>(
+            Path::new(&path),
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
+        let (_, got) = rise_store::read::<risex_state::state::State>(
+            &paths.out_snapshot,
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
         assert!(got == expected, "the final state differs from {path}");
     }
 }

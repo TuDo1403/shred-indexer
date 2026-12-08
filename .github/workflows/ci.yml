@@ -7,6 +7,14 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The slowest of the last five runs took 46.5 minutes (jobs of runs 45583166360, 45579765493, 45544915368, 45542723214
+    # and 45423622385: 44, 46, 46.5, 34 and 35), with 1,362 to 1,396 tests; its `Tests` step took about 26 minutes
+    # (nextest 1,559 to 1,585 s), which is about 1.1 s a test: every 100 more tests add about 2 minutes. The slowest test
+    # (.config/nextest.toml) may take up to 30 minutes where it took 18, 12 more. 46.5 + 12 is 58.5 minutes, which leaves
+    # 31 for growth, about 1,700 tests more than those runs had: 3,000 in all (`cargo nextest list --workspace` counts
+    # them). So 90, until the suite nears that.
+    # The default is 360: a hang would hold the runner for six hours.
+    timeout-minutes: 90
     env:
       # Debug symbols buy nothing in CI and slow the build and the cache.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -35,7 +43,18 @@ jobs:
           scripts/check-commits.sh --self-test
           scripts/check-commits.sh "$range"
       - name: File length
-        run: scripts/check-file-length.sh
+        run: |
+          scripts/check-file-length.sh --self-test
+          scripts/check-file-length.sh
+      - name: Metric names
+        run: |
+          scripts/check-metrics.sh --self-test
+          scripts/check-metrics.sh
+      # Pulls the prom/prometheus image that deploy/compose.yaml pins, for its promtool; the runner has docker.
+      - name: Alert rules
+        run: |
+          scripts/check-alerts.sh --self-test
+          scripts/check-alerts.sh
       - name: Source lines
         if: github.event_name == 'pull_request'
         env:
@@ -43,6 +62,10 @@ jobs:
         run: |
           scripts/check-loc.sh --self-test
           scripts/check-loc.sh "origin/${BASE_REF}"
+      - name: Crate layers
+        run: |
+          scripts/check-layers.sh --self-test
+          scripts/check-layers.sh
       - name: Declared move
         if: github.event_name == 'pull_request'
         env:
@@ -74,7 +97,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Each library alone
         run: |
-          for crate in crates/*; do
+          for crate in crates/*/*; do
             cargo check --locked -p "$(basename "$crate")"
           done
       - name: Tests
@@ -88,11 +111,14 @@ jobs:
       - name: Benchmarks compile
         run: cargo bench --locked --workspace --no-run
 
-  # Instructions and allocations of ten cases, the merge base against the head, in one job (scripts/check-gate.sh,
-  # crates/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.
+  # Instructions and allocations of the eighteen cases of `risex_gate::CASES`, the merge base against the head, in
+  # one job (scripts/check-gate.sh, crates/dev/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared
+  # runner.
   gate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # The same runs took 15 and 11 minutes.
+    timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -106,7 +132,10 @@ jobs:
       - name: Valgrind and the runner that matches the library
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
-          cargo install gungraun-runner --version 0.20.0 --locked
+          # The runner must be the library's version, which Cargo.lock holds (scripts/gate-local.sh reads it the same way).
+          runner=$(sed -n '/^name = "gungraun-runner"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
+          [ -n "$runner" ] || { echo "no gungraun-runner in Cargo.lock" >&2; exit 1; }
+          cargo install gungraun-runner --version "$runner" --locked
       - name: Compare with the merge base
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -115,8 +144,8 @@ jobs:
           scripts/check-gate.sh --self-test
           base=$(git merge-base "origin/${BASE_REF}" HEAD)
           # A branch cut before the gate existed has nothing to be compared with.
-          if ! git cat-file -e "${base}:crates/risex-gate/Cargo.toml" 2>/dev/null; then
-            echo "no baseline: the merge base ${base} has no crates/risex-gate"
+          if ! git cat-file -e "${base}:scripts/gate-run.sh" 2>/dev/null; then
+            echo "no baseline: the merge base ${base} has no scripts/gate-run.sh"
             exit 0
           fi
           git worktree add ../base "$base"

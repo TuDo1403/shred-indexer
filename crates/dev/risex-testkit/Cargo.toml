@@ -1,0 +1,24 @@
+[package]
+name = "risex-testkit"
+description = "Test and bench helpers shared by the crates: the replay fixture and the builders over it"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Used from `tests/` and `benches/` only, never from the `src` of a crate it is below (`risex-gate`, which no crate
+# depends on, is the one exception): the crates below it reach it through a
+# dev-dependency cycle, which cargo allows for those targets and which would make two copies of a crate's
+# types in a unit test (`#[cfg(test)]` in `src`).
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-log.workspace = true
+rise-plugin.workspace = true
+rise-source.workspace = true
+risex-state.workspace = true
+rise-store.workspace = true
+risex-risk.workspace = true
+risex-views.workspace = true

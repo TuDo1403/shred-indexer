@@ -11,17 +11,17 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, monitor_options, paths,
-    shreds, with_snapshot_block,
+    ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue,
+    monitor_options, paths, risk, shreds, start_from, with_snapshot_block,
 };
+use rise_engine::live::Live;
+use rise_engine::run::{OnError, RunOptions};
+use rise_feed::{Mirror, Step};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use risex_feed::{Mirror, Step};
-use risex_indexer::{
-    monitor::{Live, MonitorOptions},
-    run::{BookConfigs, OnError, RunOptions, RunReport},
-    start::choose_start,
-};
-use risex_source::{Block, TxLogs};
+use risex_indexer::glue::NodeReads;
+use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, mirror_worker};
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -72,7 +72,7 @@ fn blocks(count: u8) -> Vec<Block> {
 
 struct NoGrids;
 
-impl BookConfigs for NoGrids {
+impl NodeReads for NoGrids {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market was opened"))
     }
@@ -81,22 +81,30 @@ impl BookConfigs for NoGrids {
 async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     let blocks = blocks(3);
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    rise_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let options = RunOptions {
         on_error: OnError::Continue,
-        monitor: Some(monitor),
         ..common::options()
     };
     common::run_started(
         &paths(dir),
-        choose_start(Some(&snapshot), None).unwrap(),
+        start_from(Some(&snapshot), None),
         VecSource {
             blocks: with_snapshot_block(blocks.clone()),
             latency: POLL,
         },
         shreds(&blocks),
         &options,
-        &NoGrids,
+        glue(NoGrids).with_monitor(Some(monitor)),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,
@@ -105,92 +113,117 @@ async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     .unwrap()
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
-    let dir = tempfile::tempdir().unwrap();
-    let ring = dir.path().join("updates.ring");
-    let report = run_over(
-        dir.path(),
-        MonitorOptions {
-            queue: 64,
-            shard_queue: 1_024,
-            feed: Some((ring.clone(), 1 << 20)),
-            ..monitor_options()
-        },
-    )
-    .await;
-    let monitor = report.monitor.unwrap();
-    assert!(report.states_equal);
-    assert_eq!(monitor.units_now, 1, "Bob is in closeout");
-    assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
-    assert_eq!(monitor.feed_lost, 0);
-    let mut mirror = Mirror::open(&ring, true).unwrap();
-    let mut commits = 0;
-    loop {
-        match mirror.step().unwrap() {
-            Step::Idle => break,
-            Step::Committed { .. } => commits += 1,
-            Step::Applied => {}
-        }
-    }
-    assert!(
-        commits >= 3,
-        "the opening set's commit and a commit per transaction"
-    );
-    assert_eq!(mirror.shard().units().len() as u64, monitor.units_now);
-    let (_, ended) = risex_store::read(&dir.path().join("out.snap")).unwrap();
-    assert_eq!(
-        mirror.shard().units(),
-        risex_testkit::reference_units(&ended, true)
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let report = run_over(
-        dir.path(),
-        MonitorOptions {
-            queue: 64,
-            shard_queue: 1_024,
-            ..monitor_options()
-        },
-    )
-    .await;
-    let json = serde_json::to_string(&report.monitor.unwrap()).unwrap();
-    assert!(!json.contains("feed"), "{json}");
-    assert_eq!(
-        Live::default().to_string(),
-        "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0"
-    );
-    let on = Live {
-        feed: true,
-        ..Live::default()
-    };
-    assert_eq!(
-        on.to_string(),
-        "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0 \
-         feed_frames=0 feed_words=0 feed_lost=0"
-    );
-}
-
-/// `--feed` is for the monitor's updates: without `--monitor` it is refused before anything starts, and so
-/// is `--feed-size` without `--feed`.
 #[test]
-fn the_feed_flags_need_the_monitor_and_each_other() {
+fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let ring = dir.path().join("updates.ring");
+        let report = run_over(
+            dir.path(),
+            MonitorOptions {
+                queue: 64,
+                shard_queue: 1_024,
+                feed: Some((ring.clone(), 1 << 20)),
+                ..monitor_options()
+            },
+        )
+        .await;
+        let monitor = report.host.unwrap();
+        assert!(report.states_equal);
+        assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
+        assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
+        assert_eq!(monitor.feed_lost, 0);
+        let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
+        let mut commits = 0;
+        loop {
+            match mirror.step().unwrap() {
+                Step::Idle => break,
+                Step::Committed { .. } => commits += 1,
+                Step::Applied => {}
+            }
+        }
+        assert!(
+            commits >= 3,
+            "the opening set's commit and a commit per transaction"
+        );
+        assert_eq!(
+            mirror.worker().shard().units().len() as u64,
+            risk(&monitor).units_now
+        );
+        let (_, ended) = rise_store::read::<State>(
+            &dir.path().join("out.snap"),
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
+        assert_eq!(
+            mirror.worker().shard().units(),
+            risex_testkit::reference_units(&ended, true)
+        );
+    });
+}
+
+#[test]
+fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_over(
+            dir.path(),
+            MonitorOptions {
+                queue: 64,
+                shard_queue: 1_024,
+                ..monitor_options()
+            },
+        )
+        .await;
+        let json = serde_json::to_string(&report.host.unwrap()).unwrap();
+        assert!(!json.contains("feed"), "{json}");
+        assert_eq!(
+            Live::default().to_string(),
+            "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0"
+        );
+        let on = Live {
+            feed: true,
+            ..Live::default()
+        };
+        assert_eq!(
+            on.to_string(),
+            "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0 \
+         feed_frames=0 feed_words=0 feed_lost=0"
+        );
+    });
+}
+
+/// `--feed` is for risk's updates: without `--monitor` or `--plugin risk` it is refused before anything starts, and
+/// so is `--feed-size` without `--feed`.
+#[test]
+fn the_feed_flags_need_risk_and_each_other() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
             .arg("run")
+            .args([
+                "--config=/nonexistent/c.toml",
+                "--ws=ws://127.0.0.1:1",
+                "--rpc=http://127.0.0.1:1",
+                "--snapshot=/nonexistent/s",
+                "--out-snapshot=/nonexistent/o",
+                "--out=/nonexistent/out",
+            ])
             .args(args)
             .output()
             .unwrap();
         (out.status.code(), String::from_utf8(out.stderr).unwrap())
     };
-    let (code, stderr) = run(&["--feed", "/tmp/never-created.ring"]);
-    assert_eq!(code, Some(2));
-    assert!(stderr.contains("--monitor"), "{stderr}");
+    // In a directory of its own: a regression that makes the ring is cleaned up with it, and fails no later run.
+    let dir = tempfile::tempdir().unwrap();
+    let ring = dir.path().join("never-created.ring");
+    let (code, stderr) = run(&["--feed", ring.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("--monitor") && stderr.contains("--plugin risk"),
+        "{stderr}"
+    );
     let (code, stderr) = run(&["--monitor", "--feed-size", "1024"]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("--feed"), "{stderr}");
-    assert!(!Path::new("/tmp/never-created.ring").exists());
+    assert!(!ring.exists());
 }

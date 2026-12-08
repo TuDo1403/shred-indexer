@@ -17,34 +17,42 @@ path = "src/main.rs"
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http"] }
 clap = { version = "4", features = ["derive", "env"] }
-eyre = "0.6"
-futures-util = "0.3"
+eyre.workspace = true
+futures-util.workspace = true
 mimalloc = { version = "0.1", default-features = false }
-risex-feed.workspace = true
+rise-feed.workspace = true
+rise-engine.workspace = true
 risex-abi.workspace = true
 risex-api.workspace = true
 risex-config.workspace = true
-risex-history.workspace = true
+risex-dapp.workspace = true
+rise-history.workspace = true
 risex-import.workspace = true
 risex-index.workspace = true
 risex-layout.workspace = true
-risex-log.workspace = true
-risex-monitor.workspace = true
-risex-order.workspace = true
-risex-reducer.workspace = true
-risex-source = { workspace = true, features = ["rpc", "shred"] }
+rise-log.workspace = true
+rise-plugin.workspace = true
+rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
-risex-store.workspace = true
+rise-store.workspace = true
+risex-airdrop.workspace = true
+risex-delist.workspace = true
+risex-drift.workspace = true
+risex-funding.workspace = true
+risex-limits.workspace = true
+risex-stale.workspace = true
+risex-risk.workspace = true
 risex-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tracing = "0.1"
+tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-url = "2"
+url.workspace = true
 
 [dev-dependencies]
 criterion = "0.7"
+rise-order.workspace = true
 risex-testkit.workspace = true
 tempfile.workspace = true
 zstd.workspace = true

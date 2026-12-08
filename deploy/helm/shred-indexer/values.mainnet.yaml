@@ -1,4 +1,7 @@
 # RISE mainnet. Chart: deploy/helm/shred-indexer; what to add to the argocd repository: deploy/helm/README.md.
+# The Service's name, which is the ServiceMonitor's `job` label: IndexerDown (deploy/prometheus/alerts.yml) matches
+# `job="shred-indexer"`, so a rename needs that rule's matcher changed with it, or the rule that pages a process that is
+# down matches nothing.
 name: shred-indexer
 namespace: risex-indexer
 owner: devops
@@ -14,16 +17,14 @@ resources:
     memory: 2Gi
   limits:
     memory: 4Gi
-services:
-  multiPort:
-  - port: 9090
-    portName: metric
-    internalPort: 9090
-    internalPortName: metric
-  - port: 8080
-    portName: api
-    internalPort: 8080
-    internalPortName: api
+# The ports the indexer serves (metrics, health and the history service's API) and the name of the first, which the probes
+# and the ServiceMonitor use. This file owns them: the templates have no default for them, and `helm template` fails with a
+# message without them. The Service, the container's ports and probes, the ServiceMonitor and the process's own
+# LISTEN__METRICS and API__LISTEN are rendered from them, so neither variable is written in `env`.
+ports:
+  metrics: 9090
+  metricsName: metric
+  api: 8080
 storage:
   # gp3, Retain: the data outlives the pod. Never EFS: the event log's open segment and the snapshot's rename need a
   # local file system.
@@ -34,6 +35,10 @@ storage:
 # The account index builder as a second container of the pod, on the same volume.
 indexSidecar:
   enabled: true
+  # Where the container serves its counters (`index --metrics`); the Service and the ServiceMonitor name the port with the
+  # `index_metrics_port_name` helper (templates/_helpers.tpl).
+  # This file owns the port: the templates have no default for it, and `helm template` fails with a message without it.
+  metricsPort: 9091
   resources:
     requests:
       cpu: 250m
@@ -53,27 +58,24 @@ env:
 # that this replica serves `shreds`; if not, point it at the node that does.
 - name: RPC__WS_URL
   value: "ws://rise-ec2-nodes-replica-headless-svc.rise-mainnet-ec2-nodes.svc.cluster.local.:8546"
+# Where the indexer writes. The pod's two volume mounts and the `index` container's `--log` (this plus `/log`) read this
+# value (`data_dir` in templates/_helpers.tpl): change it here and the three follow.
 - name: DATA__DIR
   value: /data
-- name: LISTEN__METRICS
-  value: "0.0.0.0:9090"
 # Off: the index builder is the `index` container below. The in-process one (true) was not shown to leave the live
 # loop alone (docs/audit/2026-11-one-command-service.md); measure it on the cluster before turning it on, and
 # never with the container.
 - name: INDEX__ENABLED
   value: "false"
-- name: API__LISTEN
-  value: "0.0.0.0:8080"
 # A stop on a cause parks the pod (alive, not ready, /healthz says why). "true" imports the chain's state again
 # instead, at most RECOVERY__REIMPORTS_PER_DAY times in 24 hours.
 - name: RECOVERY__REIMPORT
   value: "false"
 - name: RUST_LOG
   value: info
+# This file owns the scrape interval and path, for both endpoints (the indexer's and the `index` container's): the
+# templates have no default for them, and `helm template` fails with a message without them.
 serviceMonitor:
-  matchLabels:
-    app: shred-indexer
   endpoint:
-    portName: metric
     path: /metrics
     interval: 10s

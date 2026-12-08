@@ -1,6 +1,6 @@
 [package]
 name = "risex-audit"
-description = "Event-completeness audit tooling: attributes written storage slots to named fields"
+description = "Audit tooling: checks the indexer against the chain (import, trace, replay, views, history, index)"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true
@@ -12,28 +12,28 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http", "reqwest-rustls-tls", "rpc-client", "sol-types"] }
 clap = { version = "4", features = ["derive"] }
-eyre = "0.6"
+eyre.workspace = true
 mimalloc = { version = "0.1", default-features = false }
-futures-util = "0.3"
+futures-util.workspace = true
 risex-abi.workspace = true
 risex-config.workspace = true
-risex-history.workspace = true
+risex-dapp.workspace = true
+rise-history.workspace = true
 risex-import.workspace = true
 risex-index.workspace = true
 risex-layout.workspace = true
-risex-log.workspace = true
-risex-order.workspace = true
-risex-reducer.workspace = true
-risex-source = { workspace = true, features = ["rpc", "shred"] }
+rise-log.workspace = true
+rise-order.workspace = true
+rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
-risex-store.workspace = true
+rise-store.workspace = true
 risex-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-url = "2"
+url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

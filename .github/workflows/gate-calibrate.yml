@@ -19,7 +19,10 @@ jobs:
       - name: Valgrind and the runner that matches the library
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
-          cargo install gungraun-runner --version 0.20.0 --locked
+          # The runner must be the library's version, which Cargo.lock holds (scripts/gate-local.sh reads it the same way).
+          runner=$(sed -n '/^name = "gungraun-runner"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
+          [ -n "$runner" ] || { echo "no gungraun-runner in Cargo.lock" >&2; exit 1; }
+          cargo install gungraun-runner --version "$runner" --locked
       - name: Runner details
         run: |
           mkdir -p out

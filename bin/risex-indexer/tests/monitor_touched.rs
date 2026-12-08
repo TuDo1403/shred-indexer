@@ -46,11 +46,11 @@ fn stream(
     mut each: impl FnMut(&mut State, u64, usize, &[u32]),
 ) {
     state.report_touched(true);
-    let reader = risex_log::Reader::open(dir).unwrap();
+    let reader = rise_log::Reader::open(dir).unwrap();
     let mut touched = Touched::default();
     let mut users = Vec::new();
     for block in reader.blocks(from + 1, to) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         state.begin_block(block.timestamp);
         for (at, tx) in block.txs.iter().enumerate() {
             state.apply_tx(&tx.logs);
@@ -86,7 +86,7 @@ fn the_accounts_a_stretch_touches() {
         from.parse::<u64>().unwrap(),
         to.parse::<u64>().unwrap(),
     );
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
 
     // Pass 1: counts. Windows never span a block, as a batch must not.
     let mut state = history.state_at(from, None).unwrap().state;
@@ -150,7 +150,7 @@ fn the_accounts_a_stretch_touches() {
                 let (orders, pending) = size_of(state, user);
                 // What the fold of this account costs now, by whether it has pending fills.
                 let began = std::time::Instant::now();
-                std::hint::black_box(risex_views::record(state, user));
+                std::hint::black_box(risex_risk::record(state, user));
                 let ns = began.elapsed().as_nanos() as usize;
                 if pending > 0 {
                     fold_pending.push(ns);

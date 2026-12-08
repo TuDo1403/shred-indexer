@@ -15,13 +15,13 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{GatedSource, VecSource, capture, shreds};
-use risex_indexer::{
+use rise_engine::{
     drive::{FollowReport, drive},
     follow::{Digest, SealCheck, run},
     latency::Summary,
 };
-use risex_order::{Apply, Cause, Follower, Ordered};
-use risex_source::{
+use rise_order::{Apply, Cause, Follower, Ordered};
+use rise_source::{
     Block, BlockSource, SourceError, TxLogs,
     shred::{GapReason, Shred, StreamItem},
 };
@@ -89,6 +89,7 @@ async fn clean_stream_seals_every_block_from_shreds() {
     assert_eq!(report.stats.seals_from_shreds, 3);
     assert_eq!(report.stats.rollbacks, 0);
     assert!(report.digests_equal);
+    assert!(report.ok());
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,6 +109,10 @@ async fn no_shreds_at_all_catches_up_from_receipts() {
     assert_eq!(report.stats.seals_from_receipts, 3);
     assert_eq!(report.stats.rollbacks, 0);
     assert!(report.digests_equal);
+    // Every block came from its receipts on both sides, so no ordering was compared: the verdict is that it proved
+    // nothing, though the digests are equal and no seal differed.
+    assert_eq!(report.seal_digest_mismatches, 0);
+    assert!(!report.ok());
 }
 
 /// Every sealed block arrives after the stop: the loop must still seal what pending holds, or the two
@@ -376,8 +381,8 @@ mod fetching {
     use super::common::capture;
 
     use alloy::primitives::B256;
-    use risex_indexer::drive::{FetchStats, fetch};
-    use risex_source::{Block, BlockSource, SourceError};
+    use rise_engine::drive::{FetchStats, fetch};
+    use rise_source::{Block, BlockSource, SourceError};
     use tokio::time::Instant;
 
     /// What a scripted source does with one call. A call past the script's end is served.

@@ -1,6 +1,6 @@
 # Contracts release v0.1.31
 
-Plan 39 (`docs/superpowers/plans/2026-11-24-risex-indexer-39-release-v0.1.31.md`). RISE mainnet, chain id 4153.
+Plan 39 (`docs/superpowers/plans/2026-11-24-risex-indexer-39-release-v0.1.31.md` at `81f3780c`). RISE mainnet, chain id 4153.
 At block 27,364,401 nine tracked proxies were upgraded to risex-contracts v0.1.31 (tag `v0.1.31`, `2b7ec7d84`).
 Market 21 was delisted at block 27,529,181 and its positions were settled at block 27,529,353. This file records
 the facts the change rests on and the proof that the reducer follows mainnet across both.

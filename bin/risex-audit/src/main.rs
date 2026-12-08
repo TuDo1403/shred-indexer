@@ -1,4 +1,4 @@
-//! Event-completeness audit tooling.
+//! Audit tooling: checks the indexer against the chain.
 
 /// Parsing blocks and frames allocates heavily; mimalloc is faster at it than the system allocator and
 /// uses less memory (`docs/audit/2026-11-build-and-profile.md`). Set here and not in a library crate, so
@@ -38,10 +38,10 @@ enum Command {
     /// Sample transactions and write one row per storage slot each one wrote.
     Collect(CollectArgs),
     /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
-    /// with 1 on a mismatch, an error or an uncovered write.
+    /// with 1 on a mismatch, an error or an uncovered write, or when nothing was verified or compared.
     Verify(VerifyArgs),
-    /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
-    /// book failed to import.
+    /// Import the whole state from storage at one block and write it as a snapshot; exits with 1, and writes
+    /// no snapshot, when a book failed to import.
     Bootstrap(BootstrapArgs),
     /// Write a snapshot without the order books of the markets with the most open interest, and print
     /// their ids: a start from which the indexer marks what events do not determine.
@@ -51,17 +51,19 @@ enum Command {
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
-    /// on a reducer error.
+    /// on a reducer error or an undecodable log.
     Shadow(ShadowArgs),
     /// Shred commands: record the shred stream, and check that the storage words its shreds carry equal
     /// the state the reducer builds from their events.
     #[command(subcommand)]
     Shreds(ShredsCommand),
-    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views;
-    /// exits with 1 when anything differs or a listed book was not held to the end.
+    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views; exits
+    /// with 1 when anything differs, a transaction has a reducer error or a missing slot, a book was dropped
+    /// or a mark failed, a listed book was not held to the end, or no margin number was compared.
     Replay(ReplayArgs),
     /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
-    /// when a number differs, one was skipped as unknown, or nothing was compared.
+    /// when a number differs, one was skipped as unknown (a market with no book, or one that cannot be
+    /// projected, included), an account has no address, or nothing was compared.
     Views(ViewsArgs),
     /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
     /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.
@@ -74,7 +76,8 @@ enum Command {
     #[command(subcommand)]
     History(HistoryCommand),
     /// Index commands: what the index store holds, an account or a transaction through it, and its
-    /// comparison with a scan of the log (exits with 1 on any difference).
+    /// comparison with a scan of the log and with the state engine's replay (exits with 1 on any difference,
+    /// and for `index history` when nothing was compared).
     #[command(subcommand)]
     Index(IndexCommand),
 }
@@ -101,11 +104,9 @@ async fn main() -> eyre::Result<()> {
         }
         Command::Shreds(command) => match command {
             ShredsCommand::Record(args) => {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&shreds::record(args).await?)?
-                );
-                Ok(true)
+                let report = shreds::record(args).await?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(!report.failed())
             }
             ShredsCommand::Check(args) => {
                 let report = shreds::check(&args)?;

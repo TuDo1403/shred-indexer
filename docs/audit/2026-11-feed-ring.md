@@ -1,7 +1,7 @@
 # The consumer feed, first slice: a shared-memory ring of the monitor's updates
 
-Plan 35 (`docs/superpowers/plans/2026-11-20-risex-indexer-35-feed-ring.md`), the first slice of
-[`2026-11-18-consumer-feed-design.md`](../superpowers/specs/2026-11-18-consumer-feed-design.md) (section 11 is what the
+Plan 35 (`docs/superpowers/plans/2026-11-20-risex-indexer-35-feed-ring.md` at `81f3780c`), the first slice of
+`docs/superpowers/specs/2026-11-18-consumer-feed-design.md` at `81f3780c` (section 11 is what the
 owner chose). RISE mainnet, chain id 4153. Run on 2026-11-20 on a development machine (Apple M4 Max, 14 cores,
 macOS, Docker 29.8) that was not quiet: other sessions were running (load average 2 to 7). The design of the crate is
 `crates/risex-feed/DESIGN.md`; the run book is `docs/operations.md` section 15.
@@ -179,7 +179,7 @@ positions, 25,100 registry entries).
 
 ## 10. The whole-branch review
 
-A fresh-context reviewer (Opus, not Fable: the owner's usage rule) read the branch against the plan's Review Focus. It
+A fresh-context reviewer read the branch against the plan's Review Focus. It
 derived the lapping bound independently and found the rule, the fences, the emission wiring and the format correct.
 No Critical finding. What it found and what was done:
 

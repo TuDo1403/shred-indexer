@@ -119,7 +119,8 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 
 `.github/workflows/ci.yml` runs the commands above on every push to `main` and every pull request, except
 `cargo build --release`: its `cargo bench --no-run` builds `shred-indexer` and `feed-watch` in the bench profile, which
-inherits the release settings, and compiles `risex-audit` only as a test harness. It also runs
+inherits the release settings, and compiles `risex-audit` only as a test harness. It also runs `cargo check -p <crate>`
+for each library under `crates/*/*` alone (a crate that builds only beside the others fails there),
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh`,
 `scripts/check-file-length.sh`, `scripts/check-metrics.sh` (the dashboard and the alert rules name only metrics the
 service exposes), `scripts/check-alerts.sh` (the rules and the Prometheus config that loads them parse, and

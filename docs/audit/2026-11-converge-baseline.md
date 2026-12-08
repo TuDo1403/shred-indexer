@@ -109,3 +109,6 @@ Later tasks measure source lines against the merge's 40,970.
 | state_clone | 5,073,194 | 5,677 | 16,453,672 |
 | feed_write | 1,613,298,215 | 20,322 | 127,761,444 |
 | feed_read | 1,343,447,482 | 19,122 | 138,723,992 |
+
+### Closing gate (`86a69dbd` against task 0's `13ee848`)
+`check-gate.sh` refused two cases on allocations alone: `monitor_replay` and `feed_write`, 20,322 to 20,328 per pass (+6, +0.03 % over the 0.02 % bound), while their instructions fell 5.59 % and 5.95 %. The six came in two steps, each within the bound when it landed: +2 before phase 2's baseline `fbeecfa` (its gate run already shows 20,324; the saved runs do not say which commit), and +4 in phase 3's touched-set change (`afe735a4..1de9abb2`), which took `reduce_reporting` 29.97 % and `monitor_replay` 2.93 % lower in instructions for four allocations per pass. `sweep` warns at +1.25 % instructions; every other case is flat or lower.

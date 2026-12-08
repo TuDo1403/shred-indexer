@@ -201,7 +201,7 @@ groups:
         expr: shred_indexer_history_serving == 0
         for: 15m
         annotations:
-          summary: "The account history service has not opened the log 15 minutes after the process started: its port answers `503 starting` to every request. The `warn` line `the history service cannot open the log yet; retrying` names the cause (a damaged sealed head or open file, or an `index/` it may not write to); the `error` line `the history service's refresher thread did not start: it stays down` says it opened and cannot refresh (restart the process: the port stays 503); without either line the service is waiting for the writer to open the log or for the `index` process to make the store. docs/operations.md sections 10 and 16."
+          summary: "The account history service has not opened the log 15 minutes after the process started: its port answers `503 starting` to every request. The `warn` line `the history service cannot open the log yet; retrying` names the cause (a damaged sealed segment header or open file, or an `index/` it may not write to); the `error` line `the history service's refresher thread did not start: it stays down` says it opened and cannot refresh (restart the process: the port stays 503); without either line the service is waiting for the writer to open the log or for the `index` process to make the store. docs/operations.md sections 10 and 16."
       # The refresher reopens what the service reads every 2 s (`ApiConfig`'s default, which `serve` does not change), so a
       # cause that stands fails every one, 30 a minute, and the service goes on answering from the set of the last good
       # one: `head` stops, and blocks sealed since are `not_covered`. `increase[5m] > 0` is true from the first failure
@@ -216,7 +216,7 @@ groups:
           summary: "The account history service has failed to reopen what it reads for 5 minutes or more (the `warn` line `the handles could not be reopened; the last set stays in use` says why, every 2 s): it answers from the last good set, so `head` has stopped and blocks sealed since are `not_covered`. After a fix it goes on firing for up to 5 minutes, the window. docs/operations.md sections 10 and 16."
       # A request the service answers `500 internal` is its own failure (the `warn` line `internal error` has the path
       # and the cause). A sealed segment whose body is damaged after it was indexed answers every request that reads
-      # it so, for good, while `shred_indexer_history_serving` stays 1 and the refresh, which reads heads only,
+      # it so, for good, while `shred_indexer_history_serving` stays 1 and the refresh, which reads headers only,
       # succeeds: no other rule sees it. A refresh fails every 2 s, but a request comes when a client asks, so the
       # window is twice HistoryRefreshFailing's and the `for:` 5 minutes longer, which keeps its form: `increase[10m]
       # > 0` is true from the first error until 10 minutes after the last, and `for: 15m` needs errors that span 6

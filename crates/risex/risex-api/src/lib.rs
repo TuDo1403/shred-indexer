@@ -115,11 +115,14 @@ impl ApiError {
     /// The code of [`ApiError::Internal`], for a reader of the count of internal errors, which has no error to ask.
     pub const INTERNAL: &'static str = "internal";
 
+    /// The code of [`ApiError::NotFound`], for the answer to a path no route serves, which has no error to ask.
+    pub const NOT_FOUND: &'static str = "not_found";
+
     /// The code the service answers with, and the one `errors.<code>` of [`Source::status`] counts it under.
     pub const fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
-            Self::NotFound { .. } => "not_found",
+            Self::NotFound { .. } => Self::NOT_FOUND,
             Self::NotCovered { .. } => "not_covered",
             Self::Busy => "busy",
             Self::Timeout => "timeout",

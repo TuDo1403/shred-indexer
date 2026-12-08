@@ -396,7 +396,7 @@ pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Targe
         Route::Unknown => {
             return json_reply(
                 "404 Not Found",
-                &json!({"error": "not_found", "message": "no such route"}),
+                &json!({"error": ApiError::NOT_FOUND, "message": "no such route"}),
                 vec![],
             );
         }

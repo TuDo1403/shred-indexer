@@ -119,7 +119,7 @@ fn a_page_across_the_tail_and_the_index_has_each_tx_once_when_the_segment_seals_
 }
 
 #[test]
-fn a_segment_sealed_and_not_indexed_is_a_stated_gap_not_a_hole() {
+fn a_segment_sealed_and_not_indexed_is_a_stated_gap_not_a_silent_one() {
     // The builder is behind the log.
     let f = Fixture::new(false);
     f.seal_open();

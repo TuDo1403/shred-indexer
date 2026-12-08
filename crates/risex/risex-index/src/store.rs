@@ -427,8 +427,9 @@ impl Index {
         Ok(())
     }
 
-    /// Drops `inex`, the history tables and their coverage in one write; the builder does this when an anchor
-    /// has made what they hold stale, and builds them again.
+    /// Drops `inex`, the history tables and their coverage in one write; the builder does this when what they
+    /// cover is no longer inside the state ranges (a new anchor, a stop, a hole in the log or a segment of another
+    /// contracts label inside it), and builds them again.
     pub fn drop_inex(&self) -> Result<(), IndexError> {
         let mut wb = WriteBatch::default();
         for name in INEXACT_TABLES {

@@ -127,8 +127,8 @@ rewritten: it finds the same snapshot and registers it. Otherwise fill it with `
 `risex-audit history anchor`, `<S>` being the `block` of that start's `starting state chosen` line. An
 import at the log's last block cuts the old config's range at the block before it, so when the builder has indexed up to that block,
 `inex` and the history tables no longer lie inside the ranges and it drops and rebuilds them (`what the inexact index
-covers is no longer inside the state ranges (an anchor, a stop or a hole in the log changed them); it is built again`): the
-inexact pass again, section 17 gives its cost.
+covers is no longer inside the state ranges (an anchor, a stop, a hole in the log or a segment of another contracts
+label changed them); it is built again`): the inexact pass again, section 17 gives its cost.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
@@ -672,7 +672,7 @@ new snapshot with `risex-audit history anchor`, run `risex-audit history snapsho
 `api` stopped, remove `log/index` and start the builder again: it indexes the log from the start and replays the range's `inex` and
 history tables from the new anchor. That last step is needed and has no narrower form in the code: an anchor at the same block moves
 no range, so the builder keeps what it built from the old anchor (it drops `inex` and the history tables only when what they cover is no longer
-inside the state ranges, which an anchor, a stop or a hole in the log inside it causes (section 19), or when the builder version
+inside the state ranges, which an anchor, a stop, a hole in the log or a segment of another contracts label inside it causes (section 19), or when the builder version
 changes), and those tables answer points with the old revision's values; the range is
 listed again as soon as the anchor is kept (an `api` left running lists it at its next refresh, 2 s by default (`--refresh-secs`),
 and answers points in it from the old revision's tables until the rebuild).

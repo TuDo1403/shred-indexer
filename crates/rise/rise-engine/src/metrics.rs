@@ -412,9 +412,9 @@ fn service(m: &mut Out, snapshot: &Snapshot) {
         );
         m.counter(
             "shred_indexer_history_internal_errors_total",
-            "Reads of the account history service that failed internally: its own failure, not the caller's (a sealed \
-             segment that does not read, an index that cannot be read, a read that panicked). The count of \
-             errors.internal in /v1/status; an answer of 500 is also logged at warn.",
+            "Reads of the account history service that failed internally: its own failure, not the caller's (the \
+             causes are in docs/operations.md, section 16). The count of errors.internal in /v1/status; an answer of \
+             500 is also logged at warn.",
             s.history_internal_errors,
         );
     }

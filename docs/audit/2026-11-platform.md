@@ -38,5 +38,5 @@ Reproduce: `docs/audit/2026-11-state-changes.md` section 7; `fixtures/replay/REA
   script checks the load before every round and its own four processes leave it above 3; and the machine idled at load about 3.3. `--force` was not used.
   The one head-only round it produced is invalid and not a comparison.
 - **`typos` fails at c922fed**, fixed in task 17c. Causes: a misspelt test name in `risex-dapp/tests/dapp.rs`, and hits in tracked
-  `docs/superpowers/handoff/` files (commit hashes read as words, and two hyphenated or plural words).
+  convergence handoff files (commit hashes read as words, and two hyphenated or plural words).
 - The 3b transaction count is 2,673,221 against the ledger's 2,673,107 on the old log; this is the new backfill.

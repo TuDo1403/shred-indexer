@@ -1,6 +1,6 @@
 # The follow loop split into a pending and a sealed side (plan 23)
 
-Results of `docs/superpowers/plans/2026-11-16-risex-indexer-23-hot-loop-split.md`. Nothing is pushed or merged. Chain: RISE
+Results of `docs/superpowers/plans/2026-11-16-risex-indexer-23-hot-loop-split.md` at `81f3780c`. Nothing is pushed or merged. Chain: RISE
 mainnet (4153).
 
 ## 1. Baseline

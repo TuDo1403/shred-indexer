@@ -1,6 +1,6 @@
 # <tx hash> <event that made it interesting> <block> <where it was found>
 # Recent transactions for events absent from the recorded range. Regenerate from the subgraph (indexed_event) and
-# archive eth_getLogs; see docs/superpowers/plans/2026-11-10-risex-indexer-02-event-audit.md, Task 4.
+# archive eth_getLogs; see docs/superpowers/plans/2026-11-10-risex-indexer-02-event-audit.md at 81f3780c, Task 4.
 0x309f523f0ae81a9690adcd4961d2339c48fb2860a890f68000339589507403ad AccountRegistered 26718693 subgraph
 0xf20e4454cbc431c2deaf347c2e2d23a6df2adeed7aa8212009bbd201bca08889 AccountRegistered 26719086 subgraph
 0x38245b8bbb0ba2bf18a69223f8ce8fffe332fb24c489e5143b1a523d03c30836 AccountRegistered 26719136 subgraph

@@ -1,6 +1,6 @@
 # Exact from the shred's storage changes: proof and numbers
 
-Date: 2026-11-17. Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-27-exact-from-storage.md`.
+Date: 2026-11-17. Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-27-exact-from-storage.md` at `81f3780c`.
 Tool: `risex-audit shreds record` and `shreds check` (this branch).
 
 ## Task 1: are a shred's storage words complete and equal to the state?

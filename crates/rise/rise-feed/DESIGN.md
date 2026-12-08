@@ -4,7 +4,7 @@
 (a `rise_plugin::Tap`), which writes each once into a ring in a shared file; a `Mirror` in any process reads them back
 and hands them to the plugin's own `Worker`, the code the in-process host runs. It knows no plugin: the bytes of a
 record are the plugin's `Codec` (for risk, `crates/plugins/risex-risk/src/codec.rs`).
-Decisions: `docs/superpowers/specs/2026-11-18-consumer-feed-design.md` §11; cost: `docs/audit/2026-11-feed-ring.md`.
+Decisions: `docs/superpowers/specs/2026-11-18-consumer-feed-design.md` at `81f3780c` §11; cost: `docs/audit/2026-11-feed-ring.md`.
 
 ## Boundaries
 

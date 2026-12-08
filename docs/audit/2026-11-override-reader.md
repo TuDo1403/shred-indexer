@@ -1,6 +1,6 @@
 # The import through an `eth_call` override
 
-Plan 38 (`docs/superpowers/plans/2026-11-23-risex-indexer-38-override-reader.md`). RISE mainnet, chain id 4153,
+Plan 38 (`docs/superpowers/plans/2026-11-23-risex-indexer-38-override-reader.md` at `81f3780c`). RISE mainnet, chain id 4153,
 2026-11-23, release build of this branch, one macOS host. Endpoints: the archive node
 `https://archive.rpc.risechain.com` unless a row says the public one, `https://rpc.risechain.com`. Nothing was
 written to `data/mainnet`.

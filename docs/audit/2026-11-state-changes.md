@@ -1,6 +1,6 @@
 # Stored state changes: an account's state at a point is read, not replayed
 
-Date: 2026-11-25. Plan 40 (`docs/superpowers/plans/2026-11-24-risex-indexer-40-state-changes.md`).
+Date: 2026-11-25. Plan 40 (`docs/superpowers/plans/2026-11-24-risex-indexer-40-state-changes.md` at `81f3780c`).
 Release build, Apple silicon. Measured on a copy of the mainnet log of 2026-11-14 (`data/state-work`): blocks 26,996,811 to
 27,065,797 (68,987 blocks; 69 sealed segments to 27,065,179, 920.6 MB, 13.3 MB per 1,000 blocks; an open segment of 618 blocks). The
 segments are hard links, the open segment is a copy; `data/mainnet` was never written. Three anchors (27,032,810, 27,052,810,

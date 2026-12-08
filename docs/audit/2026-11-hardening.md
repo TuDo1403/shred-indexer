@@ -1,6 +1,6 @@
 # Hardening for unattended operation: measurements and soak run
 
-Plan 9 (`docs/superpowers/plans/2026-11-12-risex-indexer-09-hardening.md`). RISE mainnet, chain id 4153,
+Plan 9 (`docs/superpowers/plans/2026-11-12-risex-indexer-09-hardening.md` at `81f3780c`). RISE mainnet, chain id 4153,
 contracts v0.1.30. All runs on 2026-11-12.
 
 ## 1. Size of the mainnet state

@@ -1,6 +1,6 @@
 # Cleanup, CI and benchmarks (plan 19)
 
-Results of `docs/superpowers/plans/2026-11-15-risex-indexer-19-refactor.md`. Branch `tudo/refactor-54f3e8`, from `main` at `133a611`
+Results of `docs/superpowers/plans/2026-11-15-risex-indexer-19-refactor.md` at `81f3780c`. Branch `tudo/refactor-54f3e8`, from `main` at `133a611`
 (code of `2190085`). Nothing is pushed or merged.
 
 ## 1. Baselines (before any structural change)

@@ -1,6 +1,6 @@
 # Correctness fixes (convergence phase 1)
 
-Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-29-correctness.md`; spec: `docs/superpowers/specs/2026-11-17-convergence-design.md`
+Plan: `docs/superpowers/plans/2026-11-17-risex-indexer-29-correctness.md` at `81f3780c`; spec: `docs/superpowers/specs/2026-11-17-convergence-design.md` at `81f3780c`
 sections 3, 4 and 9. Each defect was a claim read from the code, so each task began with the test that shows it. Written 2026-11-18.
 Machine: one Mac, shared with other sessions; the load before and after each timing is stated where one was taken.
 

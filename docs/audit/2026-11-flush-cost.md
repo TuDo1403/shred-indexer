@@ -1,6 +1,6 @@
 # The monitor's flush cost (plan 25)
 
-Results of `docs/superpowers/plans/2026-11-17-risex-indexer-25-flush-cost.md`. Branch `tudo/flush-cost-77bfda`, from `main` at
+Results of `docs/superpowers/plans/2026-11-17-risex-indexer-25-flush-cost.md` at `81f3780c`. Branch `tudo/flush-cost-77bfda`, from `main` at
 `defc17b` (merged as `4ee71a8`). Nothing is pushed or merged. Chain: RISE mainnet, contracts v0.1.30. Offline figures are from a
 clone-on-write copy of `data/mainnet`, range 2 (state 27,052,810, blocks 27,052,811 to 27,065,178: 12,368 blocks, 2,673,107
 transactions), one direct shard, harness `bin/risex-indexer/tests/monitor_log.rs` (release, no per-block full pass, `RISEX_MONITOR_BATCH`

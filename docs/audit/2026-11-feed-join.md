@@ -1,6 +1,6 @@
 # The consumer feed, second slice: joining late
 
-Plan 36 (`docs/superpowers/plans/2026-11-20-risex-indexer-36-feed-join.md`, spec section 12). A consumer can start at
+Plan 36 (`docs/superpowers/plans/2026-11-20-risex-indexer-36-feed-join.md` at `81f3780c`, spec section 12). A consumer can start at
 any time, and recover after being lapped, without restarting the indexer and without work per transaction or per
 commit on the pending thread.
 

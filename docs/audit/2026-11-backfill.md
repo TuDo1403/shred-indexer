@@ -1,7 +1,7 @@
 # Backfill of the event log and state for the v0.1.30 range
 
-Plan 17 (`docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md`), step 3 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153.
+Plan 17 (`docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md` at `81f3780c`), step 3 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153.
 
 What changed in the code: `config/versions.toml` and `risex-indexer/src/versions.rs` (which contracts version and
 tracked list apply from which block); `risex_log::write_segment` (a whole sealed segment, byte for byte what

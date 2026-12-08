@@ -1,7 +1,7 @@
 # The index store
 
-Plan 18 (`docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md`), step 4 of
-`docs/superpowers/specs/2026-11-13-history-design.md`. RISE mainnet, chain id 4153, contracts v0.1.30.
+Plan 18 (`docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md` at `81f3780c`), step 4 of
+`docs/superpowers/specs/2026-11-13-history-design.md` at `81f3780c`. RISE mainnet, chain id 4153, contracts v0.1.30.
 
 All figures are from one laptop (Apple M4 Max, 14 cores, macOS 27.2) with other applications running. The data is the
 event log of plan 17 as a work copy (`data/index-work`: the 69 sealed segments linked, anchors and snapshots copied): 68,369

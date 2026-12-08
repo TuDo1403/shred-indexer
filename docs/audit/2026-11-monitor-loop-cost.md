@@ -1,6 +1,6 @@
 # The monitor's cost on the follow loop (plan 22)
 
-Results of `docs/superpowers/plans/2026-11-15-risex-indexer-22-monitor-loop-cost.md`. Branch `tudo/loop-cost-a12872`, from `main`
+Results of `docs/superpowers/plans/2026-11-15-risex-indexer-22-monitor-loop-cost.md` at `81f3780c`. Branch `tudo/loop-cost-a12872`, from `main`
 at `40ab287` (plan 20 is in `main`). Nothing is pushed or merged. Chain: RISE mainnet (4153), contracts v0.1.30. All figures are
 from a clone-on-write copy of `data/mainnet`, range 2 (state 27,052,810, blocks 27,052,811 to 27,065,178: 12,368 blocks,
 2,673,107 transactions) unless said otherwise.

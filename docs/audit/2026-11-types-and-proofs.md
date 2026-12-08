@@ -1,7 +1,7 @@
 # Types and proofs: what is now checked by a machine, what it found, and what was not verified
 
-Convergence phase 5 (plan 33, `docs/superpowers/plans/2026-11-19-risex-indexer-33-types-and-proofs.md`; spec
-`docs/superpowers/specs/2026-11-17-convergence-design.md` section 4). Branch cut from `origin/main` plus the plan. Everything below was run
+Convergence phase 5 (plan 33, `docs/superpowers/plans/2026-11-19-risex-indexer-33-types-and-proofs.md` at `81f3780c`; spec
+`docs/superpowers/specs/2026-11-17-convergence-design.md` at `81f3780c` section 4). Branch cut from `origin/main` plus the plan. Everything below was run
 on this machine (macOS, no Valgrind): the instruction half of the gate runs only on Linux in CI and was **not run**.
 
 ## 1. Summary

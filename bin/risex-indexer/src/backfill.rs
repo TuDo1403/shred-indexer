@@ -178,7 +178,7 @@ fn list<'c>(
     config: &'c BackfillConfig,
     kept: &mut Option<Reader>,
 ) -> eyre::Result<Vec<(u64, u64, &'c Version)>> {
-    // A sealed segment with a damaged head, or a head that names another range, is left out of the listing, and its
+    // A sealed segment with a damaged header, or a header that names another range, is left out of the listing, and its
     // range is a gap here, which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
     // A head ruined in place after it was listed stays listed until a restart: a refresh reuses the heads it has.
     let (reader, damaged) = match kept {
@@ -188,7 +188,7 @@ fn list<'c>(
     for (_, path) in &damaged {
         warn!(
             path = %path.display(),
-            "a sealed segment has a damaged head, or a head that names another range, and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
+            "a sealed segment has a damaged header, or a header that names another range, and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
         );
     }
     let coverage = reader.coverage();

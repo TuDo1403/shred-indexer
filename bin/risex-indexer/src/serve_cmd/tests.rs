@@ -261,7 +261,7 @@ fn every_setting_maps_onto_the_flag_run_would_get() {
 /// The files `serve` runs on are the data directory's: its run paths come from the arguments it builds for `run`,
 /// and equal the layout it names for the service around the run.
 #[test]
-fn the_run_paths_are_the_data_directorys() {
+fn the_run_paths_are_the_data_directories() {
     let Command::Serve(serve) =
         Cli::try_parse_from(["x", "serve"].into_iter().chain(URLS[..2].iter().copied()))
             .unwrap()

@@ -85,14 +85,28 @@ state its shadow replay.
 30,494,340 imported through the v0.1.31 layout and through the v0.1.32 one are equal, 0 different.
 
 **Live.** `shred-indexer run --import --monitor --feed` followed mainnet for ten minutes on the public WebSocket and the
-archive node, from the import at block 30,541,085 to 30,541,766: 681 blocks, 0 reducer errors, 0 undecodable logs, 0
-fields marked inexact, one stream gap and one rollback recovered from. Its last state against a `bootstrap` of that
-block: 0 different. The machine was building and testing at the same time, so its latencies say nothing.
+archive node, from the import at block 30,543,536 to 30,544,193: 657 blocks, 0 reducer errors, 0 undecodable logs, 0
+fields marked inexact. Its last state against a `bootstrap` of that block: 0 different. In a second run of 112 blocks
+`feed-watch` read the ring from the start, 10,011 commits, and exited 0. The machine was building and testing at the
+same time, so its latencies say nothing.
+
+**Speed.** `scripts/gate-local.sh`, instructions and bytes allocated against `main` (`adc66749`). The last two columns
+are a throwaway build without `Facts::halted_profit`, the field v0.1.32 added to `Totals`: it is what the feed's cases
+pay for, one more 256-bit sum in each leg and each total. It stays, because the free margin is wrong without it. The
+five cases are accepted (`Perf-Accepted`); every other case is within its bound.
+
+| Case | Instructions | Bytes | Instructions without it | Bytes without it |
+|---|---|---|---|---|
+| `feed_read` | +3.04 % | +0.40 % | -0.02 % | 0 % |
+| `feed_write` | +2.76 % | +0.10 % | +0.24 % | 0 % |
+| `monitor_replay` | +2.90 % | +0.10 % | +0.30 % | 0 % |
+| `flush_widest` | +2.93 % | +4.38 % | +0.16 % | 0 % |
+| `sweep` | +2.45 % | +6.57 % | +1.04 % | -0.06 % |
 
 ## 4. Not run
 
 - An ADL, a takeover, a vault's OTC match and a trading halt under v0.1.32: none has happened on mainnet. Unit tests
   only, with values worked out from the Solidity (`crates/risex/risex-state/tests/reduce_isolated.rs`, `margin.rs`).
 - `SetTrustedMaker(user, false)`, which clears the scale without an event of its own: unit tests only.
-- Speed on a quiet machine. The change adds one comparison to a fill of an Isolated position and one lookup to a margin.
+- Latency on a quiet machine: only the instruction counts above.
 - `cargo machete` and `cargo deny`: not installed here; CI runs them.

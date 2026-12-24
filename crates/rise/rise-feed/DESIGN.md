@@ -12,7 +12,7 @@ Decisions: `docs/superpowers/specs/2026-11-18-consumer-feed-design.md` at `81f37
 - **Used by** `bin/risex-indexer` (the writer), `bin/risex-watch` (a mirror), `risex-gate`, `risex-risk`'s tests.
 - **`unsafe`** is in `src/map.rs` only: a mapping as `&[AtomicU64]`, and a read-only one's relaxed word load.
 
-Files: `frame.rs` (the header and markers, `encode` and `decode` over any `Codec`, `MAX_FRAME` 60,032), `ring.rs`
+Files: `frame.rs` (the header and markers, `encode` and `decode` over any `Codec`, `MAX_FRAME` 59,008), `ring.rs`
 (`Writer`, `Reader`, the block index, the lapped rule), `tap.rs` (the writer as the host's sink), `full.rs` (the
 full-set file the sealed side writes beside the ring), `mirror.rs` (`Mirror<W: Worker>`).
 

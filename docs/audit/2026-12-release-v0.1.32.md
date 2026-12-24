@@ -46,8 +46,8 @@ The same transaction (logs 487 to 490) made user ids 54 and 14,063 trusted maker
   of the balance health is judged by.
 - **State and versions.** `CONTRACTS_TAG` is `v0.1.32` and `STATE_REVISION` 7, so older snapshots are refused and a
   deployment imports again. `config/versions.toml` gains the entry; the two older entries name the v0.1.32 layout.
-- **The feed's record and market row changed layout**, so the ring is version 3, the full set version 2 and
-  `MAX_FRAME` 60,032: a reader built before is refused, and must be rebuilt.
+- **The feed's record and market row changed layout**, so the ring is version 3 and the full set
+  version 2: a reader built before is refused, and must be rebuilt.
 - **Tools.** `risex-audit replay` takes `--versions` (default `config/versions.toml`), to know which rule its start
   block had. The index builder's version is 5: the new events name accounts, so indexes are built again.
 - **Sources at `deb89fe34`.** Of the 101 `@sol` citations, 44 moved and 18 changed or went; the changed ones were read

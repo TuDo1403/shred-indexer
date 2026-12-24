@@ -12,6 +12,7 @@ const fn record(user: u32) -> RiskRecord {
         address: Address::repeat_byte(user as u8),
         active: true,
         stored: None,
+        margin_scale: 0,
         legs: Vec::new(),
     }
 }

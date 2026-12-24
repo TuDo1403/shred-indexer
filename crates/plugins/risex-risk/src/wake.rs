@@ -11,7 +11,8 @@
 //! through the maintenance margin `ceil(skew * P / factor)` (for an Isolated one, `ceil(size * P / factor)`).
 //! Each term is exact up to one unit of rounding at either mark, so for a move `d` of the mark, the two
 //! terms together change by at most `d * sens / 1e18 + 2`, where `sens = |size| + ceil(skew * 1e18 /
-//! factor)`. Nothing else in health reads a mark. The distance between the mark at the check and the mark
+//! factor)`. A trusted maker's margin scale only narrows it: the contracts take none above the full margin, and
+//! rounding a share of two whole numbers up moves them no further apart. Nothing else in health reads a mark. The distance between the mark at the check and the mark
 //! now is at most the running total's growth, so a unit is still healthy while, over its `legs` exposed
 //! markets, the growth in market `m` stays under `(slack - 2 * legs) * 1e18 / (legs * sens_m)`: the terms
 //! then add up to less than the slack.
@@ -221,6 +222,7 @@ mod tests {
             address: Default::default(),
             active: true,
             stored: None,
+            margin_scale: 0,
             legs: vec![leg(1), leg(2)],
         };
         let unit = |verdict| UnitVerdict {

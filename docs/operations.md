@@ -497,7 +497,7 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
   `shred_indexer_feed_full_block` far behind the sealed block, or `shred_indexer_feed_full_failures_total` rising (the
   `FeedFullSetFailures` alert). The cure is a bigger `--feed-size`, or time, not a restart.
   A reader restarted after the indexer started a new run (`OtherRun`) attaches to the new run's first frames.
-  The ring's format version is 3 and the full set's 2 (contracts v0.1.32 added a margin scale to an account's leg and
+  The ring's format version is 3 and the full set's 2 (contracts v0.1.32 added a margin scale to an account's record and
   a trading halt to a market's row); a reader of another version gets `Unsupported`, so a reader outside this
   repository is rebuilt with the indexer. A ring of an older version is replaced when the indexer starts.
 - **Do not** truncate or shrink the ring file under a running process (a bus error), run two writers on one path,

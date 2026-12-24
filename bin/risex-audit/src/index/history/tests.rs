@@ -346,6 +346,7 @@ fn a_changed_stored_value_is_found() {
             let head = AccountHead {
                 address: Some(Address::ZERO),
                 stored: Some(I256::try_from(7).unwrap()),
+                margin_scale: 0,
                 markets: Vec::new(),
             };
             batch.head(user, pos, &head).unwrap();

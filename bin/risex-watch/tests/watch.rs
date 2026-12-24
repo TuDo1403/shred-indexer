@@ -45,6 +45,7 @@ fn account(user: u32, mode: MarginMode, collateral: i128) -> RiskRecord {
         address: Address::repeat_byte(user as u8),
         active: true,
         stored: Some(iwad(if isolated { 0 } else { collateral })),
+        margin_scale: 0,
         legs: vec![Leg {
             market: 1,
             margin_mode: mode,
@@ -66,7 +67,6 @@ fn account(user: u32, mode: MarginMode, collateral: i128) -> RiskRecord {
                 sell: U256::ZERO,
                 order_notional: U256::ZERO,
                 gaps: Gaps::default(),
-                margin_scale: 0,
             }),
         }],
     }

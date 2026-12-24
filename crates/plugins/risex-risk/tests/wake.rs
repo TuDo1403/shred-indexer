@@ -48,7 +48,6 @@ fn leg(market: u16, size: i128, entry: i128, mode: MarginMode, orders: (i128, i1
             sell: u(orders.1),
             order_notional: U256::ZERO,
             gaps: Gaps::default(),
-            margin_scale: 0,
         }),
     }
 }
@@ -59,6 +58,7 @@ fn record(user: u32, stored: i128, legs: Vec<Leg>) -> RiskRecord {
         address: Address::ZERO,
         active: true,
         stored: Some(I256::try_from(stored).unwrap()),
+        margin_scale: 0,
         legs,
     }
 }
@@ -121,7 +121,7 @@ impl Pair {
             let legs: Vec<_> = record
                 .legs
                 .iter()
-                .map(|leg| leg_unit(leg, &self.table))
+                .map(|leg| leg_unit(leg, record.margin_scale, &self.table))
                 .collect();
             let mut split = Vec::new();
             verdicts_from(record, &self.table, &legs, &mut split);
@@ -391,8 +391,13 @@ fn property_case(seed: u64, steps: usize) {
             legs.push(leg(market, size, entry, mode, orders));
         }
         legs.sort_by_key(|leg| leg.market);
+        // Half of the accounts are trusted makers, at any scale the contracts take.
+        let margin_scale = rng.below(2) as u32 * (1 + rng.below(1_000_000) as u32);
         // Collateral that puts the account near the line, wherever it started.
-        let base = record(user, 0, legs.clone());
+        let base = RiskRecord {
+            margin_scale,
+            ..record(user, 0, legs.clone())
+        };
         let mut out = Vec::new();
         verdicts(&base, &pair.table, &mut out);
         let cross = out.iter().find(|unit| unit.market.is_none());
@@ -400,7 +405,10 @@ fn property_case(seed: u64, steps: usize) {
             .and_then(|unit| Some(I256::try_from(unit.margin?).ok()? - unit.balance?))
             .and_then(|gap| i128::try_from(gap).ok())
             .map_or(0, |gap| gap + rng.between(-W, 40 * W));
-        record(user, stored, legs)
+        RiskRecord {
+            margin_scale,
+            ..record(user, stored, legs)
+        }
     };
     for user in 0..accounts {
         let r = make(&mut rng, user, &pair, &marks);
@@ -565,6 +573,21 @@ fn a_record_that_changed_one_leg_recomputes_one_leg() {
         h.commit();
     });
     assert_eq!(computed, 0);
+}
+
+/// Every leg's margin is taken at the account's scale, so none is kept over a change of it.
+#[test]
+fn a_changed_margin_scale_recomputes_every_leg() {
+    let mut held = Held::new();
+    let computed = held.computed_by(|h| {
+        h.record.margin_scale = 500_000;
+        h.shard.apply(
+            Frame::Record(RiskItem::Record(h.record.clone())),
+            &mut h.sink,
+        );
+        h.commit();
+    });
+    assert_eq!(computed, 3);
 }
 
 #[test]

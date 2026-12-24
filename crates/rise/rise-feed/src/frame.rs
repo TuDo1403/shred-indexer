@@ -27,7 +27,7 @@ use rise_plugin::{At, Codec};
 
 /// The most bytes a frame takes: every codec's `MAX_BYTES` and the header fit in it. The ring's rule is
 /// written in this number.
-pub const MAX_FRAME: usize = 60_032;
+pub const MAX_FRAME: usize = 59_008;
 
 const HEADER: usize = 8;
 

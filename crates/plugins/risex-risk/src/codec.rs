@@ -9,8 +9,8 @@
 //!
 //! | kind | payload |
 //! |---|---|
-//! | 1 record | user `u32`, address `[u8; 20]`, active `u8`, stored (option of `I256`, 33), leg count `u16`, legs |
-//! | leg (234) | market `u16`, margin mode `u8`, input tag `u8`, then 230: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`), margin scale `u32` |
+//! | 1 record | user `u32`, address `[u8; 20]`, active `u8`, stored (option of `I256`, 33), margin scale `u32`, leg count `u16`, legs |
+//! | leg (230) | market `u16`, margin mode `u8`, input tag `u8`, then 226: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`) |
 //! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8`, trading halted `u8` |
 
 use crate::{Leg, RiskRecord};
@@ -29,8 +29,8 @@ use crate::extract::RiskItem;
 /// feed says it lost something instead.
 pub const MAX_LEGS: usize = 256;
 
-const RECORD_HEAD: usize = 60;
-const LEG: usize = 234;
+const RECORD_HEAD: usize = 64;
+const LEG: usize = 230;
 const LEG_INPUT: usize = LEG - 4;
 
 const RECORD: u8 = 1;
@@ -143,6 +143,7 @@ impl Put<'_> {
             }
             None => self.zeros(33),
         }
+        self.bytes(&record.margin_scale.to_le_bytes());
         self.bytes(&(record.legs.len() as u16).to_le_bytes());
         for leg in &record.legs {
             self.leg(leg);
@@ -170,7 +171,6 @@ impl Put<'_> {
                 buf.put(&input.order_notional.to_le_bytes::<32>());
                 buf.put(&input.gaps.bid.to_le_bytes());
                 buf.put(&input.gaps.ask.to_le_bytes());
-                buf.put(&input.margin_scale.to_le_bytes());
             }
             Err(unknown) => buf.put(&[unknown_tag(*unknown)]),
         }
@@ -274,6 +274,7 @@ impl Get<'_> {
             self.zeros(32)?;
             None
         };
+        let margin_scale = u32::from_le_bytes(self.array()?);
         let count = usize::from(u16::from_le_bytes(self.array()?));
         if count > MAX_LEGS {
             return Err(Bad);
@@ -287,6 +288,7 @@ impl Get<'_> {
             address,
             active,
             stored,
+            margin_scale,
             legs,
         })
     }
@@ -334,7 +336,6 @@ impl Get<'_> {
                 bid: u128::from_le_bytes(self.array()?),
                 ask: u128::from_le_bytes(self.array()?),
             },
-            margin_scale: u32::from_le_bytes(self.array()?),
         })
     }
 }

@@ -35,7 +35,7 @@ pub enum Unknown {
     Credit,
 }
 
-/// `risex_state::margin::MarketInput` without the three market-wide fields.
+/// `risex_state::margin::MarketInput` without the four market-wide fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegInput {
     /// The projected position, leverage already the effective one.
@@ -50,6 +50,8 @@ pub struct LegInput {
     pub order_notional: U256,
     /// The stored resting gaps.
     pub gaps: Gaps,
+    /// The account's margin scale (`State::maker_scale`), the same in each of its legs; 0 = the full margin.
+    pub margin_scale: u32,
 }
 
 /// One active market of an account.
@@ -331,10 +333,10 @@ fn assemble(user: u32, legs: Vec<MarketLeg>, stored: Option<I256>) -> AccountVie
 
 /// The account's stored collateral: the sum of its WAD balances over the tokens, at par.
 ///
-/// @sol src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 `_storedTotalTokenBalanceInUSDCByUserId`
-/// Diverges: sums every token with a balance where the contract walks its supported tokens, which the
-/// reducer does not track (`SupportedTokenUpdated`). The two differ only for a balance left in a token
-/// whose support was removed.
+/// @sol src/protocols/collateral/extensions/CollateralPerps.sol:89 getStoredTotalTokenBalanceInUSDCByUserId
+/// Diverges: sums every token with a balance where the contract reads USDC's alone (before v0.1.32 it walked its
+/// supported tokens). The two differ only for a balance in another token, and no other was ever collateral on
+/// mainnet.
 pub fn stored(state: &State, user: u32) -> Option<I256> {
     state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
         sum.checked_add(state.balance(token, user))
@@ -382,6 +384,7 @@ pub fn gather<'s>(
         book.step_price(),
         market.max_leverage,
         gaps,
+        state.isolated_release(),
     )
     .map_err(math)?;
     if projected.credit_unknown {
@@ -406,6 +409,7 @@ pub fn gather<'s>(
         sell: leg.sell,
         order_notional: leg.order_notional,
         gaps,
+        margin_scale: state.maker_scale(user),
     })
 }
 
@@ -426,6 +430,7 @@ fn fill<'s>(
         accumulated_funding: market.funding.accumulated,
         maintenance_margin_factor: market.maintenance_margin_factor,
         has_book: true,
+        trading_halted: state.oracle().trading_halted(leg.market),
     };
     finish_leg(leg, &input, Some(&row))
 }
@@ -446,6 +451,8 @@ pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput
         mark: row.mark.ok_or(Unknown::NoMark)?,
         accumulated_funding: row.accumulated_funding,
         maintenance_margin_factor: row.maintenance_margin_factor,
+        margin_scale: input.margin_scale,
+        trading_halted: row.trading_halted,
     })
 }
 

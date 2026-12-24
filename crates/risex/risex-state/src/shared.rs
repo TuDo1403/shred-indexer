@@ -13,32 +13,39 @@ use crate::{
     reduce::{Applied, ReduceError},
     state::Contracts,
     touched::{Collected, Report},
+    wire::ordered_map,
 };
 use alloy::primitives::{Address, B256, I256, U256};
 use risex_abi::RisexEvents;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// The fields every protocol's part reaches (see the module header).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) struct Shared {
     pub(crate) contracts: Contracts,
     /// Timestamp of the block being reduced, seconds: the one input of the mark no event carries.
     pub(crate) now: u64,
     /// The mirrored oracle inputs of the mark.
     pub(crate) oracle: Oracle,
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) user_ids: HashMap<Address, u32>,
     /// The registry's other direction, to reject a second address for one id.
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) accounts: HashMap<u32, Address>,
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) balances: HashMap<(Address, u32), I256>,
     /// Every token a balance was ever written in: what an account's collateral is summed over, without
     /// a pass over all balances. Ordered, so that its encoding is the same on every run.
     pub(crate) balance_tokens: BTreeSet<Address>,
     /// The collateral tokens followed: each one's decimals, and the manager's balance of it.
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) tokens: HashMap<Address, Token>,
     /// The manager's withdrawal limits and the policy they are derived from.
     pub(crate) limits: Limits,
     /// What the transactions applied since the last [`crate::state::State::take_touched`] touched, while a
     /// caller asked for it. Not state: not encoded, not compared, not cloned.
+    #[serde(skip)]
     pub(crate) touch: Report<Collected>,
 }
 
@@ -226,6 +233,13 @@ impl Shared {
         self.market_oracle_event(e.marketId).premium_ema =
             i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
         Ok(Applied::Changed)
+    }
+
+    /// Contracts v0.1.32: the impact check tripped or cleared. The mark is served as before; what a halted market
+    /// changes is in [`crate::margin::market_facts`].
+    pub(crate) fn trading_halt_updated(&mut self, e: &RisexEvents::TradingHaltUpdated) -> Applied {
+        self.market_oracle_event(e.marketId).trading_halted = e.halted;
+        Applied::Changed
     }
 
     /// A new feed: its policy is all zero, so that is known from here on. Its Stork observation is

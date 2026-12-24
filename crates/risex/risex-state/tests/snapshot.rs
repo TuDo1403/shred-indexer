@@ -178,11 +178,11 @@ fn read_compatible_refuses_another_state_revision_naming_both() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("state-3") && message.contains("state-6"),
+        message.contains("state-3") && message.contains("state-7"),
         "{message}"
     );
     // Another contracts tag is as foreign as another revision.
-    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-6");
+    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-7");
     assert!(matches!(
         read_compatible(&path),
         Err(StoreError::Reducer { .. })
@@ -297,11 +297,11 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (path, header) = written(dir.path());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(risex_state::STATE_REVISION, 6);
-    assert!(header.reducer.ends_with("+state-6"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 7);
+    assert!(header.reducer.ends_with("+state-7"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0xa2d9bfa3a110f7e9b4b6622def4cbeeaf8182d0ae6141073b12769c164b0f9ff"
+        "0xc5ef92832d4e243e0341b1d64823f5e025e5c1c1487498d14626a300258e45d1"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"
@@ -588,6 +588,9 @@ fn pinned_fixture_has_distinct_fields() {
         "Gaps",
         "TakerFill",
         "TakenLevel",
+        "Shared",
+        "Perps",
+        "Release",
     ] {
         assert!(names.contains(expected), "the fixture holds no {expected}");
     }
@@ -637,6 +640,7 @@ fn crowded() -> State {
         };
         s.set_position(common::M, user, position);
         s.set_fee_tier(user, FeeTier::default());
+        s.set_maker_scale(user, 500_000);
         s.set_relayer_fee_tier(address(u64::from(n)), FeeTier::default());
         s.set_market_fee_tier(id, FeeTier::default());
         s.set_token_decimals(address(2_000 + u64::from(n)), 6);

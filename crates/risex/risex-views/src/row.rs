@@ -16,6 +16,8 @@ pub struct MarketRow {
     /// Whether the state mirrors the market's book. Without it the order sizes and pending fills of every
     /// account in the market are unknown.
     pub has_book: bool,
+    /// Whether the oracle halted trading in the market: a Cross profit there backs no new risk.
+    pub trading_halted: bool,
 }
 
 /// The row of `market`; `None` when the state has no such market.
@@ -27,6 +29,7 @@ pub fn market_row(state: &State, market: u16) -> Option<MarketRow> {
         accumulated_funding: config.funding.accumulated,
         maintenance_margin_factor: config.maintenance_margin_factor,
         has_book: state.book(market).is_some(),
+        trading_halted: state.oracle().trading_halted(market),
     })
 }
 

@@ -32,6 +32,7 @@ fn row(mark: i128) -> MarketRow {
         accumulated_funding: 0,
         maintenance_margin_factor: wad(20),
         has_book: true,
+        trading_halted: false,
     }
 }
 
@@ -65,6 +66,7 @@ fn account(user: u32, mode: MarginMode, collateral: i128) -> RiskRecord {
                 sell: U256::ZERO,
                 order_notional: U256::ZERO,
                 gaps: Gaps::default(),
+                margin_scale: 0,
             }),
         }],
     }

@@ -112,7 +112,7 @@ fn long() -> Position {
 #[test]
 fn projected_position_applies_each_chunk_as_a_fill() {
     let chunks = [projected(500, 7, 100, 1), projected(700, 9, -20, 2)];
-    let p = project(long(), &chunks, STEP, STEP_PRICE, 20, None).unwrap();
+    let p = project(long(), &chunks, STEP, STEP_PRICE, 20, None, false).unwrap();
 
     let mut expected = Position {
         leverage: 20,
@@ -129,7 +129,7 @@ fn projected_position_applies_each_chunk_as_a_fill() {
         .unwrap();
         let fees = tradingFee(quote, i32::from(c.fee_ppm)).unwrap();
         pnl += expected
-            .apply_fill(c.funding, size, quote, fees, Sell, 20)
+            .apply_fill(c.funding, size, quote, fees, Sell, 20, false)
             .unwrap()
             .pnl;
     }
@@ -143,14 +143,14 @@ fn projected_position_applies_each_chunk_as_a_fill() {
 
 #[test]
 fn projection_defaults_the_leverage() {
-    let p = project(long(), &[], STEP, STEP_PRICE, 20, None).unwrap();
+    let p = project(long(), &[], STEP, STEP_PRICE, 20, None, false).unwrap();
     assert_eq!(p.position.leverage, 20);
     let set = Position {
         leverage: 5,
         ..long()
     };
     assert_eq!(
-        project(set, &[], STEP, STEP_PRICE, 20, None)
+        project(set, &[], STEP, STEP_PRICE, 20, None, false)
             .unwrap()
             .position
             .leverage,
@@ -172,10 +172,11 @@ fn projection_without_gaps_flags_the_credit() {
         STEP_PRICE,
         20,
         None,
+        false,
     )
     .unwrap();
     assert!(p.credit_unknown);
-    let none = project(isolated, &[], STEP, STEP_PRICE, 20, None).unwrap();
+    let none = project(isolated, &[], STEP, STEP_PRICE, 20, None, false).unwrap();
     assert!(!none.credit_unknown);
 }
 
@@ -189,7 +190,7 @@ fn projection_adds_the_credit_per_chunk() {
     // A gap of 3 wei shows the rounding is per chunk: ceil(1.5) + ceil(2.1) = 5, not ceil(3.6) = 4.
     let gaps = Gaps { bid: 7, ask: 3 };
     let chunks = [projected(500, 7, 0, 1), projected(700, 9, 0, 2)];
-    let p = project(isolated, &chunks, STEP, STEP_PRICE, 20, Some(gaps)).unwrap();
+    let p = project(isolated, &chunks, STEP, STEP_PRICE, 20, Some(gaps), false).unwrap();
 
     let mut expected = Position {
         leverage: 20,
@@ -202,9 +203,9 @@ fn projection_adds_the_credit_per_chunk() {
         let quote = quoteMakerFill(Side::Sell, size, price).unwrap();
         let before = expected.size;
         expected
-            .apply_fill(c.funding, size, quote, i(0), Sell, 20)
+            .apply_fill(c.funding, size, quote, i(0), Sell, 20, false)
             .unwrap();
-        let credit: u128 = isolatedFillCredit(before, expected.size, size, gaps.ask)
+        let credit: u128 = isolatedFillCredit(before, expected.size, size, gaps.ask, i(0))
             .unwrap()
             .to();
         expected.isolated_balance += credit;
@@ -216,7 +217,7 @@ fn projection_adds_the_credit_per_chunk() {
 
 #[test]
 fn no_chunks_returns_the_stored_position() {
-    let p = project(long(), &[], STEP, STEP_PRICE, 20, None).unwrap();
+    let p = project(long(), &[], STEP, STEP_PRICE, 20, None, false).unwrap();
     let stored = Position {
         leverage: 20,
         ..long()

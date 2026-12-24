@@ -41,6 +41,8 @@ fn base() -> MarketInput {
         mark: u(100),
         accumulated_funding: 3 * E18,
         maintenance_margin_factor: u(75),
+        margin_scale: 0,
+        trading_halted: false,
     }
 }
 
@@ -65,8 +67,47 @@ fn cross_facts() {
             im: u(31),
             mm: u(4),
             position_mm: U256::from(POSITION_MM),
+            halted_profit: I256::ZERO,
         }
     );
+}
+
+/// A trusted maker's scale takes a share of the skew's margin; the reserve of its orders and the margin of the
+/// position alone stay whole, and so does everything Isolated.
+#[test]
+fn a_margin_scale_applies_to_the_cross_skew_alone() {
+    let mut m = base();
+    m.margin_scale = 500_000;
+    let (full, half) = (market_facts(&base()).unwrap(), market_facts(&m).unwrap());
+    // Skew 3 at 100: 30 of initial margin at leverage 10 and 4 of maintenance, and 1 of reserve.
+    assert_eq!((half.im, half.mm), (u(15 + 1), u(2)));
+    assert_eq!(half.position_mm, full.position_mm);
+    let mut iso = isolated_base();
+    iso.margin_scale = 500_000;
+    assert_eq!(market_facts(&iso), market_facts(&isolated_base()));
+    assert_eq!(isolated(&iso), isolated(&isolated_base()));
+}
+
+/// The profit of a market whose trading is halted backs no new risk; a loss there still counts, and the balance
+/// health is judged by does not change.
+#[test]
+fn a_halted_markets_profit_is_not_free() {
+    let mut m = base();
+    m.trading_halted = true;
+    let halted = market_facts(&m).unwrap();
+    assert_eq!(halted.halted_profit, i(50));
+    let (open, shut) = (
+        balances(i(100), &market_facts(&base()).unwrap()).unwrap(),
+        balances(i(100), &halted).unwrap(),
+    );
+    assert_eq!(shut.cross_balance, open.cross_balance);
+    assert_eq!((open.free_cross, shut.free_cross), (u(113), u(63)));
+    m.mark = u(50);
+    let losing = market_facts(&m).unwrap();
+    assert_eq!((losing.unsettled, losing.halted_profit), (i(-50), i(0)));
+    let mut iso = isolated_base();
+    iso.trading_halted = true;
+    assert_eq!(market_facts(&iso), market_facts(&isolated_base()));
 }
 
 #[test]

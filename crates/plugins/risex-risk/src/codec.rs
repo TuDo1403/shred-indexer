@@ -10,8 +10,8 @@
 //! | kind | payload |
 //! |---|---|
 //! | 1 record | user `u32`, address `[u8; 20]`, active `u8`, stored (option of `I256`, 33), leg count `u16`, legs |
-//! | leg (230) | market `u16`, margin mode `u8`, input tag `u8`, then 226: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`) |
-//! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8` |
+//! | leg (234) | market `u16`, margin mode `u8`, input tag `u8`, then 230: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`), margin scale `u32` |
+//! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8`, trading halted `u8` |
 
 use crate::{Leg, RiskRecord};
 use alloy::primitives::{Address, I256, U256};
@@ -30,7 +30,7 @@ use crate::extract::RiskItem;
 pub const MAX_LEGS: usize = 256;
 
 const RECORD_HEAD: usize = 60;
-const LEG: usize = 230;
+const LEG: usize = 234;
 const LEG_INPUT: usize = LEG - 4;
 
 const RECORD: u8 = 1;
@@ -129,6 +129,7 @@ impl Put<'_> {
         self.bytes(&row.accumulated_funding.to_le_bytes());
         self.u256(row.maintenance_margin_factor);
         self.flag(row.has_book);
+        self.flag(row.trading_halted);
     }
 
     fn record(&mut self, record: &RiskRecord) {
@@ -169,6 +170,7 @@ impl Put<'_> {
                 buf.put(&input.order_notional.to_le_bytes::<32>());
                 buf.put(&input.gaps.bid.to_le_bytes());
                 buf.put(&input.gaps.ask.to_le_bytes());
+                buf.put(&input.margin_scale.to_le_bytes());
             }
             Err(unknown) => buf.put(&[unknown_tag(*unknown)]),
         }
@@ -258,6 +260,7 @@ impl Get<'_> {
             accumulated_funding: i128::from_le_bytes(self.array()?),
             maintenance_margin_factor: self.u256()?,
             has_book: self.flag()?,
+            trading_halted: self.flag()?,
         })
     }
 
@@ -331,6 +334,7 @@ impl Get<'_> {
                 bid: u128::from_le_bytes(self.array()?),
                 ask: u128::from_le_bytes(self.array()?),
             },
+            margin_scale: u32::from_le_bytes(self.array()?),
         })
     }
 }

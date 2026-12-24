@@ -308,12 +308,12 @@ fn a_file_that_is_not_a_ring_of_this_version_is_refused() {
         Err(ReadError::Unsupported)
     ));
     patch(0, b"RISEFEED");
-    patch(8, &3u64.to_le_bytes());
+    patch(8, &2u64.to_le_bytes());
     assert!(matches!(
         Reader::open(&path, PLUGIN),
         Err(ReadError::Unsupported)
     ));
-    patch(8, &2u64.to_le_bytes());
+    patch(8, &3u64.to_le_bytes());
     patch(16, &(CAP + 8).to_le_bytes());
     assert!(
         matches!(Reader::open(&path, PLUGIN), Err(ReadError::Malformed)),

@@ -54,6 +54,27 @@ fn a_delisted_settlement_names_its_user_and_an_upgrade_no_one() {
     assert!(names(&e).is_empty());
 }
 
+/// Contracts v0.1.32: a trusted maker's flag and scale name the user whose margin they change; a market's trading
+/// halt names no account.
+#[test]
+fn a_makers_margin_scale_names_its_user_and_a_trading_halt_no_one() {
+    let e = risex(R::SetTrustedMaker(E::SetTrustedMaker {
+        userId: 54,
+        trusted: true,
+    }));
+    assert_eq!(names(&e), vec![Named::User(54)]);
+    let e = risex(R::SetMakerMarginScale(E::SetMakerMarginScale {
+        userId: 54,
+        scale: 500_000,
+    }));
+    assert_eq!(names(&e), vec![Named::User(54)]);
+    let e = risex(R::TradingHaltUpdated(E::TradingHaltUpdated {
+        marketId: 1,
+        halted: true,
+    }));
+    assert!(names(&e).is_empty());
+}
+
 #[test]
 fn an_order_id_names_its_owner() {
     // A wide id: bit 0 resting flag, bit 1 side, bits 2.. owner.

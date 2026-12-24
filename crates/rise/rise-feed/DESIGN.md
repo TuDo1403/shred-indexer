@@ -12,7 +12,7 @@ Decisions: `docs/superpowers/specs/2026-11-18-consumer-feed-design.md` at `81f37
 - **Used by** `bin/risex-indexer` (the writer), `bin/risex-watch` (a mirror), `risex-gate`, `risex-risk`'s tests.
 - **`unsafe`** is in `src/map.rs` only: a mapping as `&[AtomicU64]`, and a read-only one's relaxed word load.
 
-Files: `frame.rs` (the header and markers, `encode` and `decode` over any `Codec`, `MAX_FRAME` 59,008), `ring.rs`
+Files: `frame.rs` (the header and markers, `encode` and `decode` over any `Codec`, `MAX_FRAME` 60,032), `ring.rs`
 (`Writer`, `Reader`, the block index, the lapped rule), `tap.rs` (the writer as the host's sink), `full.rs` (the
 full-set file the sealed side writes beside the ring), `mirror.rs` (`Mirror<W: Worker>`).
 
@@ -21,11 +21,11 @@ full-set file the sealed side writes beside the ring), `mirror.rs` (`Mirror<W: W
 A frame is a header and a payload in whole 8-byte words, little-endian: `len_words: u32`, `kind: u8`, `plugin: u8`,
 two zero bytes. Kinds 3 to 7 are the markers (suspect, settled, reset, commit, lost); 0 is the ring's filler; any
 other is a record of the plugin's codec, which is given everything after the header, padding included. The **plugin
-id** is in every frame (risk's is 0, so its bytes, and the ring's `VERSION` 2, are what they were before frames had
-one): a reader opened for another id refuses a frame as `ReadError::Unsupported` and never parses it. Every codec's
-`MAX_BYTES` is const-asserted to fit `MAX_FRAME`. `decode` refuses a non-zero byte where the format says zero, so two
-byte strings never decode to one frame. One ring per plugin: `--feed F` is risk's. The ring has no frame for
-`Frame::Time` yet.
+id** is in every frame (risk's is 0): a reader opened for another id refuses a frame as `ReadError::Unsupported` and
+never parses it. A codec has no version of its own, so a change to a record's bytes raises the ring's `VERSION` (3) and
+the full set's (2): a reader built before the change is refused, not misled. Every codec's `MAX_BYTES` is
+const-asserted to fit `MAX_FRAME`. `decode` refuses a non-zero byte where the format says zero, so two byte strings
+never decode to one frame. One ring per plugin: `--feed F` is risk's. The ring has no frame for `Frame::Time` yet.
 
 The file is a header (magic `RISEFEED`, version, capacity, run id; `written` alone on a 64-byte line; the block index of
 1,024 entries: block, ring position, doubt in force) and `capacity` data words, a power of two. A reader refuses another

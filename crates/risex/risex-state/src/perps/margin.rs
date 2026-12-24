@@ -41,11 +41,15 @@ pub struct MarketInput {
     pub accumulated_funding: i128,
     /// The market's maintenance-margin divisor, WAD.
     pub maintenance_margin_factor: U256,
+    /// The account's margin scale ([`crate::state::State::maker_scale`]); 0 = the full margin.
+    pub margin_scale: u32,
+    /// Whether the oracle halted trading in the market.
+    pub trading_halted: bool,
 }
 
 /// The sums of the portfolio fold, the contract's `Totals`.
 ///
-/// @sol src/interfaces/exchanges/perps/engine/extensions/IPerpsAccount.sol:62-70 Totals
+/// @sol src/interfaces/exchanges/perps/engine/extensions/IPerpsAccount.sol:62-71 Totals
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Facts {
     /// Realized by the pending chunks, all markets.
@@ -56,12 +60,14 @@ pub struct Facts {
     pub unsettled: I256,
     /// Collateral earmarked by Isolated markets.
     pub usage: U256,
-    /// Initial margin, Cross markets: skew and reserve included.
+    /// Initial margin, Cross markets: skew, at the account's margin scale, and reserve included.
     pub im: U256,
-    /// Maintenance margin, Cross markets: skew included.
+    /// Maintenance margin, Cross markets: skew included, at the account's margin scale.
     pub mm: U256,
-    /// Maintenance margin of the positions alone, Cross markets.
+    /// Maintenance margin of the positions alone, Cross markets, never scaled.
     pub position_mm: U256,
+    /// The part of `unsettled` that is profit in markets whose trading is halted: it backs no new risk.
+    pub halted_profit: I256,
 }
 
 /// The position's leverage in WAD.
@@ -77,8 +83,8 @@ fn leverage_wad(position: &Position) -> U256 {
 /// The reserve is computed for every market: with no resting size it is zero, which is the contract's
 /// shortcut in `_orderReserve`.
 ///
-/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:142 addMarket
-/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:201 `_orderReserve`
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:168 addMarket
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:246 `_orderReserve`
 pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
     let reserve = executionLossReserve(m.gaps, m.buy, m.sell)?;
     let leverage = leverage_wad(&m.position);
@@ -96,6 +102,8 @@ pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
     }
     let skew = skewSize(m.position.size, m.buy, m.sell)?;
     let size = U256::from(m.position.size.unsigned_abs());
+    let (factor, scale) = (m.maintenance_margin_factor, m.margin_scale);
+    let unsettled = unsettledUsdc(&m.position, m.mark)?;
     Ok(Facts {
         pnl: m.pnl,
         funding: calculateFundingPayment(
@@ -103,11 +111,16 @@ pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
             m.position.last_funding,
             m.accumulated_funding,
         )?,
-        unsettled: unsettledUsdc(&m.position, m.mark)?,
+        unsettled,
         usage: U256::ZERO,
-        im: add(initialMargin(skew, m.mark, leverage)?, reserve)?,
-        mm: maintenanceMargin(skew, m.mark, m.maintenance_margin_factor)?,
-        position_mm: maintenanceMargin(size, m.mark, m.maintenance_margin_factor)?,
+        im: add(initialMargin(skew, m.mark, leverage, scale)?, reserve)?,
+        mm: maintenanceMargin(skew, m.mark, factor, scale)?,
+        position_mm: maintenanceMargin(size, m.mark, factor, 0)?,
+        halted_profit: if m.trading_halted {
+            unsettled.max(I256::ZERO)
+        } else {
+            I256::ZERO
+        },
     })
 }
 
@@ -118,7 +131,7 @@ pub struct Balances {
     pub collateral: I256,
     /// The Cross margin balance: `collateral + unsettled - usage`.
     pub cross_balance: I256,
-    /// `max(cross_balance - im, 0)`.
+    /// `max(cross_balance - halted_profit - im, 0)`.
     pub free_cross: U256,
 }
 
@@ -126,10 +139,13 @@ pub struct Balances {
 /// facts of all its active markets.
 pub fn balances(stored: I256, total: &Facts) -> Result<Balances, MathError> {
     let cross_balance = LibMarginTotals::crossBalance(total, stored)?;
+    let backing = cross_balance
+        .checked_sub(total.halted_profit)
+        .ok_or(MathError::Overflow)?;
     Ok(Balances {
         collateral: LibMarginTotals::collateral(total, stored)?,
         cross_balance,
-        free_cross: LibMarginTotals::freeBalance(total, cross_balance)?,
+        free_cross: LibMarginTotals::freeBalance(total, backing)?,
     })
 }
 
@@ -149,8 +165,8 @@ pub fn isolated(m: &MarketInput) -> Result<Isolated, MathError> {
     let size = U256::from(m.position.size.unsigned_abs());
     Ok(Isolated {
         balance: isolatedMarginBalance(&m.position, m.mark, m.accumulated_funding)?,
-        mm: maintenanceMargin(size, m.mark, m.maintenance_margin_factor)?,
-        im: initialMargin(size, m.mark, leverage_wad(&m.position))?,
+        mm: maintenanceMargin(size, m.mark, m.maintenance_margin_factor, 0)?,
+        im: initialMargin(size, m.mark, leverage_wad(&m.position), 0)?,
     })
 }
 

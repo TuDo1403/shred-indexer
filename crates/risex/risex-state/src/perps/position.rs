@@ -2,7 +2,7 @@
 
 use crate::{
     ids::Side,
-    math::{MathError, WAD},
+    math::{MathError, WAD, signed},
     sol::{
         FixedPointMathLib::{divWad, sMulWad},
         LibPerpsMarginMath::{calculateFundingPayment, initialMargin},
@@ -44,7 +44,8 @@ pub struct Position {
 /// What one fill did beyond the position itself.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FillOutcome {
-    /// Realized on a close or flip, zero otherwise. The caller adds it to the owner's collateral.
+    /// Realized on a close, a flip or a released partial reduce, zero otherwise. The caller adds it to the owner's
+    /// collateral.
     pub pnl: I256,
     /// `abs(old size)`: what the market's open interest loses. What it gains is `abs` of the new size, which
     /// the caller reads from the position it commits.
@@ -63,17 +64,30 @@ pub(crate) fn to_uint112(x: U256) -> Result<u128, MathError> {
 }
 
 impl Position {
+    /// Whether going from this position to `after` partly reduces an Isolated one: smaller, open, on the same side.
+    pub(crate) fn partly_reduced_isolated(&self, after: &Self) -> bool {
+        self.margin_mode == MarginMode::Isolated
+            && after.size != 0
+            && (self.size < 0) == (after.size < 0)
+            && after.size.unsigned_abs() < self.size.unsigned_abs()
+    }
+
     /// `LibPerpsPosition.applyFill` (R§2.0), in the same order of operations. `size` and `quote` are the fill's
     /// unsigned base and quote, `fees` what the owner pays (negative for a rebate), `funding` the market's
-    /// accumulated funding at the fill. On error the position is unchanged.
+    /// accumulated funding at the fill. `release` is the contract's `releaseIsolated`: whether a partial reduce of
+    /// an Isolated position settles the closed slice (contracts v0.1.32, a voluntary fill) or keeps its reserve
+    /// (every fill before, and a forced close since). On error the position is unchanged.
     ///
     /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:29 leverageWad
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101 applyFill
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 `_effectiveLeverage`
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 `_applyStorageTransition`
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 `_applyProjectedTransition`
-    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsMarket.sol:178 shiftOpenInterest
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:104 applyFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:158 applyProjectedFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:240 `_effectiveLeverage`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:263 `_applyStorageTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:313 `_applyProjectedTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:363 `_applySide`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:390 `_flip`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsMarket.sol:189 shiftOpenInterest
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_fill(
         &mut self,
         funding: i128,
@@ -82,6 +96,7 @@ impl Position {
         fees: I256,
         side: Side,
         max_leverage: u8,
+        release: bool,
     ) -> Result<FillOutcome, MathError> {
         let overflow = || MathError::Overflow;
         let old_size = I256::unchecked_from(self.size);
@@ -90,10 +105,10 @@ impl Position {
 
         // Steps 1 and 3: owed funding and fees come out of the quote; the trade's cash flow goes in.
         let owed_funding = calculateFundingPayment(self.size, self.last_funding, funding)?;
-        let carried = I256::unchecked_from(self.quote)
+        let quote_before = I256::unchecked_from(self.quote)
             .checked_sub(owed_funding)
-            .and_then(|q| q.checked_sub(fees))
             .ok_or_else(overflow)?;
+        let carried = quote_before.checked_sub(fees).ok_or_else(overflow)?;
         let (new_quote, new_size) = match side {
             Side::Buy => (
                 carried.checked_sub(fill_quote),
@@ -119,6 +134,7 @@ impl Position {
         let isolated = self.margin_mode == MarginMode::Isolated;
 
         // Step 5: exactly one branch, tested in the contract's order.
+        let (old_abs, new_abs) = (old_size.unsigned_abs(), new_size.unsigned_abs());
         let mut pnl = I256::ZERO;
         let mut isolated_balance = self.isolated_balance;
         if old_size.is_negative() != new_size.is_negative()
@@ -130,17 +146,23 @@ impl Position {
             let reopened = sMulWad(new_size, I256::try_from(price).map_err(|_| overflow())?)?;
             pnl = new_quote.checked_add(reopened).ok_or_else(overflow)?;
             if isolated {
-                isolated_balance =
-                    to_uint112(initialMargin(new_size.unsigned_abs(), price, leverage_wad)?)?;
+                isolated_balance = to_uint112(initialMargin(new_abs, price, leverage_wad, 0)?)?;
             }
         } else if new_size.is_zero() {
             pnl = new_quote;
             if isolated {
                 isolated_balance = 0;
             }
-        } else if isolated && old_size.unsigned_abs() < new_size.unsigned_abs() {
-            let added = to_uint112(initialMargin(size, divWad(quote, size)?, leverage_wad)?)?;
+        } else if isolated && old_abs < new_abs {
+            let added = to_uint112(initialMargin(size, divWad(quote, size)?, leverage_wad, 0)?)?;
             isolated_balance = to_uint112(U256::from(isolated_balance) + U256::from(added))?;
+        } else if isolated && release && new_abs < old_abs {
+            let reserve = U256::from(isolated_balance);
+            let (realized, released) =
+                isolated_slice(reserve, old_abs, new_abs, quote_before, new_quote)?;
+            pnl = realized;
+            // At most the reserve, so it cannot wrap.
+            isolated_balance = to_uint112(reserve - released)?;
         }
 
         // Step 6, computed in full before anything is written so an error leaves `self` untouched.
@@ -160,4 +182,38 @@ impl Position {
         };
         Ok(outcome)
     }
+}
+
+/// The closed slice of a voluntary Isolated partial reduce, settled like a full close of that slice: the profit it
+/// realizes and the reserve it releases. The kept part keeps `new_abs / old_abs` of the pre-fill quote and of the
+/// reserve, rounded in its favor. `(0, 0)` when the slice is worth less than zero: the Cross balance never pays an
+/// Isolated loss.
+///
+/// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:415 `_isolatedSlice`
+fn isolated_slice(
+    reserve: U256,
+    old_abs: U256,
+    new_abs: U256,
+    quote_before: I256,
+    new_quote: I256,
+) -> Result<(I256, U256), MathError> {
+    let overflow = || MathError::Overflow;
+    let old = signed(old_abs)?;
+    let product = quote_before
+        .checked_mul(signed(new_abs)?)
+        .ok_or_else(overflow)?;
+    // Truncated toward zero, which is up for a negative quote; a positive one is rounded up.
+    let mut kept = product / old;
+    if product.is_positive() && !(product % old).is_zero() {
+        kept += I256::ONE;
+    }
+    let pnl = new_quote.checked_sub(kept).ok_or_else(overflow)?;
+    // The reserve fits `uint112` and a size `int128`: the product cannot wrap.
+    let release = reserve * (old_abs - new_abs) / old_abs;
+    let worth = pnl.checked_add(signed(release)?).ok_or_else(overflow)?;
+    Ok(if worth.is_negative() {
+        (I256::ZERO, U256::ZERO)
+    } else {
+        (pnl, release)
+    })
 }

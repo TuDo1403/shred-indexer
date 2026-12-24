@@ -1,4 +1,4 @@
-//! Stored structs decoded from their raw storage words, as contracts v0.1.30 and v0.1.31 pack them.
+//! Stored structs decoded from their raw storage words, as contracts v0.1.30 to v0.1.32 pack them.
 //!
 //! One decoder per struct, shared by the audit's verifier (which reads a transaction's pre-state) and its margin
 //! replay, the bootstrap (which reads storage at a block) and `risex-dapp`'s exact settling (which reads the words of a

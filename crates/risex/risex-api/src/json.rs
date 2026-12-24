@@ -163,7 +163,7 @@ pub(crate) fn account_view_json(view: &AccountView) -> Value {
         json!({
             "pnl": f.pnl.to_string(), "funding": f.funding.to_string(), "unsettled": f.unsettled.to_string(),
             "usage": f.usage.to_string(), "im": f.im.to_string(), "mm": f.mm.to_string(),
-            "position_mm": f.position_mm.to_string(),
+            "position_mm": f.position_mm.to_string(), "halted_profit": f.halted_profit.to_string(),
         })
     };
     json!({

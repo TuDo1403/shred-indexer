@@ -15,10 +15,10 @@ use alloy::primitives::{Address, B256, I256, U256};
 use crate::{
     book::{Book, Level, Order, Segment},
     gaps::{GapBook, Gaps},
-    ids::{RestingOrderId, Side},
+    ids::{RestingOrderId, Side, WideOrderId},
     limits::{Bucket, Limits, Policy, Token},
     oracle::Oracle,
-    perps::{Perps, TakerFill},
+    perps::{Perps, Release, TakerFill},
     position::{MarginMode, Position},
     reduce::Inexact,
     shared::Shared,
@@ -97,6 +97,7 @@ pub fn sample() -> State {
     inputs.index_feed = Some(feed);
     inputs.mark_feed = Some(B256::repeat_byte(0xfd));
     inputs.delisted = true;
+    inputs.trading_halted = true;
 
     let mut gaps = GapBook::default();
     gaps.seed(market, user, Gaps { bid: 1, ask: 2 });
@@ -213,6 +214,15 @@ pub fn sample() -> State {
             sliced_closes: vec![(7, 15)],
             adjust_removed: vec![(8, 16)],
             opened_markets: vec![17],
+            isolated_release: true,
+            maker_scales: HashMap::from_iter([(18, 500_000)]),
+            releases: vec![Release {
+                market: 19,
+                user: 20,
+                order: Some(WideOrderId(43)),
+                pnl: I256::unchecked_from(-39),
+                margin: 40,
+            }],
         },
     }
 }

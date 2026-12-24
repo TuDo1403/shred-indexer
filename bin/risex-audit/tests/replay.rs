@@ -419,6 +419,7 @@ fn window(from: u64, to: u64, dir: &FsPath) -> ReplayArgs {
             layout: dir.join("missing-layout.json"),
             rpc: "http://127.0.0.1:1".parse().unwrap(),
         },
+        versions: dir.join("missing-versions.toml"),
         dir: dir.join("recorded"),
         from,
         to,
@@ -461,6 +462,7 @@ async fn a_block_missing_from_the_window_is_found_before_the_imports() {
             layout: LAYOUT_JSON.into(),
             rpc: "http://127.0.0.1:1".parse().unwrap(),
         },
+        versions: "../../config/versions.toml".into(),
         ..window(5, 6, dir.path())
     };
     let said = format!("{:#}", run(args).await.unwrap_err());

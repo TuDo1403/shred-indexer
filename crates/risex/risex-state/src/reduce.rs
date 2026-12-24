@@ -22,7 +22,8 @@ pub enum Inexact {
     /// A taker placement crossed the position through zero to the other side and was not applied: the
     /// position, its owner's collateral balance and the market's open interest are all stale (R§5.1). Also set,
     /// with the placement applied, for a liquidation that bought a short exactly to zero in slices: there the
-    /// fee totals are derived, not confirmed.
+    /// fee totals are derived, not confirmed. And, with the fill applied, for a partial reduce of an Isolated
+    /// position whose margin balance is unknown: what it realizes may depend on that balance.
     TakerFlip,
     /// An Isolated maker's resting-gap credit was not added to its margin balance, because the account's
     /// gaps are unknown (R§2.2 step 3, M§4.8).
@@ -257,6 +258,7 @@ impl State {
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
                 shared.perps_premium_ema_updated(e)
             }
+            Ev::TradingHaltUpdated(e) if *emitter == c.oracle => Ok(shared.trading_halt_updated(e)),
             Ev::FeedRegistered(e) if *emitter == c.oracle => Ok(shared.feed_registered(e)),
             Ev::OracleData(e) if *emitter == c.oracle => shared.oracle_data(e),
             Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => perps.on_take_level(shared, e),
@@ -367,8 +369,18 @@ impl State {
                 e.newConfig.quote,
                 e.newConfig.maintenanceMarginFactor.to(),
             ),
-            Ev::Liquidate(e) if *emitter == c.perps_manager => Ok(perps.liquidate(e)),
-            // Takeover, ADL and RiskResolution are markers after the events that carry the change;
+            Ev::Liquidate(e) if *emitter == c.perps_manager => perps.liquidate(shared, e),
+            Ev::ADL(e) if *emitter == c.perps_manager => perps.auto_deleverage(shared, e),
+            Ev::Upgraded(e) if *emitter == c.perps_manager => Ok(perps.upgraded(e)),
+            Ev::SetTrustedMaker(e) if *emitter == c.perps_manager => {
+                Ok(perps.set_trusted_maker(shared, e))
+            }
+            Ev::SetMakerMarginScale(e) if *emitter == c.perps_manager => {
+                perps.set_maker_scale(shared, e.userId, e.scale);
+                Ok(Applied::Changed)
+            }
+            // Takeover and RiskResolution are markers after the events that carry the change: a takeover closes
+            // the target's whole position, which realizes the same whether or not its steps release;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
             // here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
             // SetInterestRate, SetFundingDampener, SetFundingClamp.

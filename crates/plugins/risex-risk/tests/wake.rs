@@ -48,6 +48,7 @@ fn leg(market: u16, size: i128, entry: i128, mode: MarginMode, orders: (i128, i1
             sell: u(orders.1),
             order_notional: U256::ZERO,
             gaps: Gaps::default(),
+            margin_scale: 0,
         }),
     }
 }
@@ -69,6 +70,7 @@ fn row(market: u16, mark: Option<i128>, factor: i128) -> MarketRow {
         accumulated_funding: 0,
         maintenance_margin_factor: u(factor),
         has_book: true,
+        trading_halted: false,
     }
 }
 

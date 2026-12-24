@@ -437,7 +437,7 @@ next `serve` start imports again, `run` needs `--import`; the writer refuses `lo
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `shred_indexer_build_info`).
 
-**The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.31 (2b7ec7d84)`
+**The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.32 (deb89fe34)`
 at the last release): the script writes the one tag that points at the contracts' HEAD with its short hash, and
 refuses (asking for the label) when there are none or several, or when the path is not the top level of a git
 checkout; pass the label for a tree that is not one. It never writes a commit hash. An import (`run --import`, `serve`
@@ -452,8 +452,8 @@ newest entry's equals `CONTRACTS_TAG`. `risex-audit bootstrap` reads that file f
 
 **Re-label the older entries.** Regenerating the layout leaves every older entry whose `layout` still names the old
 tag refusing imports at its blocks, until someone has confirmed that the new layout reads that range and has
-changed the entry's `layout` to the new tag (the `v0.1.30` entry names `v0.1.31` because the one storage change
-between them was padding). The check, per entry: before regenerating, make a fresh import at a block of the range
+changed the entry's `layout` to the new tag (the `v0.1.30` and `v0.1.31` entries name `v0.1.32` because what
+changed since was padding or a new namespace). The check, per entry: before regenerating, make a fresh import at a block of the range
 with the old files (`risex-audit bootstrap --block <block> --out old.snap`); after regenerating and changing the
 entry's `layout`, import the same block again (`--out new.snap`); `risex-audit diff-snapshots old.snap new.snap
 --out diff.jsonl` must print `"different": {}`. If it does not, the new layout does not read that range: keep the
@@ -497,8 +497,9 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
   `shred_indexer_feed_full_block` far behind the sealed block, or `shred_indexer_feed_full_failures_total` rising (the
   `FeedFullSetFailures` alert). The cure is a bigger `--feed-size`, or time, not a restart.
   A reader restarted after the indexer started a new run (`OtherRun`) attaches to the new run's first frames.
-  The ring's format version is 2 (the header grew); a reader of version 1 gets `Unsupported`, and a version 1 ring
-  is replaced when the indexer starts.
+  The ring's format version is 3 and the full set's 2 (contracts v0.1.32 added a margin scale to an account's leg and
+  a trading halt to a market's row); a reader of another version gets `Unsupported`, so a reader outside this
+  repository is rebuilt with the indexer. A ring of an older version is replaced when the indexer starts.
 - **Do not** truncate or shrink the ring file under a running process (a bus error), run two writers on one path,
   or put it on a network file system. A ring of another size is retired (its readers get `OtherRun`) and replaced;
   a file that is not a ring makes the indexer refuse to start. The file is written whole at start: a volume too

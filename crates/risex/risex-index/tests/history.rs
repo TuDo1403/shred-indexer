@@ -49,6 +49,7 @@ const fn row(market: u16, funding: i128) -> MarketRow {
         accumulated_funding: funding,
         maintenance_margin_factor: U256::ZERO,
         has_book: true,
+        trading_halted: false,
     }
 }
 

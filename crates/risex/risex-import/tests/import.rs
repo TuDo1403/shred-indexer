@@ -603,6 +603,25 @@ fn import_reads_the_delisted_flag() {
     assert!(!live.market(1).unwrap().delisted);
 }
 
+/// v0.1.32: a halted market's `tradingHalted` bit. Its prices are read as before.
+#[test]
+fn import_reads_the_trading_halt() {
+    let f = Fixture::new();
+    let mut map = f.oracle();
+    let live = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 1).unwrap();
+    assert!(!live.trading_halted(1));
+    let path = [
+        Step::Member("markets"),
+        Step::Index(1),
+        Step::Member("price"),
+        Step::Member("tradingHalted"),
+    ];
+    f.set(&mut map, ORACLE, PERPS_ORACLE, &path, U256::from(1));
+    let halted = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 1).unwrap();
+    assert!(halted.trading_halted(1));
+    assert_eq!(halted.prices(1, 1000), live.prices(1, 1000));
+}
+
 #[test]
 fn negative_stork_value_imports_signed() {
     let f = Fixture::new();

@@ -26,7 +26,7 @@ impl Side {
 }
 
 /// A 56-bit wide order id: bit 0 resting flag, bit 1 side, bits 2..=33 owner.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct WideOrderId(pub u64);
 
 impl WideOrderId {

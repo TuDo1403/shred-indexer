@@ -7,7 +7,7 @@ use crate::{
     position::{MarginMode, Position, to_uint112},
     sol::LibPerpsMarginMath::{adverseGap, isolatedFillCredit},
 };
-use alloy::primitives::U256;
+use alloy::primitives::{I256, U256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,8 +86,8 @@ impl GapBook {
 /// size on that side before the order. A side without any restarts from zero, the order's own side is then
 /// raised to its adverse gap against the placement `mark`. Both sides are written.
 ///
-/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:575 `_stage`
-/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:609 `_liveGaps`
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:817 `_stage`
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:851 `_liveGaps`
 pub fn staged_gaps(
     stored: Gaps,
     has_buy: bool,
@@ -109,16 +109,17 @@ pub fn staged_gaps(
     Ok(staged)
 }
 
-/// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill. Nothing
-/// for a Cross position.
+/// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill; `pnl` is what
+/// that fill realized. Nothing for a Cross position.
 ///
-/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:230 `_creditMakerFill`
+/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:232 `_creditMakerFill`
 pub(crate) fn credit_maker_chunk(
     position: &mut Position,
     size_before: i128,
     claim_size: U256,
     maker_side: Side,
     gaps: Gaps,
+    pnl: I256,
 ) -> Result<(), MathError> {
     if position.margin_mode != MarginMode::Isolated {
         return Ok(());
@@ -128,6 +129,7 @@ pub(crate) fn credit_maker_chunk(
         position.size,
         claim_size,
         gaps.side(maker_side),
+        pnl,
     )?;
     position.isolated_balance = to_uint112(U256::from(position.isolated_balance) + credit)?;
     Ok(())

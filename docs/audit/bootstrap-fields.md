@@ -46,14 +46,15 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Active markets | `Portfolio.portfolioByUserId[user].crossMarkets` / `.isolatedMarkets` | raw |
 | Collateral balance | `shared.token.Token.balance[token][user]` in the collateral manager | raw |
 | Collateral manager's balance of a token | the token's own `balanceAndBlacklistStates[manager]` (Circle's USDC: mapping at slot 9, config `[token_balances]`), top bit cleared | `balanceOf(manager)` |
-| Whether the manager lists a token as collateral | `shared.token.Token.supportedTokens` in the collateral manager: a Solady address set (root `keccak256(slot ‖ 0x978aab92)`) | `isCollateralToken(token)` |
+| Whether the manager lists a token as collateral | `shared.token.Token.supportedTokens` in the collateral manager: a Solady address set (root `keccak256(slot ‖ 0x978aab92)`) | `isCollateralToken(token)`, until v0.1.31; since v0.1.32 nothing reads or writes the set and USDC alone is collateral |
 | Limit keeper's policy | `collateral.LimitKeeper.policy` in the keeper | `getPolicy()` |
 | Global withdrawal bucket | `collateral.Guard.globalBucket`: `capacity`, `refillPerBlock`, `enabled` in the collateral manager | `getGlobalRateLimitState()` (the bucket as it is now, not as configured) |
 | Market open interest | `PerpsMarket.marketById[market].openInterest` | raw |
 | Market config | `PerpsMarket.marketById[market]` | not sampled; see the audit's "not covered" |
 | Funding accumulator and rate | `CompactFundingRate.marketState[market]` | `getFundingPayments(uint16)` |
 | Funding premium window | same struct: `lastPremium`, `activeWeightedPremiumSum`, `totalSnapshots`, `lastSnapshotAt` | raw |
-| Mark-price inputs | `oracles.Perps.markets[market].price`, `.ema`; `oracles.Feed.feeds[·]`; Stork `plain+3[id]` | the risk bot's `replica/layout.rs` already reads these |
+| Trusted makers' margin scale (contracts v0.1.32) | `perps.market.TrustedMaker.makers[user].marginScale` in the perps manager, one word per user with the trusted flag; 0 is the full margin | `getMakerMarginScale(uint32)` |
+| Mark-price inputs | `oracles.Perps.markets[market].price` (its `delisted` and `tradingHalted` flags included), `.ema`; `oracles.Feed.feeds[·]`; Stork `plain+3[id]` | the risk bot's `replica/layout.rs` already reads these |
 | Fee tiers | `shared.fee.Fee{P}.feeTiers[user].maker` / `.taker`, plus default and market tiers in the same struct | raw |
 | Order metadata | `BOOK.orderById.metadataByOrderId[orderId]` | raw. Keep `claimedStepsPlusOne` and `flags` as stored: raw 0 means nothing claimed on an order older than the plus-one encoding, raw `2^32 - 1` is a sentinel |
 | Level queue | `BOOK.queue.tickLevel[tick]`: `orderIds[]` (packed, tombstones included), `liveOrders`, `totalClaimableSteps`, `totalSettledSteps`, `segmentHead`, `segmentTail`, `segmentOffset` | raw. The FIFO is `orderIds[]`, not the slot bitmaps: an entry whose metadata has `sizeSteps == 0` (left by older code) cannot be found by tick through its metadata, only by reading the array |

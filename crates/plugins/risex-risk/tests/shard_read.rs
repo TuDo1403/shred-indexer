@@ -23,6 +23,7 @@ fn row(market: u16) -> MarketRow {
         accumulated_funding: 7,
         maintenance_margin_factor: U256::from(5u64),
         has_book: true,
+        trading_halted: false,
     }
 }
 

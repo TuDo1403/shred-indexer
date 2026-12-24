@@ -27,12 +27,14 @@ pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 /// finds (a new ABI event, an old one that now decodes), where addresses are learned from (events; since
 /// version 2 also the registry of an anchor), and the reducer, whose reports `inex` is made of.
 ///
+/// Version 5 names the accounts of the events contracts v0.1.32 add, and its reducer reports by their rules.
+///
 /// Version 4 widens the count of users a `pend` value lists per log from a byte to four: a log can name any
 /// number of accounts.
 ///
 /// Version 3 adds the history tables (`hacc`, `hleg`, `hmkt`, `hblk`), which the inexact pass fills beside
 /// `inex`: an index built before them has no values to answer from, so it builds those tables and `inex` again.
-pub const BUILDER_VERSION: u32 = 4;
+pub const BUILDER_VERSION: u32 = 5;
 
 /// A transaction's position in the log: its block and its index in the block.
 ///

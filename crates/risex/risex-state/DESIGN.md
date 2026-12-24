@@ -1,6 +1,6 @@
 # risex-state: design
 
-The reducer: it takes the decoded events of the RISEx perps contracts (v0.1.30 and v0.1.31) and changes a `State` the way the contracts' storage changed. `State` is
+The reducer: it takes the decoded events of the RISEx perps contracts (v0.1.30 to v0.1.32) and changes a `State` the way the contracts' storage changed. `State` is
 two parts: `Shared` (the account registry, the collateral balances, the oracle inputs of the mark, the collateral manager's limits and the touched report) and
 `Perps` (markets, positions and funding, a mirror of each market's order book with its settlement queue, the resting gaps); spot trading would be a third.
 `State::apply` is one `match`, the event table: each arm names the emitter and calls the handler of the part that owns the event, and **a part reaches shared state
@@ -12,7 +12,7 @@ Pure: no I/O, clock or floats; the one input no event carries is the block times
 
 | File | Responsibility |
 |---|---|
-| `src/state.rs`, `reduce.rs`, `wire.rs`, `touched.rs` | `State { shared, perps }`, its getters and seeding setters (each reads or delegates to the part that holds the field); `State::apply` (the event table), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the snapshot encoding, written out in revision 6's order, hash maps in key order; `Touched` |
+| `src/state.rs`, `reduce.rs`, `wire.rs`, `touched.rs` | `State { shared, perps }`, its getters and seeding setters (each reads or delegates to the part that holds the field); `State::apply` (the event table), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the snapshot encoding, each struct's fields in order and hash maps in key order; `Touched` |
 | `src/shared.rs`, `accounts.rs`, `collateral.rs`, `limits.rs`, `oracle.rs` | `Shared`: the setters every write goes through, and the handlers of the oracle events, the registry, balances and the limit keeper's inputs; the mark |
 | `src/perps.rs`, `perps/` | `Perps` and its handlers: `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs` keep their paths at the crate root |
 | `src/book.rs`, `book/*`, `derived.rs` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals; `Derived`, a value built when first asked (held by `Book` and by `Perps`) |
@@ -45,14 +45,15 @@ once. Not errors: an undecodable log, `Inexact`, `None` gaps or prices.
 
 ## Decisions and limits
 
-- **Report, never guess**: `TakerFlip` (a placement ending across zero without a book), `IsolatedMakerCredit` and
-  `RestingGap` are marked, and a run with `--layout` and `--roots` sets them from storage (`risex-dapp`'s `exact.rs`); a
-  lost book is not recovered.
+- **Report, never guess**: `TakerFlip` (a placement ending across zero without a book), `IsolatedMakerCredit` and `RestingGap` are marked, and a run with `--layout` and `--roots` sets
+  them from storage (`risex-dapp`'s `exact.rs`); a lost book is not recovered.
 - **No mark from defaults**: a feed or market counts only once seeded or announced. A held market keeps its grid at
   `OpenMarket` (the book config emits nothing); one opened later takes the event's grid and is listed in
   `opened_markets` for the caller to confirm.
 - **Checked arithmetic where the contract would revert, and `overflow-checks = true` in the release profile** (+0.6 to +0.8 %,
   `docs/audit/2026-11-free-speed.md`), so a silent wrap is a panic. The liquidation surcharge is taken from the event.
+- **One rule is switched**: since v0.1.32 a voluntary partial reduce of an Isolated position settles the closed slice. The perps manager's `Upgraded` turns it on; an import takes
+  it from the versions entry. A forced close releases nothing but is known only by the marker after its fills, so the release is made and taken back there (`Perps::take_back`).
 - **The manager's limits are held for the keeper plugin**: `ConfigUpdated` does not name its bucket (the first of a
   transaction is the global one); per-token buckets are not held.
 - Not reduced: `SetInterestRate`, `SetFundingDampener`, `SetFundingClamp`. `Diverges:` the per-transaction oracle pin;

@@ -31,6 +31,7 @@ use risex_layout::{
 use risex_state::{
     limits::{Bucket, Policy},
     position::Position,
+    releases_isolated,
     state::{Contracts, FeeTier, State},
 };
 use serde::Serialize;
@@ -41,8 +42,8 @@ use crate::{
     book::{BookHeader, book_headers, import_books},
     guard::check_import_block,
     import::{
-        ImportCtx, Route, RpcStorage, Storage, import_oracle, members, narrow, oracle_market_count,
-        user_count, words,
+        ImportCtx, Route, RpcStorage, Storage, import_maker_scales, import_oracle, members, narrow,
+        oracle_market_count, user_count, words,
     },
     reader::is_untrusted,
 };
@@ -173,7 +174,13 @@ pub fn check_and_import_state(
         balance_slots: &balance_slots,
         relayers,
     };
-    import_state(storage, &ctx)
+    let (mut state, report) = import_state(storage, &ctx)?;
+    // No storage says which rules the code runs: the release at the block does, and the check above holds it
+    // against the implementations.
+    if let Some(version) = versions.at(block) {
+        state.set_isolated_release(releases_isolated(&version.contracts));
+    }
+    Ok((state, report))
 }
 
 /// The state being read, and what each phase of the import needs of the ones before it.
@@ -220,6 +227,7 @@ pub fn import_state(
     import.registry()?;
     import.markets()?;
     import.positions()?;
+    import.maker_scales()?;
     import.collateral()?;
     import.fees()?;
     import.oracle_and_books()?;
@@ -404,6 +412,18 @@ impl<S: Storage> Import<'_, S> {
             if !rest[1].is_zero() {
                 self.report.gaps += 1;
                 self.state.seed_gaps(market, user, decode_gaps(rest[1]));
+            }
+        }
+        Ok(())
+    }
+
+    /// The margin scales of the trusted makers. The contract lists its makers nowhere, so the word of every user is read.
+    fn maker_scales(&mut self) -> eyre::Result<()> {
+        let users = 1..=self.users;
+        let scales = import_maker_scales(self.storage, &self.ctx.import, users.clone())?;
+        for (user, scale) in users.zip(scales) {
+            if scale != 0 {
+                self.state.set_maker_scale(user, scale);
             }
         }
         Ok(())

@@ -9,7 +9,7 @@ use alloy::{
     primitives::{Address, B256, I256, U256},
     sol_types::SolEvent,
 };
-use common::{CM, TOKEN, shadow_fixture as fixture};
+use common::{ALICE, CM, TOKEN, shadow_fixture as fixture};
 use rise_source::write_envelope;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::shadow::{ShadowArgs, ShadowReport, run, run_with};
@@ -438,6 +438,73 @@ async fn a_full_rule_broken_only_at_the_end_is_a_row_without_a_transaction() {
         [json!({
             "block": 101, "tx_index": null, "tx": null,
             "rule": "full", "owner": "Global", "detail": "always",
+        })]
+    );
+}
+
+/// `verdict` while the balance is the first deposit's alone, `Holds` before it and after the second.
+fn after_one_deposit(state: &State, verdict: Verdict) -> Verdict {
+    if state.balance(TOKEN, 9) == I256::try_from(5_000_000_000_000_000_000u64).unwrap() {
+        verdict
+    } else {
+        Verdict::Holds
+    }
+}
+
+const MID_RUN: &[Rule] = &[
+    row("full", Level::Global, Cost::Full, true, |state, _| {
+        after_one_deposit(state, Verdict::Broken("one deposit".to_owned()))
+    }),
+    row("unknown", Level::Global, Cost::Full, true, |state, _| {
+        after_one_deposit(state, Verdict::Unknown)
+    }),
+];
+
+/// The first pass over every rule is after the 600th block, 700. The second deposit, in the last block, makes both
+/// rules hold again.
+#[tokio::test]
+async fn a_full_rule_broken_mid_run_and_whole_at_the_end_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let recordings = args.dir.clone().unwrap();
+    for number in 102u64..=700 {
+        std::fs::write(
+            recordings.join(format!("{number}.json")),
+            write_envelope(number, B256::ZERO, 1_000 + number, &json!([])),
+        )
+        .unwrap();
+    }
+    let deposit = DepositedCollateral {
+        payer: ALICE,
+        receiver: ALICE,
+        token: TOKEN,
+        amount: U256::from(5_000_000),
+    }
+    .encode_log_data();
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": deposit.data }],
+    }]);
+    std::fs::write(
+        recordings.join("701.json"),
+        write_envelope(701, B256::ZERO, 1_701, &receipts),
+    )
+    .unwrap();
+
+    let report = run_with(ShadowArgs { to: 701, ..args }, MID_RUN)
+        .await
+        .unwrap();
+    assert_eq!((report.errors, report.rules_broken), (0, 1));
+    assert!(report.failed());
+    // The end of the run's alone.
+    assert!(report.rules_unknown.is_empty());
+    assert_eq!(
+        rule_rows(dir.path()),
+        [json!({
+            "block": 700, "tx_index": null, "tx": null,
+            "rule": "full", "owner": "Global", "detail": "one deposit",
         })]
     );
 }

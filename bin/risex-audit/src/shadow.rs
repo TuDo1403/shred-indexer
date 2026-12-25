@@ -5,7 +5,7 @@
 //! run has to see everything that goes wrong.
 //!
 //! The rules of `risex-rules` run over the carried state: the cheap ones after every transaction, about the accounts
-//! it touched, and every one after the last block.
+//! it touched, and every one after each `ALL_RULES_EVERY` blocks and after the last.
 
 use std::{
     collections::BTreeMap,
@@ -56,9 +56,9 @@ pub struct ShadowReport {
 /// One row of `rules.jsonl`: where a rule was first found broken for an owner.
 #[derive(Debug, Serialize)]
 struct RuleRow {
-    /// The transaction's block, or the last block for a break the pass at the end found.
+    /// The transaction's block, or the block after which a pass over every rule found the break.
     block: u64,
-    /// `None`, as `tx`, for a break the pass at the end found.
+    /// `None`, as `tx`, for a break such a pass found.
     tx_index: Option<u32>,
     tx: Option<B256>,
     rule: &'static str,
@@ -142,22 +142,39 @@ impl Watch {
         );
     }
 
-    /// Every rule over the whole state, and what they found over the run into `report`.
-    fn finish(mut self, state: &State, block: u64, report: &mut ShadowReport) -> Vec<RuleRow> {
+    /// Every rule over the whole state. Returns the owners it could not answer for, by rule id.
+    fn whole(&mut self, state: &State, block: u64) -> Vec<(&'static str, u64)> {
         let checked = check_all_with(self.rules, |_| true, state);
         for broken in checked.broken {
             self.found
                 .note(block, None, broken.rule, broken.owner, broken.detail);
         }
+        checked.unknown
+    }
+
+    /// Every rule after each [`ALL_RULES_EVERY`] blocks of the run, but the last block's: that pass is [`Watch::finish`].
+    fn after_block(&mut self, state: &State, block: u64, args: &ShadowArgs) {
+        if (block - args.from + 1).is_multiple_of(ALL_RULES_EVERY) && block != args.to {
+            self.whole(state, block);
+        }
+    }
+
+    /// The last pass over every rule, and what the run found into `report` and `rules.jsonl`.
+    fn finish(
+        mut self,
+        state: &State,
+        args: &ShadowArgs,
+        report: &mut ShadowReport,
+    ) -> eyre::Result<()> {
+        let unknown = self.whole(state, args.to);
         let rows = self.found.rows;
         report.rules_broken = rows.iter().filter(|row| row.alarm).count() as u64;
         report.rules_noted = rows.len() as u64 - report.rules_broken;
-        report.rules_unknown = checked
-            .unknown
+        report.rules_unknown = unknown
             .into_iter()
             .map(|(id, owners)| (id.to_owned(), owners))
             .collect();
-        rows
+        write_jsonl(&args.out.join("rules.jsonl"), &rows)
     }
 }
 
@@ -178,6 +195,10 @@ pub struct SlowTx {
 
 /// How many of the slowest transactions a shadow run keeps.
 const SLOWEST: usize = 16;
+
+/// Blocks between two passes over every rule: the live run's default snapshot period
+/// (`rise_engine::options::DEFAULT_SNAPSHOT_EVERY`), written again since this crate does not depend on the engine.
+const ALL_RULES_EVERY: u64 = 600;
 
 impl ShadowReport {
     /// Whether the command exits non-zero: the reducer reported an error or could not decode a log, so the
@@ -213,7 +234,7 @@ pub struct ShadowArgs {
     /// Where the state after block `to` is written as a snapshot.
     #[arg(long)]
     pub out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl`, `inexact.jsonl` and `undecodable.jsonl`.
+    /// Directory for `errors.jsonl`, `inexact.jsonl`, `undecodable.jsonl` and `rules.jsonl`.
     #[arg(long)]
     pub out: PathBuf,
 }
@@ -340,6 +361,7 @@ async fn apply(args: ShadowArgs, rules: &'static [Rule]) -> eyre::Result<ShadowR
             }
         });
         report.blocks += 1;
+        watch.after_block(&risex.state, number, &args);
         report.txs += block.txs.len() as u64;
         end = (block.hash, block.timestamp);
     }
@@ -349,8 +371,7 @@ async fn apply(args: ShadowArgs, rules: &'static [Rule]) -> eyre::Result<ShadowR
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
-    let broken = watch.finish(&risex.state, args.to, &mut report);
-    write_jsonl(&args.out.join("rules.jsonl"), &broken)?;
+    watch.finish(&risex.state, &args, &mut report)?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
     write_jsonl(&args.out.join("undecodable.jsonl"), &undecodable)?;

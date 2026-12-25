@@ -9,9 +9,9 @@
 //!
 //! | kind | payload |
 //! |---|---|
-//! | 1 record | user `u32`, address `[u8; 20]`, active `u8`, stored (option of `I256`, 33), leg count `u16`, legs |
+//! | 1 record | user `u32`, address `[u8; 20]`, active `u8`, stored (option of `I256`, 33), margin scale `u32`, leg count `u16`, legs |
 //! | leg (230) | market `u16`, margin mode `u8`, input tag `u8`, then 226: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`) |
-//! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8` |
+//! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8`, trading halted `u8` |
 
 use crate::{Leg, RiskRecord};
 use alloy::primitives::{Address, I256, U256};
@@ -29,7 +29,7 @@ use crate::extract::RiskItem;
 /// feed says it lost something instead.
 pub const MAX_LEGS: usize = 256;
 
-const RECORD_HEAD: usize = 60;
+const RECORD_HEAD: usize = 64;
 const LEG: usize = 230;
 const LEG_INPUT: usize = LEG - 4;
 
@@ -129,6 +129,7 @@ impl Put<'_> {
         self.bytes(&row.accumulated_funding.to_le_bytes());
         self.u256(row.maintenance_margin_factor);
         self.flag(row.has_book);
+        self.flag(row.trading_halted);
     }
 
     fn record(&mut self, record: &RiskRecord) {
@@ -142,6 +143,7 @@ impl Put<'_> {
             }
             None => self.zeros(33),
         }
+        self.bytes(&record.margin_scale.to_le_bytes());
         self.bytes(&(record.legs.len() as u16).to_le_bytes());
         for leg in &record.legs {
             self.leg(leg);
@@ -258,6 +260,7 @@ impl Get<'_> {
             accumulated_funding: i128::from_le_bytes(self.array()?),
             maintenance_margin_factor: self.u256()?,
             has_book: self.flag()?,
+            trading_halted: self.flag()?,
         })
     }
 
@@ -271,6 +274,7 @@ impl Get<'_> {
             self.zeros(32)?;
             None
         };
+        let margin_scale = u32::from_le_bytes(self.array()?);
         let count = usize::from(u16::from_le_bytes(self.array()?));
         if count > MAX_LEGS {
             return Err(Bad);
@@ -284,6 +288,7 @@ impl Get<'_> {
             address,
             active,
             stored,
+            margin_scale,
             legs,
         })
     }

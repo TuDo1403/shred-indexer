@@ -99,7 +99,8 @@ fn view_chunk(chunk: &ProjectedFillChunkV2) -> ChunkKey {
     )
 }
 
-/// Compares the projection of every user holding an order in `book` with the contract's views at `block`.
+/// Compares the projection of every user holding an order in `book` with the contract's views at `block`,
+/// whose contracts `release` the slice of a partial reduce ([`risex_state::releases_isolated`]) or not.
 #[allow(clippy::too_many_arguments)]
 #[expect(
     clippy::too_many_lines,
@@ -114,6 +115,7 @@ pub(super) async fn compare_projection(
     book: &Book,
     gaps: &GapBook,
     block: u64,
+    release: bool,
 ) -> eyre::Result<Vec<ProjectionRow>> {
     let c = ctx.contracts;
     let mut projected: BTreeMap<u32, Vec<ProjectedChunk>> = BTreeMap::new();
@@ -173,6 +175,7 @@ pub(super) async fn compare_projection(
                 book.step_price(),
                 max_leverage,
                 gaps.get(market, user),
+                release,
             )?;
             let account = view(provider, registry, getAddressCall { userId: user }, block).await?;
             let call = getPositionCall {

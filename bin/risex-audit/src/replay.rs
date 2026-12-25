@@ -15,11 +15,13 @@ use alloy::{primitives::U256, providers::RootProvider, sol};
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use rise_source::{BlockSource, FileSource};
+use risex_config::Versions;
 use risex_dapp::write_jsonl;
 use risex_state::{
     book::Book,
     gaps::{GapBook, Gaps},
     reduce::Inexact,
+    releases_isolated,
 };
 use serde_json::json;
 
@@ -106,6 +108,9 @@ pub struct ReplayArgs {
     /// The tracked contracts, the storage files and the node to read from.
     #[command(flatten)]
     pub chain: ChainArgs,
+    /// The contract versions file: which release's rules the projection follows at a block.
+    #[arg(long, default_value = "config/versions.toml")]
+    pub versions: PathBuf,
     /// Directory of recorded blocks, `<number>.json`.
     #[arg(long)]
     pub dir: PathBuf,
@@ -137,6 +142,12 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         bail!("--from {} is after --to {}", args.from, args.to);
     }
     let (emitters, roots, layout) = args.chain.load()?;
+    let versions = Versions::load(&args.versions, &emitters)?;
+    let release = |block| {
+        versions
+            .at(block)
+            .is_some_and(|version| releases_isolated(&version.contracts))
+    };
     let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
@@ -217,6 +228,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
             book,
             &carried.gaps,
             start,
+            release(start),
         );
         projections.extend(rows.await?);
     }
@@ -354,6 +366,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
                 mirrored.unwrap_or(storage_book),
                 &carried.gaps,
                 args.to,
+                release(args.to),
             )
             .await?,
         );

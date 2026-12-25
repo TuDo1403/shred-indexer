@@ -2,7 +2,7 @@
 //! beside the ring. A reader that starts late (or was lapped) loads it, then follows the
 //! ring from the block index ([`crate::Mirror::join`]).
 //!
-//! The file is little-endian words: the magic `RISEFULL`, the version (1), the run id of the ring it belongs
+//! The file is little-endian words: the magic `RISEFULL`, the version (2), the run id of the ring it belongs
 //! to, the block, the number of frames, the frames (each as the ring carries it, a whole number of words with
 //! its own length), and a checksum of every byte before it. It is written by `rise_store::write_atomic` (a
 //! temporary name of its own, synced, renamed over the old file, the directory synced), so a reader sees the
@@ -20,7 +20,7 @@ use std::{
 };
 
 const MAGIC: [u8; 8] = *b"RISEFULL";
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 /// Magic, version, run, block, frame count.
 const HEAD: usize = 40;
 const SUM: usize = 8;

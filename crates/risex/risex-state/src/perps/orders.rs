@@ -34,8 +34,8 @@ fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
 
 /// A base rate plus the builder's, as the contract stores it in an `int16`: above that it reverts.
 ///
-/// @sol src/protocols/fee/FeeManager.sol:847 `_addBuilderFeeBps`
-/// @sol src/protocols/order-book/OrdersManager.sol:561 `_emitPlaceOrder`
+/// @sol src/protocols/fee/FeeManager.sol:842 `_addBuilderFeeBps`
+/// @sol src/protocols/order-book/OrdersManager.sol:664 `_emitPlaceOrder`
 fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
     i16::try_from(i32::from(base) + i32::from(builder))
         .map_err(|_| BookError::Inconsistent("composite fee rate does not fit int16"))
@@ -114,7 +114,7 @@ impl Perps {
         let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
             .map(i32::from)
             .map_err(|_| MathError::Overflow)?;
-        let flushed = self.flush_taker(shared, e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
+        let flushed = self.flush_taker(shared, e.marketId, id, taker_fee_ppm)?;
         Ok(if booked == Some(true) {
             Applied::Changed
         } else {
@@ -249,7 +249,7 @@ impl Perps {
             }
         }
         let before = self.position(market, user).size;
-        self.fill(
+        let pnl = self.fill(
             shared,
             market,
             user,
@@ -263,7 +263,7 @@ impl Perps {
         let mut position = self.position(market, user);
         if position.margin_mode == MarginMode::Isolated && position.size != 0 {
             if let Some(gaps) = self.gaps(market, user) {
-                credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
+                credit_maker_chunk(&mut position, before, size, id.side(), gaps, pnl)?;
                 self.write_position(shared, market, user, position);
             } else {
                 self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);

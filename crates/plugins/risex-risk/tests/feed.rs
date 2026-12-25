@@ -23,6 +23,7 @@ fn a_record_of_300_legs_is_lost_to_the_feed_and_not_to_the_run() {
         address: Default::default(),
         active: true,
         stored: None,
+        margin_scale: 0,
         legs: vec![
             Leg {
                 market: 1,

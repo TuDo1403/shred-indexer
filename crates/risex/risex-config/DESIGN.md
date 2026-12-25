@@ -40,7 +40,7 @@ Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `
   list of the nine names, for its messages, tied by `a_state_imported_under_a_config_fits_it`.
 - **The map is keyed by address; lookup by name is a scan.** The per-log lookup is by address.
 - **A boundary exists only where the tracked list changes or a reducer could exist**, because the event log
-  stores raw logs. The shipped file has three entries (`pre-v0.1.30`, `v0.1.30`, `v0.1.31`), not one per
+  stores raw logs. The shipped file has four entries (`pre-v0.1.30`, `v0.1.30`, `v0.1.31`, `v0.1.32`), not one per
   implementation upgrade: no upgrade before v0.1.30 changed which address emits
   (`docs/audit/2026-11-backfill.md`, section 2). The backfill walks `split` so no segment crosses a boundary and
   no block outside every entry is fetched.
@@ -50,7 +50,7 @@ Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `
   implementation stops a live run (`docs/audit/2026-11-release-v0.1.31.md`, section 1).
 - **`Version.reducer` and `Version.layout` say where an import is supported**: a reducer entry names the layout
   (`audit/layout/SOURCE`) that reads its storage, and `risex-import` refuses a block of any other entry or one
-  whose layout is not the loaded one. The v0.1.31 layout reads v0.1.30 because the one storage change is padding.
+  whose layout is not the loaded one. The v0.1.32 layout reads both releases before it: every addition was unused storage.
 - **Token decimals and balance slots are configuration**, because no event carries the decimals and no layout
   file holds a token's storage. A token listed on chain and not in `[tokens]` needs a config release and a state
   imported under it (`Emitters::fits`; a start refuses another; `log/open.rxl` is sealed first), or the run stops with `UnknownTokenDecimals`.

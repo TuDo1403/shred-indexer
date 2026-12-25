@@ -96,9 +96,8 @@ pub struct FeeTier {
     pub taker: CustomFee,
 }
 
-/// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding. Its encoding is
-/// written out in `wire.rs`.
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct State {
     /// What the registry, the balances, the oracle and the touched report are, for every protocol's part.
     pub(crate) shared: Shared,
@@ -309,6 +308,27 @@ impl State {
     pub const fn set_default_fees(&mut self, maker: i16, taker: i16) {
         self.perps.default_maker_fee = maker;
         self.perps.default_taker_fee = taker;
+    }
+    /// The share of the full margin a trusted maker's Cross positions need, parts per million; 0 = the full margin.
+    pub fn maker_scale(&self, user: u32) -> u32 {
+        self.perps.maker_scale(user)
+    }
+    /// Seeds or replaces a trusted maker's margin scale, as the contract stores it: 0 = the full margin.
+    pub fn set_maker_scale(&mut self, user: u32, scale: u32) {
+        self.perps.set_maker_scale(&mut self.shared, user, scale);
+    }
+    /// Every margin scale below the full margin, by user id, in no particular order.
+    pub fn maker_scales(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.perps.maker_scales.iter().map(|(user, s)| (*user, *s))
+    }
+    /// Whether a voluntary fill that partly reduces an Isolated position settles the closed slice (contracts
+    /// v0.1.32): what [`crate::projection::project`] takes as `release`.
+    pub const fn isolated_release(&self) -> bool {
+        self.perps.isolated_release
+    }
+    /// Seeds [`State::isolated_release`], from the contracts the state's block ran ([`crate::releases_isolated`]).
+    pub const fn set_isolated_release(&mut self, on: bool) {
+        self.perps.isolated_release = on;
     }
     /// The account registered for a user id.
     pub fn account(&self, user: u32) -> Option<Address> {

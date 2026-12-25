@@ -43,6 +43,8 @@ pub struct AccountHead {
     pub address: Option<Address>,
     /// Stored collateral, WAD. `None` when the sum overflowed.
     pub stored: Option<I256>,
+    /// Its margin scale; 0 = the full margin.
+    pub margin_scale: u32,
     /// The markets it has a leg in, ascending.
     pub markets: Vec<u16>,
 }
@@ -175,6 +177,7 @@ impl Index {
             user,
             address: head.address,
             stored: head.stored,
+            margin_scale: head.margin_scale,
             legs,
         }))
     }
@@ -374,6 +377,7 @@ impl Recorder {
         let same_head = self.heads.get(&user).is_some_and(|head| {
             head.address == record.address
                 && head.stored == record.stored
+                && head.margin_scale == record.margin_scale
                 && head
                     .markets
                     .iter()
@@ -383,6 +387,7 @@ impl Recorder {
         let head = (!same_head).then(|| AccountHead {
             address: record.address,
             stored: record.stored,
+            margin_scale: record.margin_scale,
             markets: record.legs.iter().map(LegRecord::market).collect(),
         });
         for leg in record.legs {

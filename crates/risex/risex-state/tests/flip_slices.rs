@@ -116,7 +116,7 @@ fn trigger_step_values() {
 fn crossing_level_is_settled_in_slices() {
     let mut position = short(2);
     let levels = [level(Some([1, 3, 1]))];
-    let pnl = settle_placement(&mut position, &levels, 0, Buy, i32::from(RATE), 20).unwrap();
+    let pnl = settle_placement(&mut position, &levels, 0, Buy, i32::from(RATE), 20, false).unwrap();
 
     // Slice 1 (1 step) reduces and is accumulated. Slice 2 (3 steps) flips: the accumulated step is applied,
     // then the slice closes 1 step and re-opens 2 at 1.0, realizing the fees of the 4 steps so far. Slice 3
@@ -137,8 +137,16 @@ fn crossing_differs_from_the_aggregate_fill() {
     let mut sliced = short(2);
     let mut aggregate = short(2);
     let rate = i32::from(RATE);
-    let sliced_pnl = settle_placement(&mut sliced, &[level(Some([1, 3, 1]))], 0, Buy, rate, 20);
-    let aggregate_pnl = settle_placement(&mut aggregate, &[level(None)], 0, Buy, rate, 20);
+    let sliced_pnl = settle_placement(
+        &mut sliced,
+        &[level(Some([1, 3, 1]))],
+        0,
+        Buy,
+        rate,
+        20,
+        false,
+    );
+    let aggregate_pnl = settle_placement(&mut aggregate, &[level(None)], 0, Buy, rate, 20, false);
     assert_eq!(aggregate_pnl, Ok(i(-5 * STEP_FEE)));
     assert_eq!(aggregate.quote, -3 * STEP);
     assert_ne!(sliced, aggregate);
@@ -162,7 +170,15 @@ fn levels_before_and_after_a_flip_are_accumulated_around_it() {
         ..level(None)
     };
     let mut position = short(2);
-    let pnl = settle_placement(&mut position, &[first, second], 0, Buy, i32::from(RATE), 20);
+    let pnl = settle_placement(
+        &mut position,
+        &[first, second],
+        0,
+        Buy,
+        i32::from(RATE),
+        20,
+        false,
+    );
     // The same slices as the one-level case, so the same result.
     assert_eq!(pnl, Ok(i(-4 * STEP_FEE)));
     assert_eq!(position.quote, -3 * STEP - STEP_FEE);

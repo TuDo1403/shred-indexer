@@ -28,6 +28,8 @@ pub const GUARD: &str = "risex.storage.collateral.Guard";
 pub const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
 /// An oracle feed.
 pub const FEEDS: &str = "risex.storage.oracles.Feed";
+/// The trusted makers and their margin scales (contracts v0.1.32).
+pub const TRUSTED_MAKER: &str = "risex.storage.perps.market.TrustedMaker";
 
 /// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
 pub fn key(n: u64) -> Step<'static> {

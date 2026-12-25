@@ -115,7 +115,7 @@ proptest! {
     ) {
         // The claim is steps times the step size, below 2^96; the sizes are `int128`.
         let claim = U256::from(steps) * U256::from(step_size);
-        if let Ok(credit) = isolatedFillCredit(before, after, claim, gap) {
+        if let Ok(credit) = isolatedFillCredit(before, after, claim, gap, I256::ZERO) {
             prop_assert!(credit < U256::from(1u8) << 200, "{credit}");
             prop_assert!(credit.checked_add(U256::from(u128::MAX)).is_some());
         }
@@ -138,8 +138,7 @@ fn a_fill_that_is_returned_has_a_small_profit_and_a_small_isolated_balance() {
         edge_u64(),
         small(),
         small(),
-        any::<bool>(),
-        any::<bool>(),
+        any::<(bool, bool, bool)>(),
         0..=100u8,
     );
     let (returned, flipped, grew_isolated) = (Cell::new(0u32), Cell::new(0u32), Cell::new(0u32));
@@ -147,7 +146,8 @@ fn a_fill_that_is_returned_has_a_small_profit_and_a_small_isolated_balance() {
     runner
         .run(
             &strategy,
-            |(size, quote, balance, fill_size, price, fees, funding, buy, isolated, leverage)| {
+            |(size, quote, balance, fill_size, price, fees, funding, flags, leverage)| {
+                let (buy, isolated, release) = flags;
                 // A fill's quote is its size at some price: a fill at a price the grid does not make is no fill.
                 let fill_quote =
                     u128::from(fill_size) * u128::from(price) / 1_000_000_000_000_000_000;
@@ -170,6 +170,7 @@ fn a_fill_that_is_returned_has_a_small_profit_and_a_small_isolated_balance() {
                     I256::try_from(fees).unwrap(),
                     if buy { Side::Buy } else { Side::Sell },
                     20,
+                    release,
                 );
                 if let Ok(outcome) = outcome {
                     returned.set(returned.get() + 1);

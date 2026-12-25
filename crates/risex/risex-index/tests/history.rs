@@ -26,6 +26,7 @@ fn head(stored: i64, markets: &[u16]) -> AccountHead {
     AccountHead {
         address: None,
         stored: Some(I256::try_from(stored).unwrap()),
+        margin_scale: 0,
         markets: markets.to_vec(),
     }
 }
@@ -49,6 +50,7 @@ const fn row(market: u16, funding: i128) -> MarketRow {
         accumulated_funding: funding,
         maintenance_margin_factor: U256::ZERO,
         has_book: true,
+        trading_halted: false,
     }
 }
 
@@ -575,7 +577,7 @@ mod synthetic {
     use rise_history::add_anchor;
     use rise_log::{LoggedBlock, Meta, OpenSegment};
     use rise_source::{Block, TxLogs};
-    use risex_abi::RisexEvents::DepositedCollateral;
+    use risex_abi::RisexEvents::{DepositedCollateral, SetMakerMarginScale};
     use risex_dapp::Risex;
     use risex_index::{Index, Pos};
     use risex_state::{
@@ -648,20 +650,25 @@ mod synthetic {
         Log { address: CM, data }
     }
 
-    /// Block `number` at `NOW + after` seconds, with a deposit at transaction 4 when `deposited`.
-    fn block(number: u64, after: u64, deposited: bool) -> Block {
+    fn margin_scale(scale: u32) -> Log {
+        let data = SetMakerMarginScale { userId: 7, scale }.encode_log_data();
+        Log { address: PM, data }
+    }
+
+    /// Block `number` at `NOW + after` seconds, with `log` at transaction 4 when there is one.
+    fn block(number: u64, after: u64, log: Option<Log>) -> Block {
         Block {
             parent_hash: None,
             number,
             hash: B256::repeat_byte(number as u8),
             timestamp: NOW + after,
-            txs: deposited
-                .then(|| TxLogs {
+            txs: log
+                .map(|log| TxLogs {
                     tx_index: 4,
                     tx_hash: B256::repeat_byte(0x40),
                     from: Address::repeat_byte(1),
                     first_log_index: 0,
-                    logs: vec![deposit(number * 1_000_000)],
+                    logs: vec![log],
                 })
                 .into_iter()
                 .collect(),
@@ -674,21 +681,23 @@ mod synthetic {
         let meta = Meta {
             chain_id: 4153,
             contracts: "v0.1.30".into(),
-            tracked: vec![CM],
+            tracked: vec![CM, PM],
         };
         let mut open = OpenSegment::open(dir.path(), &meta).unwrap();
-        // The mark goes stale 150 seconds after its feed was written: block 103 is past that.
+        // The mark goes stale 150 seconds after its feed was written: block 103 is past that. Block 104 changes
+        // the account's margin scale and nothing else of it.
         for b in [
-            block(101, 10, false),
-            block(102, 20, true),
-            block(103, 200, true),
+            block(101, 10, None),
+            block(102, 20, Some(deposit(102_000_000))),
+            block(103, 200, Some(deposit(103_000_000))),
+            block(104, 210, Some(margin_scale(500_000))),
         ] {
             open.append(&LoggedBlock::from_block(&b, &meta.tracked))
                 .unwrap();
         }
         open.seal(3).unwrap();
         let path = dir.path().join("start-100.snap");
-        let start = block(100, 0, false);
+        let start = block(100, 0, None);
         rise_store::write(
             &path,
             &risex_state::reducer_version(),
@@ -708,11 +717,12 @@ mod synthetic {
             block: 100,
             tx: u16::MAX,
         };
-        for (block, tx, stale) in [
-            (102, None, false),
-            (103, Some(3), true),
-            (103, Some(4), true),
-            (103, None, true),
+        for (block, tx, stale, scale) in [
+            (102, None, false, 0),
+            (103, Some(3), true, 0),
+            (103, Some(4), true, 0),
+            (103, None, true, 0),
+            (104, None, true, 500_000),
         ] {
             let pos = Pos {
                 block,
@@ -726,6 +736,7 @@ mod synthetic {
                 .record_at(7, pos, since)
                 .unwrap()
                 .expect("user 7 has a record");
+            assert_eq!(record.margin_scale, scale, "{block}:{tx:?}");
             assert_eq!(
                 view_of(&record, |m| rows.iter().find(|r| r.market == m).copied()),
                 account_view(&at.state, 7),

@@ -18,7 +18,7 @@ use risex_layout::{
     locate::{Step, locate, token_balance_slot},
     ns::{
         ACCOUNT_REGISTRY as REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, MARKET_BOOK,
-        PERPS_MARKET, PERPS_ORACLE, PORTFOLIO, TOKEN as TOKEN_NS, TRADING_ACCOUNT,
+        PERPS_MARKET, PERPS_ORACLE, PORTFOLIO, TOKEN as TOKEN_NS, TRADING_ACCOUNT, TRUSTED_MAKER,
     },
     roots::Roots,
 };
@@ -710,6 +710,22 @@ fn balances_and_fee_tiers_are_imported() {
         (report.balances, report.fee_tiers, report.relayers),
         (1, 3, 1)
     );
+}
+
+/// Contracts v0.1.32: the scale shares its word with the trusted flag, which alone is no scale.
+#[test]
+fn the_makers_margin_scales_are_imported() {
+    let mut f = Fixture::new();
+    for (user, member, value) in [
+        (2, "trusted", 1),
+        (3, "trusted", 1),
+        (3, "marginScale", 500_000),
+    ] {
+        let path = [Step::Member("makers"), key(user), Step::Member(member)];
+        f.put(C.perps_manager, TRUSTED_MAKER, &path, U256::from(value));
+    }
+    let (state, _) = f.import();
+    assert_eq!(state.maker_scales().collect::<Vec<_>>(), [(3, 500_000)]);
 }
 
 /// Opt-in: needs the network and about half an hour.

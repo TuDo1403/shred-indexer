@@ -50,20 +50,21 @@ impl Accumulated {
 
     /// One fill of everything accumulated, if anything.
     ///
-    /// @sol :353 `_settleAccumulated`
+    /// @sol :359 `_settleAccumulated`
     fn settle(
         &mut self,
         position: &mut Position,
         funding: i128,
         side: Side,
         max_leverage: u8,
+        release: bool,
     ) -> Result<I256, MathError> {
         let Self { size, quote, fees } = std::mem::take(self);
         if size.is_zero() {
             return Ok(I256::ZERO);
         }
         Ok(position
-            .apply_fill(funding, size, quote, fees, side, max_leverage)?
+            .apply_fill(funding, size, quote, fees, side, max_leverage, release)?
             .pnl)
     }
 }
@@ -72,7 +73,7 @@ impl Accumulated {
 /// zero, and that effective size. Zero counts as non-negative, so a short bought exactly to zero flips and
 /// a long sold exactly to zero does not.
 ///
-/// @sol :456 `_takerFlipState`
+/// @sol :465 `_takerFlipState`
 /// Diverges: a size above `type(int256).max` is an error where Solidity's cast wraps.
 fn flip_state(
     stored: i128,
@@ -99,7 +100,7 @@ fn flip_state(
 /// The trigger step of a level that flips, 1-based within the level's segment, or `None` when it does not
 /// flip. A short's closing step is rounded up; a long's is the step after its last closing one.
 ///
-/// @sol :506 `_loadFlipBoundary`
+/// @sol :515 `_loadFlipBoundary`
 /// Diverges: a step above `type(uint32).max` saturates to it where Solidity reverts; such a step is
 /// outside every segment, so the caller finds no boundary there.
 pub fn trigger_step(
@@ -129,8 +130,8 @@ pub fn trigger_step(
 /// boundary maker's side; its trading fee is the difference of the cumulative fee of the quote so far, so
 /// the fees telescope to the level's. Whatever else the level charged goes to its last slice.
 ///
-/// @sol :523 `_settleSlices`
-/// @sol :549 `_settleNextSlice`
+/// @sol :532 `_settleSlices`
+/// @sol :558 `_settleNextSlice`
 /// Diverges: each run's quote is recomputed where Solidity takes the three quotes of the fill boundary.
 /// Diverges: in a liquidation the level's surcharge goes on the last slice where Solidity charges each
 /// slice its share of the raw surcharge and refunds the excess at the flush (R§2.1).
@@ -165,7 +166,7 @@ fn slices(
 /// The trading fee the slices of a flipping level sum to, for the caller to check against the event's.
 /// `None` for a level with no runs.
 ///
-/// @sol :549 `_settleNextSlice`
+/// @sol :558 `_settleNextSlice`
 pub(crate) fn sliced_taker_fee(
     level: &TakenLevel,
     taker_fee_ppm: i32,
@@ -185,9 +186,9 @@ pub(crate) fn sliced_taker_fee(
 /// The levels in order, up to but not including the final flush. Returns the profit realized so far and
 /// what is still accumulated.
 ///
-/// @sol :75 onTakeLevel
-/// @sol :482 `_replayFlip`
-/// @sol :570 `_settleSlice`
+/// @sol :74 onTakeLevel
+/// @sol :491 `_replayFlip`
+/// @sol :579 `_settleSlice`
 fn replay(
     position: &mut Position,
     levels: &[TakenLevel],
@@ -195,6 +196,7 @@ fn replay(
     side: Side,
     taker_fee_ppm: i32,
     max_leverage: u8,
+    release: bool,
 ) -> Result<(I256, Accumulated), MathError> {
     let mut acc = Accumulated::default();
     let mut pnl = I256::ZERO;
@@ -206,9 +208,9 @@ fn replay(
         };
         for (size, quote, fees) in slices(level, runs, taker_fee_ppm)? {
             if flip_state(position.size, acc.size, size, side)?.0 {
-                let realized = acc.settle(position, funding, side, max_leverage)?
+                let realized = acc.settle(position, funding, side, max_leverage, release)?
                     + position
-                        .apply_fill(funding, size, quote, fees, side, max_leverage)?
+                        .apply_fill(funding, size, quote, fees, side, max_leverage, release)?
                         .pnl;
                 pnl = pnl.checked_add(realized).ok_or(MathError::Overflow)?;
             } else {
@@ -220,7 +222,7 @@ fn replay(
 }
 
 /// The stored size and the accumulated size the contract has after these levels of a placement: the inputs
-/// of the next level's flip test. Sizes do not depend on fees, so none are needed.
+/// of the next level's flip test. Sizes depend neither on fees nor on what a reduce releases, so neither is needed.
 pub(crate) fn pending(
     mut position: Position,
     levels: &[TakenLevel],
@@ -228,15 +230,16 @@ pub(crate) fn pending(
     side: Side,
     max_leverage: u8,
 ) -> Result<(i128, U256), MathError> {
-    let (_, acc) = replay(&mut position, levels, funding, side, 0, max_leverage)?;
+    let (_, acc) = replay(&mut position, levels, funding, side, 0, max_leverage, false)?;
     Ok((position.size, acc.size))
 }
 
 /// `LibPerpsTradeSettlement` for one placement: accumulate, settle a flipping level as slices, flush.
 /// Returns the realized profit to credit to the taker. `taker_fee_ppm` is the taker's composite rate, which
-/// prices the slices. On error `position` may hold the fills applied before it: pass a copy.
+/// prices the slices, `release` what [`Position::apply_fill`] takes. On error `position` may hold the fills applied
+/// before it: pass a copy.
 ///
-/// @sol :257 flushPlacement
+/// @sol :261 flushPlacement
 pub fn settle_placement(
     position: &mut Position,
     levels: &[TakenLevel],
@@ -244,8 +247,17 @@ pub fn settle_placement(
     side: Side,
     taker_fee_ppm: i32,
     max_leverage: u8,
+    release: bool,
 ) -> Result<I256, MathError> {
-    let (pnl, mut acc) = replay(position, levels, funding, side, taker_fee_ppm, max_leverage)?;
-    pnl.checked_add(acc.settle(position, funding, side, max_leverage)?)
+    let (pnl, mut acc) = replay(
+        position,
+        levels,
+        funding,
+        side,
+        taker_fee_ppm,
+        max_leverage,
+        release,
+    )?;
+    pnl.checked_add(acc.settle(position, funding, side, max_leverage, release)?)
         .ok_or(MathError::Overflow)
 }

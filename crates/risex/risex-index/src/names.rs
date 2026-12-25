@@ -70,6 +70,9 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         R::CancelOrder(e) => {
             out.push(Named::User(WideOrderId(e.orderId.to()).owner()));
         }
+        R::ClaimableRecorded(e) => {
+            out.push(Named::Address(e.user));
+        }
         R::CollateralTransferred(e) => {
             out.push(Named::Address(e.fromAccount));
             out.push(Named::Address(e.toAccount));
@@ -78,9 +81,12 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         R::DelistedPositionSettled(e) => {
             out.push(Named::User(e.userId));
         }
-        R::Deposited(e) => {
+        R::Deposited_0(e) => {
             out.push(Named::Address(e.payer));
             out.push(Named::Address(e.account));
+        }
+        R::Deposited_1(e) => {
+            out.push(Named::Address(e.user));
         }
         R::DepositedCollateral(e) => {
             out.push(Named::Address(e.payer));
@@ -137,6 +143,9 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         R::PlaceOrder(e) => {
             out.push(Named::User(WideOrderId(e.orderId.to()).owner()));
         }
+        R::Recovered(e) => {
+            out.push(Named::Address(e.user));
+        }
         R::ReduceOnlyOrderAdjusted(e) => {
             out.push(Named::User(RestingOrderId(e.orderId.to()).owner()));
         }
@@ -154,6 +163,13 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         }
         R::SelectorBlacklistUpdated(e) => {
             out.push(Named::Address(e.account));
+        }
+        // The trusted makers of contracts v0.1.32: the account whose margin changes.
+        R::SetMakerMarginScale(e) => {
+            out.push(Named::User(e.userId));
+        }
+        R::SetTrustedMaker(e) => {
+            out.push(Named::User(e.userId));
         }
         R::Takeover(e) => {
             out.push(Named::Address(e.account));
@@ -177,6 +193,13 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         R::UsdcDepositedToCollateral(e) => {
             out.push(Named::Address(e.account));
         }
+        R::UserPaid(e) => {
+            out.push(Named::User(e.userId));
+        }
+        R::VenueTransferred(e) => {
+            out.push(Named::Address(e.fromAccount));
+            out.push(Named::Address(e.toAccount));
+        }
         R::WhitelistedAccount(e) => {
             out.push(Named::Address(e.account));
         }
@@ -192,6 +215,7 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::BuilderFeeRecipientUpdated(_)
         | R::BuilderFeeVaultUpdated(_)
         | R::BuilderRegistered(_)
+        | R::BungeeReceiverSet(_)
         | R::CampaignEnabledSet(_)
         | R::ClaimedBuilderFees(_)
         | R::ClaimedTradingFees(_)
@@ -209,12 +233,15 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::FeeManagerUpdated(_)
         | R::FeeRecipientUpdated(_)
         | R::FeedConfigured(_)
-        | R::FeedEmaConfigured(_)
+        | R::FeedEmaConfigured_0(_)
+        | R::FeedEmaConfigured_1(_)
         | R::FeedFallbackOnlyUpdated(_)
         | R::FeedHaltUpdated(_)
+        | R::FeedHoldUpdated(_)
         | R::FeedRegistered(_)
         | R::HookProtocolIdAssigned(_)
         | R::HooksRegistered(_)
+        | R::ImpactCheckConfigured(_)
         | R::ImpactPricePushFailed(_)
         | R::Initialized(_)
         | R::LimitsSynced(_)
@@ -241,6 +268,8 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::RoleGuardianChanged(_)
         | R::RoleLabel(_)
         | R::RoleRevoked(_)
+        | R::RootCancelled(_)
+        | R::RootPosted(_)
         | R::SeededCapitalRecipientSet(_)
         | R::SetDividendYield(_)
         | R::SetFundingClamp(_)
@@ -266,8 +295,10 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::TargetAdminDelayUpdated(_)
         | R::TargetClosed(_)
         | R::TargetFunctionRoleUpdated(_)
+        | R::TradingHaltUpdated(_)
         | R::TransferFeeUpdated(_)
         | R::TransferTradingFees(_)
+        | R::UnrecordedRecovered(_)
         | R::Unpaused(_)
         | R::UnpausedFunction(_)
         | R::UnusedBudgetReturned(_)

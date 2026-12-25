@@ -30,6 +30,26 @@ fn cross_account_with_orders() {
     assert_eq!(leg.unknown, None);
 }
 
+/// Contracts v0.1.32: a trusted maker's scale halves the skew's margin and not the reserve of 1, and a trading halt
+/// takes the market's profit of 50 out of what is free, not out of the balance.
+#[test]
+fn a_makers_margin_scale_and_a_trading_halt_reach_the_view() {
+    let mut s = base(100 * W);
+    assert_eq!(
+        account_view(&s, USER).balances.unwrap().free_cross,
+        u(119 * W)
+    );
+    s.set_maker_scale(USER, 500_000);
+    let view = account_view(&s, USER);
+    let total = view.total.unwrap();
+    assert_eq!((total.im, total.mm), (u(16 * W), u(2 * W)));
+    assert_eq!(view.balances.unwrap().free_cross, u(134 * W));
+    s.oracle_mut().market_mut(M).trading_halted = true;
+    let balances = account_view(&s, USER).balances.unwrap();
+    assert_eq!(balances.cross_balance, i(150 * W));
+    assert_eq!(balances.free_cross, u(84 * W));
+}
+
 #[test]
 fn below_maintenance_is_liquidatable() {
     let view = account_view(&base(-47 * W), USER);
@@ -63,6 +83,7 @@ fn pending_chunks_are_projected() {
         STEP_PRICE,
         20,
         s.gaps(M, USER),
+        s.isolated_release(),
     )
     .unwrap();
     assert_eq!(view.total.unwrap().pnl, projected.pnl);

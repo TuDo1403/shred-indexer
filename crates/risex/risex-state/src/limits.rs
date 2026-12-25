@@ -138,7 +138,9 @@ impl State {
     /// The TVL as the keeper sums it: the manager's balance of each followed token at par, normalized to WAD.
     /// `None` when the sum does not fit, where the keeper would revert.
     ///
-    /// Contracts v0.1.31 `CollateralLimitKeeper._computeTvlInUsdc`.
+    /// Contracts v0.1.31 `CollateralLimitKeeper._computeTvlInUsdc`. Since v0.1.32 it is the balance of USDC alone,
+    /// the only collateral left: the same sum, since the manager's stored list, which nothing writes any more, holds
+    /// that one token.
     pub fn manager_tvl(&self) -> Option<U256> {
         self.shared.manager_tvl()
     }

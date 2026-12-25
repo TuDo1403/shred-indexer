@@ -88,6 +88,7 @@ fn closing(s: &State, market: u16, user: u32) -> Position {
         book.step_price(),
         held.max_leverage,
         None,
+        s.isolated_release(),
     )
     .map_or(stored, |projected| projected.position)
 }

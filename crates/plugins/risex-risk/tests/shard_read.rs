@@ -12,6 +12,7 @@ const fn record(user: u32) -> RiskRecord {
         address: Address::repeat_byte(user as u8),
         active: true,
         stored: None,
+        margin_scale: 0,
         legs: Vec::new(),
     }
 }
@@ -23,6 +24,7 @@ fn row(market: u16) -> MarketRow {
         accumulated_funding: 7,
         maintenance_margin_factor: U256::from(5u64),
         has_book: true,
+        trading_halted: false,
     }
 }
 

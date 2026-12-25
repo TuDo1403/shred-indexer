@@ -38,6 +38,8 @@ pub struct RiskRecord {
     pub active: bool,
     /// Stored collateral, WAD. `None` when the sum overflows.
     pub stored: Option<I256>,
+    /// Its margin scale (`State::maker_scale`); 0 = the full margin.
+    pub margin_scale: u32,
     /// Its active markets, ascending id: the markets where it has a position with a size or an order, and the
     /// markets without a book where it has a position. A market without a book is a leg of every account, but
     /// is not listed here: the table says which markets have none.
@@ -170,6 +172,7 @@ pub(crate) fn record_with(state: &State, user: u32, markets: &mut Vec<u16>) -> R
                 .balance_tokens()
                 .any(|token| !state.balance(token, user).is_zero()),
         stored: stored(state, user),
+        margin_scale: state.maker_scale(user),
         legs,
     }
 }
@@ -186,8 +189,8 @@ pub struct LegUnit {
     pub isolated: Option<UnitVerdict>,
 }
 
-/// What `leg` contributes against `table`: the only margin arithmetic of the verdicts.
-pub fn leg_unit(leg: &Leg, table: &MarketTable) -> LegUnit {
+/// What `leg` of an account at `margin_scale` contributes against `table`: the only margin arithmetic of the verdicts.
+pub fn leg_unit(leg: &Leg, margin_scale: u32, table: &MarketTable) -> LegUnit {
     let isolated_mode = leg.margin_mode == MarginMode::Isolated;
     let unknown = LegUnit {
         facts: None,
@@ -196,7 +199,7 @@ pub fn leg_unit(leg: &Leg, table: &MarketTable) -> LegUnit {
             ..UNKNOWN_CROSS
         }),
     };
-    let Ok(input) = joined(leg, table) else {
+    let Ok(input) = joined(leg, margin_scale, table) else {
         return unknown;
     };
     let Ok(facts) = market_facts(&input) else {
@@ -231,7 +234,11 @@ pub fn leg_unit(leg: &Leg, table: &MarketTable) -> LegUnit {
 /// A market without a book is a leg of every account and makes its Cross unit unknown, as in the full
 /// pass; the legs of the record are only the markets the account is in.
 pub fn verdicts(record: &RiskRecord, table: &MarketTable, out: &mut Vec<UnitVerdict>) {
-    let units: Vec<LegUnit> = record.legs.iter().map(|leg| leg_unit(leg, table)).collect();
+    let units: Vec<LegUnit> = record
+        .legs
+        .iter()
+        .map(|leg| leg_unit(leg, record.margin_scale, table))
+        .collect();
     verdicts_from(record, table, &units, out);
 }
 
@@ -299,7 +306,8 @@ const fn verdict_of(health: Health) -> Verdict {
     }
 }
 
-/// The leg's inputs joined with its market's row: what the view has for the leg, or the first thing missing.
-fn joined(leg: &Leg, table: &MarketTable) -> Result<MarketInput, Unknown> {
-    join_row(&leg.input?, table.get(leg.market))
+/// The leg's inputs joined with its account's scale and its market's row: what the view has for the leg, or the first
+/// thing missing.
+fn joined(leg: &Leg, margin_scale: u32, table: &MarketTable) -> Result<MarketInput, Unknown> {
+    join_row(&leg.input?, margin_scale, table.get(leg.market))
 }

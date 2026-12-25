@@ -24,7 +24,8 @@ pub struct Projected {
 
 /// `LibDeferredMarketProjection`: each chunk is one `applyFill` on a copy of the stored position, with the
 /// chunk's own quote and the order's fee rate, followed for an Isolated position by the resting-gap credit
-/// from `gaps`, the account's stored gaps in the market (`None` = unknown).
+/// from `gaps`, the account's stored gaps in the market (`None` = unknown). `release` is the state's
+/// [`crate::state::State::isolated_release`]: a maker fill is voluntary.
 ///
 /// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:176 `_replay`
 /// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:246 `_applyChunk`
@@ -36,6 +37,7 @@ pub fn project(
     step_price: u64,
     max_leverage: u8,
     gaps: Option<Gaps>,
+    release: bool,
 ) -> Result<Projected, MathError> {
     let mut position = stored;
     // The view reports the effective leverage, also with nothing pending.
@@ -49,11 +51,18 @@ pub fn project(
         let quote = quoteMakerFill(chunk.side, size, toPriceUnchecked(chunk.tick, step_price))?;
         let fees = tradingFee(quote, i32::from(chunk.fee_ppm))?;
         let before = position.size;
-        let outcome =
-            position.apply_fill(chunk.funding, size, quote, fees, chunk.side, max_leverage)?;
+        let outcome = position.apply_fill(
+            chunk.funding,
+            size,
+            quote,
+            fees,
+            chunk.side,
+            max_leverage,
+            release,
+        )?;
         pnl = pnl.checked_add(outcome.pnl).ok_or(MathError::Overflow)?;
         if let Some(gaps) = gaps {
-            credit_maker_chunk(&mut position, before, size, chunk.side, gaps)?;
+            credit_maker_chunk(&mut position, before, size, chunk.side, gaps, outcome.pnl)?;
         }
     }
     Ok(Projected {

@@ -29,7 +29,8 @@ time and interprets no event: what an event means is `risex-state`'s concern. Pu
 ## Decisions and limits
 
 - **Bindings are generated, not written by hand.** The JSON is the union of every event the contracts
-  repository declares under `src/`; the script keeps test and mock events out. Only Stork's `ValueUpdate`
+  repository declares under `src/` and every event the file already held: a later release that drops an event
+  leaves its logs in older blocks. The script keeps test and mock events out. Only Stork's `ValueUpdate`
   (a third-party oracle whose feeds the mark price depends on) and `Transfer` (no contract of the
   repository declares it; a collateral token's transfers to and from the collateral manager are the TVL the
   limit keeper reads) are declared by hand.

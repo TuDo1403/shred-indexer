@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// The freshness limit of a feed whose `maxAgeSeconds` is 0.
 ///
-/// @sol :28 `DEFAULT_MAX_AGE_SECONDS`
+/// @sol :29 `DEFAULT_MAX_AGE_SECONDS`
 const DEFAULT_MAX_AGE_SECS: u16 = 150;
 
 /// The largest price a feed may serve: `type(uint88).max`.
@@ -46,17 +46,17 @@ pub struct Feed {
 impl Feed {
     /// The price the feed serves at block time `now` (seconds), `None` where the contract reverts (M§2.2).
     ///
-    /// @sol :274 getPrice
-    /// @sol :282 getPrice
-    /// @sol :370 `_orFallback`
-    /// @sol :382 `_fallback`
-    /// @sol :402 `_offPrimary`
-    /// @sol :414 `_isFallbackOnly`
-    /// @sol :479 `_ageNs`
-    /// @sol :437 `_narrow`
-    /// @sol :458 `_validate`
-    /// @sol :472 resolveMaxAge
-    /// @sol :486 `_secondsToNs`
+    /// @sol :326 getPrice
+    /// @sol :334 getPrice
+    /// @sol :422 `_orFallback`
+    /// @sol :434 `_fallback`
+    /// @sol :454 `_offPrimary`
+    /// @sol :466 `_isFallbackOnly`
+    /// @sol :531 `_ageNs`
+    /// @sol :489 `_narrow`
+    /// @sol :510 `_validate`
+    /// @sol :524 resolveMaxAge
+    /// @sol :538 `_secondsToNs`
     /// Diverges: the per-transaction pin is not modelled: a Stork update logged after a transaction's first
     /// oracle read is seen here and not by the contract. No recorded transaction carries both.
     pub fn price(&self, now: u64) -> Option<U256> {
@@ -100,6 +100,8 @@ pub struct MarketOracle {
     /// Delisted (contracts v0.1.31, `price.delisted`): every price is the settlement price the delist wrote
     /// into both impact prices, and no feed is read.
     pub delisted: bool,
+    /// Trading halted by the oracle's impact check (contracts v0.1.32, `price.tradingHalted`). No price reads it.
+    pub trading_halted: bool,
 }
 
 /// What `getPerpsPrices` returns.
@@ -184,6 +186,11 @@ impl Oracle {
         self.markets.get(&id)
     }
 
+    /// Whether the market's trading is halted; false for a market the oracle does not hold.
+    pub fn trading_halted(&self, id: u16) -> bool {
+        self.market(id).is_some_and(|m| m.trading_halted)
+    }
+
     /// The market's oracle inputs, for seeding: inserted empty when absent, and seeded from now on.
     pub fn market_mut(&mut self, id: u16) -> &mut MarketOracle {
         self.seeded_markets.insert(id);
@@ -222,14 +229,14 @@ impl Oracle {
     /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not
     /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
     ///
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:85 getPerpsPrices
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:218 `_viewFeeds`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:265 `_prices`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:278 `_mark`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:290 `_median`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:87 getPerpsPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:247 `_viewFeeds`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:294 `_prices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:307 `_mark`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:319 `_median`
     /// @sol src/libraries/oracles/LibMarkPrice.sol:84 impactPrices
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:230 `_frozenPrices`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:258 `_settlementPrice`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:259 `_frozenPrices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:287 `_settlementPrice`
     pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {
         if !self.is_seeded(market) {
             return None;
@@ -241,8 +248,8 @@ impl Oracle {
     /// market, the settlement price, with no feed read. `None` when the market's oracle is not seeded or the
     /// feed has no price.
     ///
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:311 getPerpsExternalMarkPrice
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:240 `_feedRead`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:363 getPerpsExternalMarkPrice
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:269 `_feedRead`
     pub fn external_mark(&self, market: u16, now: u64) -> Option<U256> {
         if !self.is_seeded(market) {
             return None;

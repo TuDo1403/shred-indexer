@@ -119,15 +119,19 @@ fn record() -> impl Strategy<Value = RiskRecord> {
         any::<[u8; 20]>(),
         any::<bool>(),
         prop::option::of(i256()),
+        any::<u32>(),
         legs,
     )
-        .prop_map(|(user, address, active, stored, legs)| RiskRecord {
-            user,
-            address: Address::from(address),
-            active,
-            stored,
-            legs,
-        })
+        .prop_map(
+            |(user, address, active, stored, margin_scale, legs)| RiskRecord {
+                user,
+                address: Address::from(address),
+                active,
+                stored,
+                margin_scale,
+                legs,
+            },
+        )
 }
 
 fn market() -> impl Strategy<Value = MarketRow> {
@@ -136,15 +140,22 @@ fn market() -> impl Strategy<Value = MarketRow> {
         prop::option::of(u256()),
         any::<i128>(),
         u256(),
-        any::<bool>(),
+        any::<(bool, bool)>(),
     )
         .prop_map(
-            |(market, mark, accumulated_funding, maintenance_margin_factor, has_book)| MarketRow {
+            |(
+                market,
+                mark,
+                accumulated_funding,
+                maintenance_margin_factor,
+                (has_book, trading_halted),
+            )| MarketRow {
                 market,
                 mark,
                 accumulated_funding,
                 maintenance_margin_factor,
                 has_book,
+                trading_halted,
             },
         )
 }
@@ -251,6 +262,7 @@ fn a_record_of_the_most_legs_fits_and_one_more_is_too_large() {
         address: Address::ZERO,
         active: true,
         stored: None,
+        margin_scale: 0,
         legs: vec![leg; MAX_LEGS],
     };
     let mut out = Box::new([0u8; MAX_FRAME]);
@@ -259,7 +271,7 @@ fn a_record_of_the_most_legs_fits_and_one_more_is_too_large() {
     assert!(n <= MAX_FRAME);
     assert_eq!(
         n,
-        (8 + 60 + 230 * 256usize).next_multiple_of(8),
+        (8 + 64 + 230 * 256usize).next_multiple_of(8),
         "header, record head and 256 legs, to whole words"
     );
     record.legs.push(record.legs[0].clone());
@@ -274,7 +286,7 @@ const COMMIT: &str = "\
     ";
 const MARKET: &str = "\
     0c00000002000000030001000040bd8b5b936b6c0000000000000000000000000000000000000000000000fbffffffff\
-    ffffffffffffffffffffff0000c52ebca2b1000000000000000000000000000000000000000000000000000100000000\
+    ffffffffffffffffffffff0000c52ebca2b1000000000000000000000000000000000000000000000000000101000000\
     ";
 const SUSPECT: &str = "\
     030000000300000009000000000000000200000000000000\
@@ -289,17 +301,18 @@ const LOST: &str = "\
     0100000007000000\
     ";
 const RECORD: &str = "\
-    42000000010000000500000011111111111111111111111111111111111111110101f9ffffffffffffffffffffffffff\
-    ffffffffffffffffffffffffffffffffffff0200010000000000167b0d12d114000000000000000000002064aef6a25e\
-    5dffffffffffffff2a0000000000000000000000000000000a0000000000000000000000000000000000ffffffffffff\
-    ffffffffffffffffffffffffffffffffffffffffffffffffffff0000c84e676dc11b0000000000000000000000000000\
-    0000000000000000000000002cf61a24a2290000000000000000000000000000000000000000000000000000909dceda\
-    823700000000000000000000000000000000000000000000000005000000000000000000000000000000060000000000\
-    000000000000000000000200010200000000000000000000000000000000000000000000000000000000000000000000\
+    43000000010000000500000011111111111111111111111111111111111111110101f9ffffffffffffffffffffffffff\
+    ffffffffffffffffffffffffffffffffffff20a107000200010000000000167b0d12d114000000000000000000002064\
+    aef6a25e5dffffffffffffff2a0000000000000000000000000000000a0000000000000000000000000000000000ffff\
+    ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000c84e676dc11b00000000000000000000\
+    000000000000000000000000000000002cf61a24a2290000000000000000000000000000000000000000000000000000\
+    909dceda8237000000000000000000000000000000000000000000000000050000000000000000000000000000000600\
+    000000000000000000000000000002000102000000000000000000000000000000000000000000000000000000000000\
     000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
     000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
     000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
     000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+    0000000000000000\
     ";
 
 fn hex(s: &str) -> Vec<u8> {
@@ -337,6 +350,7 @@ fn golden_bytes_of_every_kind() {
             accumulated_funding: -5,
             maintenance_margin_factor: U256::from(5u64) * U256::from(10u64).pow(U256::from(16)),
             has_book: true,
+            trading_halted: true,
         })),
         MARKET,
     );
@@ -351,6 +365,7 @@ fn golden_bytes_of_every_kind() {
             address: Address::from([0x11; 20]),
             active: true,
             stored: Some(I256::try_from(-7).unwrap()),
+            margin_scale: 500_000,
             legs: vec![
                 Leg {
                     market: 1,

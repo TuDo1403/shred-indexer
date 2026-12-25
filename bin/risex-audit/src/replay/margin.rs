@@ -21,7 +21,7 @@ use crate::{
     ctx::{FUNDING_RATE, PERPS_MARKET, VerifyCtx, key, signed},
     verify::Carried,
 };
-use risex_import::import::{RpcStorage, Storage};
+use risex_import::import::{ImportCtx, RpcStorage, Storage, import_maker_scales};
 use risex_layout::decode::decode_position;
 use risex_layout::locate::{Step, extract, locate};
 
@@ -94,7 +94,7 @@ pub(crate) fn active_markets(bitmaps: &[U256]) -> Vec<u16> {
 /// The margin numbers of one account folded from the mirror (M§5.1, M§5.2), against the views at `block`.
 ///
 /// From the mirror: resting sizes and order notional (the books), gaps, marks. From storage: each
-/// market's accumulated funding and maintenance factor (`config`). From views, as inputs: the projected
+/// market's accumulated funding and maintenance factor (`config`), the account's `margin_scale`. From views, as inputs: the projected
 /// position of each market (compared on its own by the projection check), the stored collateral and the
 /// pending realized profit.
 #[allow(clippy::too_many_arguments)]
@@ -112,6 +112,7 @@ async fn margin_row(
     user: u32,
     account: Address,
     markets: Vec<u16>,
+    margin_scale: u32,
 ) -> eyre::Result<MarginRow> {
     let mut row = MarginRow {
         block,
@@ -174,6 +175,8 @@ async fn margin_row(
             mark: prices.mark,
             accumulated_funding,
             maintenance_margin_factor,
+            margin_scale,
+            trading_halted: carried.oracle.trading_halted(market),
         };
         LibMarginTotals::add(&mut total, &market_facts(&input)?)?;
     }
@@ -293,12 +296,15 @@ pub(super) async fn compare_margin(
         .buffered(CONCURRENT_FETCHES)
         .try_collect()
         .await?;
-    let sample = active
+    let sample: Vec<_> = active
         .into_iter()
         .filter(|(_, _, markets)| markets.iter().all(|m| carried.books.contains_key(m)))
-        .take(MARGIN_SAMPLE);
+        .take(MARGIN_SAMPLE)
+        .collect();
 
     let mut storage = RpcStorage::new(rpc.clone(), BlockId::number(block));
+    let import = ImportCtx::new(ctx.roots, ctx.layout, c);
+    let scales = import_maker_scales(&mut storage, &import, sample.iter().map(|row| row.0))?;
     let mut config = BTreeMap::new();
     for &market in carried.books.keys() {
         let accumulated = [
@@ -324,10 +330,10 @@ pub(super) async fn compare_margin(
         );
     }
     let config = &config;
-    stream::iter(sample)
-        .map(|(user, account, markets)| {
+    stream::iter(sample.into_iter().zip(scales))
+        .map(|((user, account, markets), scale)| {
             margin_row(
-                provider, c, carried, config, block, timestamp, user, account, markets,
+                provider, c, carried, config, block, timestamp, user, account, markets, scale,
             )
         })
         .buffered(CONCURRENT_FETCHES)

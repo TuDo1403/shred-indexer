@@ -24,7 +24,7 @@ use crate::diff::{diff_books, diff_gaps, diff_oracle};
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct StateDiff {
-    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `book`, `gaps` or `oracle`.
+    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `maker`, `book`, `gaps` or `oracle`.
     pub area: &'static str,
     /// Which instance: `market 2 user 9`.
     pub key: String,
@@ -390,6 +390,29 @@ pub fn diff_states(
         );
     }
     compared("fee", fee_keys + 1);
+
+    // The rules of contracts v0.1.32: each trusted maker's margin scale, and whether a partial reduce releases.
+    let makers: BTreeSet<u32> = both
+        .iter()
+        .flat_map(|s| s.maker_scales().map(|(user, _)| user))
+        .collect();
+    compared("maker", makers.len() + 1);
+    for user in makers {
+        field(
+            "maker",
+            &format!("user {user}"),
+            "marginScale",
+            &left.maker_scale(user),
+            &right.maker_scale(user),
+        );
+    }
+    field(
+        "maker",
+        "protocol",
+        "isolatedRelease",
+        &left.isolated_release(),
+        &right.isolated_release(),
+    );
 
     let books: BTreeSet<u16> = both
         .iter()

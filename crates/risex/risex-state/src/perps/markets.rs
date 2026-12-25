@@ -11,10 +11,15 @@ use crate::{
     position::{MarginMode, to_uint112},
     reduce::{Applied, Inexact, ReduceError},
     shared::Shared,
+    sol::LibConstant::BPS_DENOMINATOR,
     state::{CustomFee, FeeTier, Funding, Market},
 };
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, U256, address};
 use risex_abi::RisexEvents;
+
+/// The perps manager's implementation of contracts v0.1.32 on mainnet: from the upgrade to it, a voluntary partial
+/// reduce of an Isolated position settles the closed slice.
+pub const ISOLATED_RELEASE_FROM: Address = address!("c9494fc8a332e91453c7e1ea975df30a516ba0b0");
 
 /// The generated `IFeeManager.FeeTier` as the state's own type.
 macro_rules! fee_tier {
@@ -123,7 +128,7 @@ impl Perps {
     ) -> Result<Applied, ReduceError> {
         let user = shared.user_or_err(&e.account)?;
         // The event carries leverage in WAD; the position stores the whole number in a uint8.
-        // @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage
+        // @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:200 setLeverage
         // Diverges: a fraction of a whole leverage is an error where the contract truncates it
         // before the call; it then emits the stored whole number, so no event carries a fraction.
         let (whole, fraction) = e.newLeverage.div_rem(U256::from(WAD));
@@ -302,16 +307,62 @@ impl Perps {
         Ok(Applied::Changed)
     }
 
+    /// Contracts v0.1.32 change what a partial reduce of an Isolated position does, with no event of their own that
+    /// says so: the perps manager's upgrade to them is what turns the rule on. The label an import seeds it from
+    /// comes from `config/versions.toml`, which a test holds against the address.
+    pub(crate) fn upgraded(&mut self, e: &RisexEvents::Upgraded) -> Applied {
+        if e.implementation != ISOLATED_RELEASE_FROM {
+            return Applied::Ignored;
+        }
+        self.isolated_release = true;
+        Applied::Changed
+    }
+
+    /// The margin scale of a user; 0 = the full margin.
+    ///
+    /// @sol src/libraries/storages/perps/market/TrustedMakerStorage.sol:39 marginScaleOf
+    pub(crate) fn maker_scale(&self, user: u32) -> u32 {
+        self.maker_scales.get(&user).copied().unwrap_or_default()
+    }
+
+    /// Writes a margin scale as the contract stores it: the full margin, 0 or `BPS_DENOMINATOR`, is no entry.
+    pub(crate) fn set_maker_scale(&mut self, shared: &mut Shared, user: u32, scale: u32) {
+        shared.touch_user(user);
+        if scale == 0 || i64::from(scale) == BPS_DENOMINATOR {
+            self.maker_scales.remove(&user);
+        } else {
+            self.maker_scales.insert(user, scale);
+        }
+    }
+
+    /// Contracts v0.1.32: removing a trusted maker also clears its scale, and emits nothing about it. Adding one
+    /// changes no margin.
+    pub(crate) fn set_trusted_maker(
+        &mut self,
+        shared: &mut Shared,
+        e: &RisexEvents::SetTrustedMaker,
+    ) -> Applied {
+        if e.trusted {
+            return Applied::Ignored;
+        }
+        self.set_maker_scale(shared, e.userId, 0);
+        Applied::Changed
+    }
+
     /// A marker after the liquidation order's own events. The liquidation flush refunds the excess of the
     /// raw surcharge that each slice charged; that its total equals the event fees is derived from the
     /// code (R§2.1) and confirmed on mainnet only for liquidations applied as one fill. One that closed
-    /// a short in slices is therefore reported.
-    pub(crate) fn liquidate(&mut self, e: &RisexEvents::Liquidate) -> Applied {
-        let closed = (e.marketId, WideOrderId(e.orderId.to()).owner());
-        if !self.sliced_closes.contains(&closed) {
-            return Applied::Ignored;
+    /// a short in slices is therefore reported. What the order's fill released is taken back.
+    pub(crate) fn liquidate(
+        &mut self,
+        shared: &mut Shared,
+        e: &RisexEvents::Liquidate,
+    ) -> Result<Applied, ReduceError> {
+        let order = WideOrderId(e.orderId.to());
+        if self.sliced_closes.contains(&(e.marketId, order.owner())) {
+            self.mark_inexact(e.marketId, order.owner(), Inexact::TakerFlip);
+            return Ok(Applied::Changed);
         }
-        self.mark_inexact(closed.0, closed.1, Inexact::TakerFlip);
-        Applied::Changed
+        self.take_back_liquidation(shared, e.marketId, order)
     }
 }

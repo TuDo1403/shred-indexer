@@ -90,7 +90,7 @@ fn the_reducer_entries_name_their_layout() {
         let layout = entry.layout.as_deref();
         assert_eq!(layout.is_some(), entry.reducer, "{}", entry.contracts);
     }
-    assert_eq!(v.newest().layout.as_deref(), Some("v0.1.31"));
+    assert_eq!(v.newest().layout.as_deref(), Some("v0.1.32"));
 }
 
 #[test]
@@ -112,6 +112,28 @@ fn v0_1_31_starts_at_27364401() {
     let v = mainnet();
     assert_eq!(v.at(27_364_400).unwrap().contracts, "v0.1.30");
     assert_eq!(v.at(27_364_401).unwrap().contracts, "v0.1.31");
+}
+
+/// The reducer turns the release's one new fill rule on at the perps manager's `Upgraded` to the implementation it
+/// names, and an import from the label: the two must be the same upgrade.
+#[test]
+fn v0_1_32_starts_at_30494440_with_the_implementation_the_reducer_switches_on() {
+    let v = mainnet();
+    assert_eq!(v.at(30_494_439).unwrap().contracts, "v0.1.31");
+    let first = v.at(30_494_440).unwrap();
+    assert_eq!(first.contracts, "v0.1.32");
+    assert_eq!(
+        first.implementations["perps_manager"],
+        [risex_state::ISOLATED_RELEASE_FROM]
+    );
+    for entry in v.iter().filter(|entry| entry.reducer) {
+        assert_eq!(
+            risex_state::releases_isolated(&entry.contracts),
+            entry.from >= 30_494_440,
+            "{}",
+            entry.contracts
+        );
+    }
 }
 
 #[test]

@@ -32,6 +32,7 @@ fn row(mark: i128) -> MarketRow {
         accumulated_funding: 0,
         maintenance_margin_factor: wad(20),
         has_book: true,
+        trading_halted: false,
     }
 }
 
@@ -44,6 +45,7 @@ fn account(user: u32, mode: MarginMode, collateral: i128) -> RiskRecord {
         address: Address::repeat_byte(user as u8),
         active: true,
         stored: Some(iwad(if isolated { 0 } else { collateral })),
+        margin_scale: 0,
         legs: vec![Leg {
             market: 1,
             margin_mode: mode,

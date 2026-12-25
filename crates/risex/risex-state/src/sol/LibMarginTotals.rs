@@ -62,6 +62,7 @@ pub fn add(self_: &mut Facts, part: &Facts) -> Result<(), MathError> {
         im: add_u(self_.im, part.im)?,
         mm: add_u(self_.mm, part.mm)?,
         position_mm: add_u(self_.position_mm, part.position_mm)?,
+        halted_profit: add_i(self_.halted_profit, part.halted_profit)?,
     };
     Ok(())
 }

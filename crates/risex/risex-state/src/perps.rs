@@ -15,6 +15,7 @@ mod fills;
 mod markets;
 mod orders;
 
+pub use markets::ISOLATED_RELEASE_FROM;
 pub(crate) use orders::TakerFill;
 
 use crate::{
@@ -22,29 +23,48 @@ use crate::{
     book::Book,
     derived::Derived,
     gaps::{GapBook, Gaps},
-    ids::Side,
+    ids::{Side, WideOrderId},
     position::Position,
     reduce::{Inexact, ReduceError},
     shared::Shared,
     state::{FeeTier, Market},
     touched::Report,
+    wire::ordered_map,
 };
-use alloy::primitives::Address;
+use alloy::primitives::{Address, I256};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// What one fill realized and released from an Isolated position it partly reduced ([`Perps::take_back`]).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) struct Release {
+    pub(crate) market: u16,
+    pub(crate) user: u32,
+    /// The taker placement that filled; `None` for the maker of an OTC match.
+    pub(crate) order: Option<WideOrderId>,
+    pub(crate) pnl: I256,
+    pub(crate) margin: u128,
+}
+
 /// What the perps protocol holds, and the writes to it that are reported (see the module header).
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Perps {
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) markets: HashMap<u16, Market>,
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) positions: HashMap<(u16, u32), Position>,
     // Fee tiers of the perps protocol. No fill formula reads them: the fees charged are in the fill events.
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) fee_tiers: HashMap<u32, FeeTier>,
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) relayer_fee_tiers: HashMap<Address, FeeTier>,
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) market_fee_tiers: HashMap<u16, FeeTier>,
     pub(crate) default_maker_fee: i16,
     pub(crate) default_taker_fee: i16,
     /// Order-book mirrors, for the markets that have one. A market without one is reduced from the fill
     /// events alone.
+    #[serde(serialize_with = "ordered_map")]
     pub(crate) books: HashMap<u16, Book>,
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
     /// What is known of the accounts' resting gaps.
@@ -69,11 +89,23 @@ pub(crate) struct Perps {
     /// Markets an `OpenMarket` event created, until `State::opened_markets` reads them: their grid is
     /// the event's and has not been confirmed against the order book's.
     pub(crate) opened_markets: Vec<u16>,
+    /// Whether a voluntary fill that partly reduces an Isolated position settles the closed slice: false until the
+    /// perps manager runs contracts v0.1.32 ([`Perps::upgraded`]), true from there on.
+    pub(crate) isolated_release: bool,
+    /// The margin scales of the trusted makers by user id, parts per million: only those below the full margin
+    /// (contracts v0.1.32).
+    #[serde(serialize_with = "ordered_map")]
+    pub(crate) maker_scales: HashMap<u32, u32>,
+    /// What the fills of this transaction released from partly reduced Isolated positions, in log order.
+    /// Transaction-scoped; read by `Liquidate` and `ADL`, whose fills release nothing.
+    pub(crate) releases: Vec<Release>,
     /// The gaps [`Perps::forget_gaps`] discarded, `(market, user, gaps)`, while a caller asked: what a settling
     /// of the account from storage falls back on when the slot was not written. Not state, like `touch`.
+    #[serde(skip)]
     pub(crate) forgotten: Report<Vec<(u16, u32, Gaps)>>,
     /// Each user's candidate markets, built when first asked (see `State::user_markets`). Derived: not
     /// encoded, not compared, and a clone starts without it.
+    #[serde(skip)]
     pub(crate) user_markets: Derived<HashMap<u32, Vec<u16>>>,
 }
 
@@ -240,6 +272,7 @@ impl Perps {
         self.sliced_closes.clear();
         self.adjust_removed.clear();
         self.own_cancels.clear();
+        self.releases.clear();
         dangling
     }
 }

@@ -9,5 +9,5 @@ pub const BPS_DENOMINATOR: i64 = 1_000_000;
 
 /// The share of a maintenance margin at or below which a balance is in closeout: not exactly two thirds.
 ///
-/// @sol :58 `CLOSEOUT_MARGIN_FACTOR`
+/// @sol :66 `CLOSEOUT_MARGIN_FACTOR`
 pub const CLOSEOUT_MARGIN_FACTOR: u128 = 666_666_666_666_666_666;

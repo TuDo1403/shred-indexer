@@ -1,7 +1,7 @@
 //! A ring of frames in a file that one process writes and any number read.
 //!
 //! The file is a header of `HEADER_WORDS` words and `capacity` words of data, `capacity` a power of two. The
-//! header's words: the magic `RISEFEED`, the format version (2), the capacity, the run id (random, new for each
+//! header's words: the magic `RISEFEED`, the format version (3), the capacity, the run id (random, new for each
 //! run of a writer), and, on a line of its own so a reader's load does not share a cache line with the words
 //! above, `written`: how many data words the writer has published since the run began; then, from word 16, the
 //! block index. Word `n` of the run lives at data index `n % capacity`.
@@ -65,7 +65,9 @@ use std::{
 };
 
 const MAGIC: u64 = u64::from_le_bytes(*b"RISEFEED");
-const VERSION: u64 = 2;
+/// Of the header and of every plugin's records: a codec that changes what its bytes mean raises it (3: the risk
+/// record's margin scale and its market row's trading halt), and `full.rs`'s with it.
+const VERSION: u64 = 3;
 const W_MAGIC: usize = 0;
 const W_VERSION: usize = 1;
 const W_CAPACITY: usize = 2;

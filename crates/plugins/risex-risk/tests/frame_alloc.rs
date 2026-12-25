@@ -42,6 +42,7 @@ fn encode_allocates_nothing() {
         address: Address::ZERO,
         active: true,
         stored: None,
+        margin_scale: 0,
         legs: vec![
             Leg {
                 market: 1,

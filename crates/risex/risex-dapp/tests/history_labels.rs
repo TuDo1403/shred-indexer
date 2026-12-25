@@ -106,10 +106,11 @@ fn an_anchor_on_the_last_block_of_another_label_starts_a_range_into_the_next() {
 }
 
 #[test]
-fn both_reduced_tags_have_state() {
-    let dir = history(101, 130);
-    log_labelled(dir.path(), "v0.1.30", 131, 140);
-    log_labelled(dir.path(), "v0.1.31", 141, 150);
+fn every_reduced_tag_has_state() {
+    let dir = history(101, 120);
+    for (n, tag) in (0..).zip(risex_state::REDUCED_TAGS) {
+        log_labelled(dir.path(), tag, 121 + 10 * n, 130 + 10 * n);
+    }
     log_labelled(dir.path(), OTHER, 151, 160);
     let history = open(dir.path()).unwrap();
     assert_eq!(

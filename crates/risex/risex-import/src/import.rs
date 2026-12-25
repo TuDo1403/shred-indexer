@@ -11,7 +11,7 @@ use risex_layout::{
     fields::Slots,
     layout::Layout,
     locate::{Step, entry_slot, extract, locate},
-    ns::{ACCOUNT_REGISTRY, FEEDS, PERPS_ORACLE},
+    ns::{ACCOUNT_REGISTRY, FEEDS, PERPS_ORACLE, TRUSTED_MAKER, key},
     roots::Roots,
 };
 use risex_state::{gaps::Gaps, oracle::Oracle, state::Contracts};
@@ -180,7 +180,7 @@ pub fn import_oracle(
     stork: Address,
     markets: u16,
 ) -> eyre::Result<Oracle> {
-    const MARKET: [(&str, &str); 6] = [
+    const MARKET: [(&str, &str); 7] = [
         ("price", "impactBidPrice"),
         ("price", "impactAskPrice"),
         ("price", "externalIndexFeedSlot"),
@@ -188,6 +188,8 @@ pub fn import_oracle(
         ("ema", "premiumEma"),
         // v0.1.31; a byte that was padding before, so it reads false at older blocks.
         ("price", "delisted"),
+        // v0.1.32, and padding before, in the same way.
+        ("price", "tradingHalted"),
     ];
     const FEED: [&str; 6] = [
         "priceId",
@@ -222,6 +224,7 @@ pub fn import_oracle(
         // An int96 on chain.
         state.premium_ema = signed(v[4], 12);
         state.delisted = !v[5].is_zero();
+        state.trading_halted = !v[6].is_zero();
         let slot = |word, what| narrow::<u64>(word, format!("market {market}'s {what} feed slot"));
         let (index, mark) = (slot(v[2], "index")?, slot(v[3], "mark")?);
         feeds.extend(
@@ -304,4 +307,24 @@ pub fn import_gaps(
         .map(|(user, word)| (user, decode_gaps(word)))
         .filter(|(_, gaps)| *gaps != Gaps::default())
         .collect())
+}
+
+/// The margin scale of each of `users`, in order (contracts v0.1.32; no older release writes the storage, so it reads
+/// 0, the full margin, before).
+pub fn import_maker_scales(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    users: impl IntoIterator<Item = u32>,
+) -> eyre::Result<Vec<u32>> {
+    let paths = users.into_iter().map(|user| {
+        [
+            Step::Member("makers"),
+            key(user.into()),
+            Step::Member("marginScale"),
+        ]
+    });
+    members(storage, ctx, ctx.perps_manager, TRUSTED_MAKER, paths)?
+        .into_iter()
+        .map(|scale| narrow(scale, "a trusted maker's marginScale"))
+        .collect()
 }

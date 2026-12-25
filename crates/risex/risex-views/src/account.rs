@@ -35,7 +35,7 @@ pub enum Unknown {
     Credit,
 }
 
-/// `risex_state::margin::MarketInput` without the three market-wide fields.
+/// `risex_state::margin::MarketInput` without the four market-wide fields and the account's margin scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegInput {
     /// The projected position, leverage already the effective one.
@@ -124,6 +124,8 @@ pub struct AccountRecord {
     pub address: Option<Address>,
     /// Stored collateral, WAD. `None` when the sum overflows.
     pub stored: Option<I256>,
+    /// Its margin scale (`State::maker_scale`); 0 = the full margin.
+    pub margin_scale: u32,
     /// Its active markets and every market without a book, ascending id.
     pub legs: Vec<LegRecord>,
 }
@@ -208,6 +210,7 @@ pub fn account_record(state: &State, user: u32) -> AccountRecord {
         user,
         address: state.account(user),
         stored: stored(state, user),
+        margin_scale: state.maker_scale(user),
         legs,
     }
 }
@@ -245,7 +248,9 @@ pub fn view_of(record: &AccountRecord, row: impl Fn(u16) -> Option<MarketRow>) -
                 LegRecord::Known { input, .. } => {
                     (out.position, out.buy, out.sell, out.order_notional) =
                         (input.position, input.buy, input.sell, input.order_notional);
-                    out.unknown = finish_leg(&mut out, input, row(leg.market()).as_ref()).err();
+                    let row = row(leg.market());
+                    out.unknown =
+                        finish_leg(&mut out, input, record.margin_scale, row.as_ref()).err();
                 }
                 LegRecord::Unknown {
                     position,
@@ -276,11 +281,12 @@ pub(crate) fn fold_with<'s>(
     chunks: impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> AccountView {
+    let scale = state.maker_scale(user);
     let legs: Vec<MarketLeg> = markets
         .iter()
         .map(|&market| {
             let mut leg = MarketLeg::new(state, user, market);
-            leg.unknown = fill(&mut leg, state, user, &chunks, running_totals).err();
+            leg.unknown = fill(&mut leg, state, user, scale, &chunks, running_totals).err();
             leg
         })
         .collect();
@@ -331,10 +337,10 @@ fn assemble(user: u32, legs: Vec<MarketLeg>, stored: Option<I256>) -> AccountVie
 
 /// The account's stored collateral: the sum of its WAD balances over the tokens, at par.
 ///
-/// @sol src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 `_storedTotalTokenBalanceInUSDCByUserId`
-/// Diverges: sums every token with a balance where the contract walks its supported tokens, which the
-/// reducer does not track (`SupportedTokenUpdated`). The two differ only for a balance left in a token
-/// whose support was removed.
+/// @sol src/protocols/collateral/extensions/CollateralPerps.sol:89 getStoredTotalTokenBalanceInUSDCByUserId
+/// Diverges: sums every token with a balance where the contract reads USDC's alone (before v0.1.32 it walked its
+/// supported tokens). The two differ only for a balance in another token, and no other was ever collateral on
+/// mainnet.
 pub fn stored(state: &State, user: u32) -> Option<I256> {
     state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
         sum.checked_add(state.balance(token, user))
@@ -382,6 +388,7 @@ pub fn gather<'s>(
         book.step_price(),
         market.max_leverage,
         gaps,
+        state.isolated_release(),
     )
     .map_err(math)?;
     if projected.credit_unknown {
@@ -414,6 +421,7 @@ fn fill<'s>(
     leg: &mut MarketLeg,
     state: &'s State,
     user: u32,
+    margin_scale: u32,
     chunks: &impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> Result<(), Unknown> {
@@ -426,15 +434,20 @@ fn fill<'s>(
         accumulated_funding: market.funding.accumulated,
         maintenance_margin_factor: market.maintenance_margin_factor,
         has_book: true,
+        trading_halted: state.oracle().trading_halted(leg.market),
     };
-    finish_leg(leg, &input, Some(&row))
+    finish_leg(leg, &input, margin_scale, Some(&row))
 }
 
-/// The leg's inputs joined with its market's row, in the order the contract's views would fail: no row, or a
-/// row without a book, is `NoBook`; no mark is `NoMark`. The views, the records and the monitor's shards all
-/// join here, so that the order of the unknowns exists once.
+/// The leg's inputs joined with its account's margin scale and its market's row, in the order the contract's views
+/// would fail: no row, or a row without a book, is `NoBook`; no mark is `NoMark`. The views, the records and the
+/// monitor's shards all join here, so that the order of the unknowns exists once.
 #[inline]
-pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput, Unknown> {
+pub fn join_row(
+    input: &LegInput,
+    margin_scale: u32,
+    row: Option<&MarketRow>,
+) -> Result<MarketInput, Unknown> {
     let row = row.filter(|row| row.has_book).ok_or(Unknown::NoBook)?;
     Ok(MarketInput {
         position: input.position,
@@ -446,6 +459,8 @@ pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput
         mark: row.mark.ok_or(Unknown::NoMark)?,
         accumulated_funding: row.accumulated_funding,
         maintenance_margin_factor: row.maintenance_margin_factor,
+        margin_scale,
+        trading_halted: row.trading_halted,
     })
 }
 
@@ -454,10 +469,11 @@ pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput
 fn finish_leg(
     leg: &mut MarketLeg,
     input: &LegInput,
+    margin_scale: u32,
     row: Option<&MarketRow>,
 ) -> Result<(), Unknown> {
     let math = |_: MathError| Unknown::Projection;
-    let input = join_row(input, row)?;
+    let input = join_row(input, margin_scale, row)?;
     leg.facts = Some(market_facts(&input).map_err(math)?);
     if leg.position.margin_mode == MarginMode::Isolated && leg.position.size != 0 {
         let own = isolated(&input).map_err(math)?;

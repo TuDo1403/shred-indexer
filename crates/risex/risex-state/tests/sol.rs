@@ -159,7 +159,27 @@ fn executionLossReserve_pairs_bid_with_buy_and_ask_with_sell() {
 fn credit(before: i128, after: i128, claim: u128, gap: u128) -> U256 {
     let tenth = W / 10;
     let claim = U256::from(claim * (WAD / 10));
-    isolatedFillCredit(before * tenth, after * tenth, claim, gap).unwrap()
+    isolatedFillCredit(before * tenth, after * tenth, claim, gap, i(0)).unwrap()
+}
+/// A reduce that settled its slice released the margin of what it closed: the gap has nothing left to back.
+#[test]
+fn a_fill_that_realized_credits_nothing_but_a_new_leg() {
+    let tenth = W / 10;
+    let credit = |before, after, claim, pnl| {
+        isolatedFillCredit(before * tenth, after * tenth, claim, 2 * WAD, i(pnl)).unwrap()
+    };
+    assert_eq!(credit(20, 10, e18(1), 5), U256::ZERO);
+    assert_eq!(credit(20, 10, e18(1), -5), U256::ZERO);
+    assert_eq!(credit(-10, 20, e18(3), 5), e18(4));
+}
+#[test]
+fn marginAtScale_ceils_the_share_and_reads_zero_as_the_full_margin() {
+    assert_eq!(marginAtScale(e18(10), 0), Ok(e18(10)));
+    assert_eq!(marginAtScale(e18(10), 1_000_000), Ok(e18(10)));
+    assert_eq!(marginAtScale(e18(10), 500_000), Ok(e18(5)));
+    assert_eq!(marginAtScale(u(3), 500_000), Ok(u(2)));
+    assert_eq!(marginAtScale(u(1), 1), Ok(u(1)));
+    assert_eq!(marginAtScale(u(0), 1), Ok(u(0)));
 }
 #[test]
 fn increase_credits_the_chunk() {
@@ -226,23 +246,23 @@ fn calculateFundingPayment_takes_size_last_accumulated() {
 fn initialMargin_ceils() {
     // ceil(1e18 * (100e18+1) / 20e18) = 5e18 + 1
     assert_eq!(
-        initialMargin(u(WAD), u(100 * WAD + 1), u(20 * WAD)).unwrap(),
+        initialMargin(u(WAD), u(100 * WAD + 1), u(20 * WAD), 0).unwrap(),
         u(5 * WAD + 1)
     );
 }
 #[test]
 fn initialMargin_takes_size_price_leverage() {
-    assert_eq!(initialMargin(e18(2), e18(100), e18(20)), Ok(e18(10)));
+    assert_eq!(initialMargin(e18(2), e18(100), e18(20), 0), Ok(e18(10)));
     assert_eq!(
-        initialMargin(e18(2), e18(20), e18(100)),
+        initialMargin(e18(2), e18(20), e18(100), 0),
         Ok(u(4 * WAD / 10))
     );
 }
 #[test]
 fn maintenanceMargin_takes_size_price_factor() {
-    assert_eq!(maintenanceMargin(e18(3), e18(100), e18(75)), Ok(e18(4)));
+    assert_eq!(maintenanceMargin(e18(3), e18(100), e18(75), 0), Ok(e18(4)));
     assert_eq!(
-        maintenanceMargin(e18(3), e18(75), e18(100)),
+        maintenanceMargin(e18(3), e18(75), e18(100), 0),
         Ok(u(225 * WAD / 100))
     );
 }
@@ -276,6 +296,7 @@ fn totals() -> Facts {
         im: e18(13),
         mm: e18(3),
         position_mm: e18(1),
+        halted_profit: i(4 * W),
     }
 }
 #[test]
@@ -293,6 +314,7 @@ fn add_sums_every_field() {
     assert_eq!(t.pnl, i(10 * W));
     assert_eq!(t.funding, i(4 * W));
     assert_eq!(t.unsettled, i(-14 * W));
+    assert_eq!(t.halted_profit, i(8 * W));
     assert_eq!(
         (t.usage, t.im, t.mm, t.position_mm),
         (e18(22), e18(26), e18(6), e18(2))
@@ -861,9 +883,10 @@ mod full_range {
     fn isolatedFillCredit_full_range() {
         prove(
             "isolatedFillCredit",
-            (edge_i128(), edge_i128(), wide(), edge_u128()),
+            (edge_i128(), edge_i128(), wide(), edge_u128(), -1..=1i8),
             true,
-            |(before, after, claim, gap)| {
+            |(before, after, claim, gap, pnl)| {
+                let pnl = I256::try_from(pnl).unwrap();
                 let reference = (|| {
                     if gap == 0 || after == 0 {
                         return Some(U256::ZERO);
@@ -872,12 +895,17 @@ mod full_range {
                     let product = s_mul(s_of_i128(before), s_of_i128(after));
                     let kept = if product.0 && product.1 != U512::ZERO {
                         U256::from(after.unsigned_abs())
-                    } else {
+                    } else if pnl.is_zero() {
                         claim
+                    } else {
+                        U256::ZERO
                     };
                     ref_mul_wad_up(u(gap), kept)
                 })();
-                same(isolatedFillCredit(before, after, claim, gap), reference)
+                same(
+                    isolatedFillCredit(before, after, claim, gap, pnl),
+                    reference,
+                )
             },
         );
     }
@@ -942,12 +970,18 @@ mod full_range {
     fn initialMargin_and_maintenanceMargin_full_range() {
         prove(
             "margin",
-            (wide(), wide(), wide()),
+            (wide(), wide(), wide(), 0..=1_000_000u32),
             true,
-            |(size, mark, factor)| {
-                let reference = ref_full_mul_div_up(size, mark, factor);
-                let a = same(initialMargin(size, mark, factor), reference)?;
-                let b = same(maintenanceMargin(size, mark, factor), reference)?;
+            |(size, mark, factor, scale)| {
+                let full = ref_full_mul_div_up(size, mark, factor);
+                let reference = match scale {
+                    0 => full,
+                    _ => full.and_then(|m| {
+                        ref_full_mul_div_up(m, U256::from(scale), U256::from(1_000_000))
+                    }),
+                };
+                let a = same(initialMargin(size, mark, factor, scale), reference)?;
+                let b = same(maintenanceMargin(size, mark, factor, scale), reference)?;
                 Ok(a || b)
             },
         );
@@ -1023,11 +1057,11 @@ mod full_range {
 
     fn facts() -> impl Strategy<Value = Facts> {
         (
-            (swide(), swide(), swide()),
+            (swide(), swide(), swide(), swide()),
             (wide(), wide(), wide(), wide()),
         )
             .prop_map(
-                |((pnl, funding, unsettled), (usage, im, mm, position_mm))| Facts {
+                |((pnl, funding, unsettled, halted_profit), (usage, im, mm, position_mm))| Facts {
                     pnl,
                     funding,
                     unsettled,
@@ -1035,6 +1069,7 @@ mod full_range {
                     im,
                     mm,
                     position_mm,
+                    halted_profit,
                 },
             )
     }
@@ -1095,6 +1130,7 @@ mod full_range {
                     im: narrow(w(a.im) + w(b.im))?,
                     mm: narrow(w(a.mm) + w(b.mm))?,
                     position_mm: narrow(w(a.position_mm) + w(b.position_mm))?,
+                    halted_profit: s_fit(s_add(s_of(a.halted_profit), s_of(b.halted_profit)))?,
                 })
             })();
             let mut total = a;

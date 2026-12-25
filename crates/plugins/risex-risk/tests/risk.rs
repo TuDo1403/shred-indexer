@@ -264,7 +264,7 @@ fn a_short_list_of_units_leaves_the_cross_unit_unknown() {
     let units: Vec<_> = record
         .legs
         .iter()
-        .map(|leg| leg_unit(leg, &table))
+        .map(|leg| leg_unit(leg, record.margin_scale, &table))
         .collect();
     let mut whole = Vec::new();
     verdicts_from(&record, &table, &units, &mut whole);

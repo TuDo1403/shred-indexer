@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{I256, U256};
+use proptest::prelude::*;
 use risex_state::{
     ids::Side::{self, Buy, Sell},
     position::{
@@ -51,6 +52,7 @@ fn check(
             I256::try_from(fees).unwrap(),
             side,
             20,
+            false,
         )
         .unwrap();
     assert_eq!(p, after);
@@ -214,6 +216,7 @@ fn overflow_leaves_the_position_unchanged() {
         I256::ZERO,
         Sell,
         20,
+        false,
     );
     assert!(r.is_err());
     assert_eq!(p, before);
@@ -230,7 +233,96 @@ fn isolated_margin_above_uint112_is_an_overflow() {
         I256::ZERO,
         Buy,
         20,
+        false,
     );
     assert!(r.is_err());
     assert_eq!(p, before);
+}
+
+fn i(x: i128) -> I256 {
+    I256::try_from(x).unwrap()
+}
+
+/// Contracts v0.1.32: one unit of four closed, the fee and the funding owed first out of the quote.
+#[test]
+fn a_released_reduction_settles_its_slice_like_a_close() {
+    let before = pos(4 * W, -400 * W, 0, 10, Isolated, 40 * W);
+    // (accumulated funding, sale quote, fee) -> (quote kept, reserve kept, profit). The slice carries 10 of reserve.
+    for ((funding, quote, fee), (kept, reserve, pnl)) in [
+        ((0, 110 * W, 0), (-300 * W, 30 * W, 10 * W)),
+        ((0, 110 * W, W), (-300 * W, 30 * W, 9 * W)),
+        ((W, 110 * W, 0), (-303 * W, 30 * W, 9 * W)),
+        // A loss the slice's reserve covers to the wei is realized; one wei more, and the slice stays in the position.
+        ((0, 90 * W, 0), (-300 * W, 30 * W, -10 * W)),
+        ((0, 90 * W - 1, 0), (-310 * W - 1, 40 * W, 0)),
+    ] {
+        let mut p = before;
+        let out = p
+            .apply_fill(
+                funding,
+                U256::from(W),
+                U256::from(quote),
+                i(fee),
+                Sell,
+                20,
+                true,
+            )
+            .unwrap();
+        assert_eq!(p, pos(3 * W, kept, funding, 10, Isolated, reserve));
+        assert_eq!(out.pnl, i(pnl));
+    }
+}
+
+/// The kept part's quote is rounded in its favor whichever sign it has, and its reserve is rounded up.
+#[test]
+fn a_released_reduction_rounds_for_the_kept_part() {
+    let reduce = |size: i128, quote: i128, reserve: i128, side: Side| {
+        let mut p = pos(size, quote, 0, 10, Isolated, reserve);
+        let out = p
+            .apply_fill(0, U256::ONE, U256::ZERO, i(0), side, 20, true)
+            .unwrap();
+        (p.quote, p.isolated_balance, out.pnl)
+    };
+    // 10 * 2 / 3 = 6.67 up to 7; 10 / 3 of the reserve released, down to 3.
+    assert_eq!(reduce(-3, 10, 10, Buy), (7, 7, i(3)));
+    // An exact share is not rounded.
+    assert_eq!(reduce(-3, 9, 9, Buy), (6, 6, i(3)));
+    // -6.67 up to -6: a loss of 4, which a release of 4 covers and one of 3 does not.
+    assert_eq!(reduce(3, -10, 12, Sell), (-6, 8, i(-4)));
+    assert_eq!(reduce(3, -10, 10, Sell), (-10, 10, i(0)));
+}
+
+proptest! {
+    /// The flag changes a partial reduce of an Isolated position and nothing else, and there it only moves value out
+    /// of the position: what is realized leaves the quote, and the reserve never grows.
+    #[test]
+    fn a_release_moves_value_and_creates_none(
+        size in -1_000..1_000i128, quote in -1_000_000..1_000_000i128, reserve in 0..1_000_000i128,
+        fill in 1..2_000i128, price in 0..1_000i128, fee in -100..100i128, isolated: bool, buy: bool,
+    ) {
+        let mode = if isolated { Isolated } else { Cross };
+        let before = pos(size, quote, 0, 10, mode, if isolated { reserve } else { 0 });
+        let side = if buy { Buy } else { Sell };
+        let run = |release| {
+            let mut p = before;
+            let out = p
+                .apply_fill(0, U256::from(fill), U256::from(fill * price), i(fee), side, 20, release)
+                .unwrap();
+            (p, out.pnl)
+        };
+        let ((kept, kept_pnl), (released, pnl)) = (run(false), run(true));
+        let partial = isolated && kept.size != 0 && (kept.size < 0) == (size < 0)
+            && kept.size.unsigned_abs() < size.unsigned_abs();
+        if partial {
+            prop_assert_eq!(kept_pnl, i(0));
+            prop_assert_eq!(released.size, kept.size);
+            prop_assert_eq!(i(released.quote) + pnl, i(kept.quote));
+            prop_assert!(released.isolated_balance <= kept.isolated_balance);
+            // Cross never pays an Isolated loss.
+            let margin = (kept.isolated_balance - released.isolated_balance) as i128;
+            prop_assert!(pnl + i(margin) >= i(0));
+        } else {
+            prop_assert_eq!((released, pnl), (kept, kept_pnl));
+        }
+    }
 }

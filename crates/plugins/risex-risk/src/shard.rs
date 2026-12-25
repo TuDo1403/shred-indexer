@@ -237,13 +237,16 @@ impl Shard {
             Entry::Occupied(mut held) => (Some(held.insert(record)), held.into_mut()),
             Entry::Vacant(slot) => (None, slot.insert(record)),
         };
-        // What a leg contributed is kept where the new record has the very same leg. Legs are by ascending
-        // market in both. The list is built in `self.kept` and swapped with the account's, so that neither
-        // is allocated again.
+        // What a leg contributed is kept where the new record has the very same leg at the same margin scale. Legs
+        // are by ascending market in both. The list is built in `self.kept` and swapped with the account's, so that
+        // neither is allocated again.
         self.kept.clear();
         self.kept.resize(new.legs.len(), None);
         let held = self.units.entry(user).or_default();
-        if let Some(old) = old.as_ref() {
+        if let Some(old) = old
+            .as_ref()
+            .filter(|old| old.margin_scale == new.margin_scale)
+        {
             let mut at = 0;
             for (slot, leg) in self.kept.iter_mut().zip(&new.legs) {
                 while at < old.legs.len() && old.legs[at].market < leg.market {
@@ -341,7 +344,7 @@ impl Shard {
                 Some((at, unit)) if at == version => unit,
                 _ => {
                     self.leg_computes += 1;
-                    let unit = leg_unit(leg, &self.table);
+                    let unit = leg_unit(leg, record.margin_scale, &self.table);
                     *slot = Some((version, unit));
                     unit
                 }

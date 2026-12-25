@@ -15,14 +15,14 @@ from which any past state is rebuilt and over which indexes answer lookups. Thre
 
 ```
 crates/rise/     rise-source rise-order rise-log rise-store rise-history rise-feed rise-plugin rise-engine     the engine
-crates/risex/    risex-abi risex-config risex-state risex-layout risex-import risex-dapp risex-views risex-index risex-api
-crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift risex-delist risex-airdrop     the plugins
+crates/risex/    risex-abi risex-config risex-state risex-layout risex-import risex-dapp risex-views risex-rules risex-index risex-api
+crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift risex-delist risex-airdrop risex-rulewatch     the plugins
 crates/dev/      risex-testkit risex-gate                                       test kit, speed gate
 bin/             risex-indexer (shred-indexer)   risex-audit   risex-watch (feed-watch)
 ```
 
 **The layer rule** (`scripts/check-layers.sh`, in CI): `crates/rise` never depends on `crates/risex` or `crates/plugins`, and a
-plugin never depends on `rise-engine`. `rise-order`, `rise-plugin`, `risex-state`, `risex-views` and every plugin's extract half
+plugin never depends on `rise-engine`. `rise-order`, `rise-plugin`, `risex-state`, `risex-views`, `risex-rules` and every plugin's extract half
 are **pure** (no file, thread, socket or clock), so every proof in section 10 replays recorded chain data offline. Every crate
 and binary has a `DESIGN.md`.
 
@@ -55,7 +55,7 @@ shreds, receipts -> Orderer -> Dapp::apply -> plugins: note, extract -> frames -
 - The **pending side** has its own OS thread: it orders, applies, notes and extracts; at a seal it moves the block time, which also makes every plugin that wants the time extract (and a critical plugin's direct worker check) on that thread.
 - The **sealed side** owns the sealed state. Per block it writes the event log, applies the block, looks for the **causes** that
   make a state untrustworthy (a reducer error, a log of a contract of ours (tracked, not a collateral token) that does not decode, a proxy of ours upgraded to
-  an unlisted implementation, a market opened on a grid the order book does not store), settles RISEx's marks from the node's
+  an unlisted implementation, a market opened on a grid the order book does not store, a mirror rule of `risex-rules` broken when a snapshot is due), settles RISEx's marks from the node's
   storage, and writes snapshots. A cause ends the run (exit 2) and no state is saved; `--on-error continue`, for verification
   only, goes on with the run condemned.
 - They are joined by **one bounded channel** (1,024 blocks): a full channel stops the pending side, so the sealed side can lag
@@ -76,8 +76,8 @@ is added to the dapp's reducer, never kept as plugin memory a restart would lose
 per plugin (`--plugin name:key=value`): `risex-risk` (the monitor: records of what a transaction touched, a worker per shard of
 accounts computing verdicts with the contracts' own margin arithmetic); the dry-run keepers `risex-funding` (settle a market's
 funding once its hour has passed), `risex-limits` (sync the collateral limits once the TVL has moved) and `risex-delist` (settle
-the positions left in a delisted market); the alerts `risex-stale` (a Stork feed older than a set age) and `risex-drift` (a
-market's impact mid far from its index); and `risex-airdrop`, for replay only.
+the positions left in a delisted market); the alerts `risex-stale` (a Stork feed older than a set age), `risex-drift` (a
+market's impact mid far from its index) and `risex-rulewatch` (`--plugin rules`: a cheap protocol rule of the table broken); and `risex-airdrop`, for replay only.
 
 ## 5. Effects
 
@@ -141,7 +141,7 @@ bootstrapped state follows the chain (`2026-11-bootstrap-shadow`); pending equal
 the monitor equals the full pass over 4.7M mainnet transactions and 12,368 blocks with 247 injected rollbacks
 (`2026-11-liquidatable-monitor`, `-monitor-loop-cost`, `-hot-loop-split`); the log, history and indexes equal chain imports
 (`2026-11-event-log`, `2026-11-state-engine`, `2026-11-index-store`); spot balances, locks and fees equal storage, the views
-and the token holdings, on mainnet and on a fork (`2026-12-spot`).
+and the token holdings, on mainnet and on a fork (`2026-12-spot`); the rules of `risex-rules` hold over the same windows (`2026-12-rules`).
 
 What CI runs, and what each check holds: `README.md`, Checks (the speed gate's cases: `docs/audit/2026-11-gates.md`).
 Live latency has its own protocol (`docs/benchmarking.md`); the detection algorithm is in `docs/health-detection.md`, the

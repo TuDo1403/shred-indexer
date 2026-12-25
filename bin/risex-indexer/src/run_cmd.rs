@@ -105,9 +105,9 @@ pub(crate) struct RunArgs {
     /// `drift` alerts while a market's impact mid keeps more than `drift:raise_bps=N` (100) basis points from its
     /// index; `delist` asks for the positions left in a delisted market to be settled, `delist:batch=N` users (50)
     /// at a time; `limits` asks for the collateral manager's withdrawal limits to be synced once its TVL has moved
-    /// more than `limits:move_bps=N` (500) basis points from the one they were derived from. What a plugin asks to
-    /// be sent and the alerts it raises are written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when
-    /// its first line is.
+    /// more than `limits:move_bps=N` (500) basis points from the one they were derived from; `rules` alerts while a
+    /// protocol rule that is cheap to ask is broken. What a plugin asks to be sent and the alerts it raises are
+    /// written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse_live)]
     pub(crate) plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.

@@ -30,6 +30,8 @@ flowchart LR
 - **Monitor** (`risex-risk`, a plugin over `risex-views`): the publisher sends what a transaction touched; shards
   hold the accounts and compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on
   mainnet.
+- **Rules** (`risex-rules`): invariants of the state as one table, a row each. The tests, `risex-audit shadow`, the full pass at
+  each periodic snapshot and `--plugin rules` read the same rows ([what each says](docs/audit/2026-12-rules.md)).
 - **History** (`rise-log`, `rise-history`, `risex-index`): every sealed block's logs, append-only; the
   state at any block and the lookups are rebuilt from it.
 

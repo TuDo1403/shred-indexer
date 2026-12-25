@@ -12,9 +12,9 @@ pub const RULES: &[Rule] = &[Rule {
     level: Level::Account,
     kind: Kind::Protocol,
     cost: Cost::Cheap,
-    // Stricter than the cited invariant, which allows an Isolated balance below zero while the position is
-    // liquidatable: here an account that owes more than it holds is flagged before it is liquidated too.
-    cites: "tests/invariant/MarginInvariants.t.sol invariant_isolated_margin_balance_non_negative",
+    // The indexer's own bad-debt check, not a contracts invariant: the contracts allow an Isolated balance below
+    // zero while the position is liquidatable, and this row flags it before it is liquidated too.
+    cites: "",
     check: equity_not_negative,
 }];
 

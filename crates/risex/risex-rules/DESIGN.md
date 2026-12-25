@@ -11,8 +11,9 @@ the live run) reads the same rows. Pure, as `risex-views` is: no I/O, clock or t
 ## A rule
 
 One row: an id, an alert name (the id with `_` for `.`), the owners it is asked about (`Level`), its `Kind`, its
-`Cost`, the contracts' invariant it mirrors, and a pure function of the state and one owner that answers `Holds`,
-`Broken` with the figures, or `Unknown`. It reads the state through public getters and `risex-views`, never a field.
+`Cost`, the contracts' invariant it mirrors (if any), and a pure function of the state and one owner that answers
+`Holds`, `Broken` with the figures, or `Unknown`. It reads the state through public getters and `risex-views`, never a
+field.
 
 **A rule never guesses.** What the state cannot say (no mark, a dropped book, a sum that does not fit) is `Unknown`,
 counted by rule: never `Holds`, never `Broken`.
@@ -29,11 +30,13 @@ counted by rule: never `Holds`, never `Broken`.
 
 ## Kinds
 
-- `Protocol`: the contracts' own rule. On a correct mirror, a break is the contracts' fault: page, and go on.
+- `Protocol`: the state is acceptable, by the contracts' rule or by the indexer's own safety check. On a correct mirror,
+  a break is a fact about the chain: page, and go on.
 - `Mirror`: our derived values disagree with each other. The state is wrong: a live run stops.
 
 ## Costs
 
-- `Cheap`: reads only its owner's own data, so its cost does not grow with the accounts or orders in the state. It may
-  run at every flush: `check_cheap` takes the accounts from the caller and lists the other levels' owners itself.
+- `Cheap`: reads only its owner's own data, so its cost does not grow with the number of accounts, though it does follow
+  the owner's markets and the pending fills of those books. It may run at every flush: `check_cheap` takes the accounts
+  from the caller and lists the other levels' owners itself.
 - `Full`: walks all accounts or all orders, so only `check_all` runs it.

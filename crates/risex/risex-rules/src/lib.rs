@@ -63,10 +63,11 @@ pub enum Level {
     Global,
 }
 
-/// Whose fault a broken rule is.
+/// What a broken rule means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The contracts' own rule: on a correct mirror, the contracts are at fault.
+    /// The state is acceptable: the contracts' rule, or the indexer's own safety check. On a correct mirror a break is
+    /// a fact about the chain.
     Protocol,
     /// Two of our derived values disagree: the mirror is wrong.
     Mirror,
@@ -101,11 +102,11 @@ pub struct Rule {
     pub alert: &'static str,
     /// The owners it is asked about.
     pub level: Level,
-    /// Whose fault a break is.
+    /// What a break means.
     pub kind: Kind,
     /// When it can run.
     pub cost: Cost,
-    /// The contracts' invariant it mirrors, `""` for a [`Kind::Mirror`] rule.
+    /// The contracts' invariant it mirrors, `""` when it mirrors none.
     pub cites: &'static str,
     /// The verdict for an owner of [`Rule::level`].
     pub check: fn(&State, Owner) -> Verdict,

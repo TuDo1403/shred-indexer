@@ -7,6 +7,7 @@ use risex_rules::{Kind, Level, Owner, RULES, Venue, Verdict, check_all, owners};
 use risex_state::{
     book::Book,
     ids::{RestingOrderId, Side},
+    position::MarginMode,
     spot::{Spot, SpotMarket},
     state::{Market, State},
 };
@@ -148,19 +149,80 @@ fn pool(balances: &[(u32, I256)], held: u64) -> State {
 #[test]
 fn the_manager_covers_the_collateral() {
     let of = |s: State| ask(COVERS, &s, Owner::Pool(USDC));
-    // 100 and -30: 70 is owed.
+    // 100 can be withdrawn; what the other account owes is not netted against it.
     let owed = [(USER, i(100 * W)), (9, i(-30 * W))];
-    assert_eq!(of(pool(&owed, 70_000_000)), Verdict::Holds);
-    assert_broken(of(pool(&owed, 69_999_999)));
-    assert_eq!(of(pool(&[(USER, i(-W))], 0)), Verdict::Holds);
+    assert_eq!(of(pool(&owed, 100_000_000)), Verdict::Holds);
+    assert_broken(of(pool(&owed, 99_999_999)));
+
+    // A token no market quotes in: its positive balances.
+    let other = |held: i128| {
+        let mut s = state();
+        s.set_token_decimals(BASE, 6);
+        s.set_balance(BASE, USER, i(5 * W));
+        s.set_balance(BASE, 9, i(-3 * W));
+        assert!(s.set_manager_balance(BASE, u(held)));
+        ask(COVERS, &s, Owner::Pool(BASE))
+    };
+    assert_eq!(other(5_000_000), Verdict::Holds);
+    assert_broken(other(4_999_999));
     let unfollowed = ask(COVERS, &state(), Owner::Pool(BASE));
     assert_eq!(unfollowed, Verdict::Unknown);
 }
 
 #[test]
+fn unrealized_profit_and_isolated_margin_are_not_withdrawable() {
+    let of = |held: u64| {
+        // 100 of collateral: a Cross long with 50 of unrealized profit, and an Isolated one in another market
+        // with 20 as its margin.
+        let mut s = pool(&[(USER, i(100 * W))], held);
+        s.set_position(M, USER, base_position());
+        add_market(&mut s, 2);
+        let mut isolated = base_position();
+        isolated.margin_mode = MarginMode::Isolated;
+        isolated.isolated_balance = 20 * W as u128;
+        s.set_position(2, USER, isolated);
+        ask(COVERS, &s, Owner::Pool(USDC))
+    };
+    assert_eq!(of(80_000_000), Verdict::Holds);
+    assert_broken(of(79_999_999));
+}
+
+/// A fill of 1 at `price` in `user`'s position, its realized profit credited as the reducer credits it.
+fn fill(s: &mut State, user: u32, side: Side, price: i128) {
+    let mut position = s.position(M, user);
+    let (size, quote) = (u(W), u(price * W));
+    let outcome = position
+        .apply_fill(0, size, quote, I256::ZERO, side, 20, false)
+        .unwrap();
+    s.set_position(M, user, position);
+    let balance = s.balance(USDC, user) + outcome.pnl;
+    s.set_balance(USDC, user, balance);
+}
+
+#[test]
+fn a_profit_credited_before_the_loser_closes_does_not_break_the_pool_rule() {
+    let (a, b, c) = (1, 2, 3);
+    let deposits = [a, b, c].map(|user| (user, i(100 * W)));
+    let mut s = pool(&deposits, 300_000_000);
+    // A buys from B at 100 and sells to C at 110.
+    fill(&mut s, a, Side::Buy, 100);
+    fill(&mut s, b, Side::Sell, 100);
+    fill(&mut s, a, Side::Sell, 110);
+    fill(&mut s, c, Side::Buy, 110);
+    // The stored balances are now more than was deposited: B's loss is still in its open position.
+    assert_eq!(s.balance(USDC, a), i(110 * W));
+    assert_eq!(ask(COVERS, &s, Owner::Pool(USDC)), Verdict::Holds);
+}
+
+#[test]
 fn a_sum_that_overflows_is_unknown() {
-    let s = pool(&[(USER, I256::MAX), (9, I256::MAX)], 0);
+    // The account's collateral over two tokens does not fit, so what it can withdraw is not known.
+    let mut s = pool(&[(USER, I256::MAX)], 0);
+    s.set_balance(BASE, USER, I256::MAX);
     assert_eq!(ask(COVERS, &s, Owner::Pool(USDC)), Verdict::Unknown);
+    // What the others can withdraw is already more than the manager holds: that is enough.
+    s.set_balance(USDC, 9, i(W));
+    assert_broken(ask(COVERS, &s, Owner::Pool(USDC)));
 }
 
 #[test]
@@ -201,6 +263,16 @@ fn a_market_without_a_book_has_no_book_owner() {
     );
 }
 
+/// Every `Mirror` rule holds for every owner in `state`.
+fn assert_mirrors_hold(state: &State) {
+    for rule in RULES.iter().filter(|rule| rule.kind == Kind::Mirror) {
+        for owner in owners(state, rule.level) {
+            let verdict = (rule.check)(state, owner);
+            assert_eq!(verdict, Verdict::Holds, "{} {owner:?}", rule.id);
+        }
+    }
+}
+
 #[test]
 fn the_first_table_holds_on_the_replay_fixture() {
     let state = risex_testkit::replay_state();
@@ -210,10 +282,24 @@ fn the_first_table_holds_on_the_replay_fixture() {
             .any(|(_, book)| book.orders().next().is_some())
     );
     assert!(check_all(&state).broken.is_empty());
-    for rule in RULES.iter().filter(|rule| rule.kind == Kind::Mirror) {
-        for owner in owners(&state, rule.level) {
-            let verdict = (rule.check)(&state, owner);
-            assert_eq!(verdict, Verdict::Holds, "{} {owner:?}", rule.id);
+    assert_mirrors_hold(&state);
+}
+
+#[test]
+fn the_mirror_rows_hold_on_a_state_that_kept_its_derived_values() {
+    let (mut state, blocks) = risex_testkit::replay_fixture(100);
+    // Asking builds the derived values; the blocks then keep them by their own changes.
+    assert_mirrors_hold(&state);
+    for block in &blocks {
+        state.begin_block(block.timestamp);
+        for tx in &block.txs {
+            state.apply_tx(&tx.logs);
+            state.opened_markets();
+            state.take_inexact();
         }
     }
+    // Kept, not built anew: no book's totals were built a second time.
+    let builds = || state.books().map(|(_, book)| book.totals_builds());
+    assert!(builds().any(|n| n == 1) && builds().all(|n| n <= 1));
+    assert_mirrors_hold(&state);
 }

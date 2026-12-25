@@ -2,14 +2,14 @@
 
 use std::{collections::BTreeSet, fmt::Debug};
 
-use alloy::primitives::I256;
+use alloy::primitives::{I256, U256};
 use risex_state::{
     HashMap,
     book::{Book, ProjectedChunk},
     sol::LibMathHelper::toWad,
     state::State,
 };
-use risex_views::{account_view, best_ticks};
+use risex_views::{AccountView, account_view, best_ticks, sweep};
 
 use crate::{Cost, Kind, Level, Owner, Rule, Venue, Verdict};
 
@@ -245,7 +245,8 @@ fn open_interest_is_positions(state: &State, owner: Owner) -> Verdict {
     }
 }
 
-/// What the collateral manager holds of a token covers the balances in it, debts netted.
+/// What the collateral manager holds of a token covers what the accounts can withdraw of it. Stored balances are
+/// not that sum: a close credits the winner at once, and the loss stays in the other side's open position.
 fn manager_covers_collateral(state: &State, owner: Owner) -> Verdict {
     let Owner::Pool(token) = owner else {
         return Verdict::Unknown;
@@ -258,15 +259,47 @@ fn manager_covers_collateral(state: &State, owner: Owner) -> Verdict {
     let Ok(held) = toWad(held, decimals) else {
         return Verdict::Unknown;
     };
-    let owed = state
-        .balances()
-        .filter(|((of, _), _)| *of == token)
-        .try_fold(I256::ZERO, |sum, (_, balance)| sum.checked_add(balance));
-    match owed {
-        None => Verdict::Unknown,
-        Some(owed) if owed.is_negative() || owed.into_raw() <= held => Verdict::Holds,
-        Some(owed) => Verdict::Broken(format!("balances {owed}, manager holds {held}")),
+    // Every term is zero or more, so the known ones alone can break the rule. A sum that saturates is above any
+    // balance.
+    let (mut owed, mut unknown) = (U256::ZERO, false);
+    let mut add = |term: Option<U256>| match term {
+        Some(term) => owed = owed.saturating_add(term),
+        None => unknown = true,
+    };
+    if state
+        .markets()
+        .any(|(_, market)| market.quote_token == token)
+    {
+        sweep(state).iter().map(withdrawable).for_each(&mut add);
+    } else {
+        state
+            .balances()
+            .filter(|((of, _), _)| *of == token)
+            .for_each(|(_, balance)| add(Some(balance.max(I256::ZERO).into_raw())));
     }
+    if owed > held {
+        Verdict::Broken(format!("withdrawable {owed}, manager holds {held}"))
+    } else if unknown {
+        Verdict::Unknown
+    } else {
+        Verdict::Holds
+    }
+}
+
+/// What an account can withdraw, `max(0, min(collateral - isolated usage, free Cross margin))`. `None` where the
+/// view cannot say.
+///
+/// @sol src/libraries/collateral/LibCollateralValuation.sol `withdrawable` (v0.1.33)
+fn withdrawable(view: &AccountView) -> Option<U256> {
+    let (balances, total) = (view.balances?, view.total?);
+    let cross = balances
+        .collateral
+        .checked_sub(I256::try_from(total.usage).ok()?)?;
+    Some(if cross.is_negative() {
+        U256::ZERO
+    } else {
+        cross.into_raw().min(balances.free_cross)
+    })
 }
 
 /// `market` is in the account's list of markets.

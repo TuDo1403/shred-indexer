@@ -84,9 +84,11 @@ fn an_account_with_unknown_balances_is_unknown_not_broken() {
 fn check_all_names_the_rule_and_the_owner_and_counts_unknowns() {
     let mut s = base(-100 * W);
     overflow(&mut s, 9);
-    // So that the market's rule holds: the open interest is the one position's.
+    // So that the market's and the pool's rules hold: the open interest is the one position's, and the market quotes
+    // in a token the manager does not follow. A quote token's pool is unknown while any account is.
     let config = Market {
         open_interest: 2 * W as u128,
+        quote_token: OTHER,
         ..market()
     };
     s.set_market(M, config);

@@ -32,7 +32,12 @@ counted by rule: never `Holds`, never `Broken`.
 
 - A rule about one venue holds for a book of the other, as an alert's subject is a bare id. Spot rows hold in a state
   that does not follow spot. A spot account row is `Unknown` for every account while any spot book is dropped.
-- `pool.manager_covers_collateral` nets debts: the signed sum of the collateral balances in the token.
+- `pool.manager_covers_collateral` sums what each account can withdraw, not the stored balances: a close credits the
+  winner at once and the loss stays in the open position. For a market's quote token it is the contracts'
+  `LibCollateralValuation.withdrawable` over the account's view (which sums every token's balance: USDC is the only
+  collateral); for another token, the positive balances. Nothing is netted.
+- The `Mirror` rows only mean something on a state that kept its derived values: a loaded or cloned state has none,
+  so the check builds what it then compares. The live run asks them on the sealed state itself, not a copy.
 - A `Mirror` row compares two values in one function (`agree`, `listed`). No public call makes a state disagree with
   itself, so those functions are tested on two values, and the rows on states that hold.
 - `cites` is empty where no suite at contracts v0.1.33 covers the rule, as for spot balances.

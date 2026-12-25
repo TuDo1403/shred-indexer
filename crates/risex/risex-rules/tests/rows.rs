@@ -298,8 +298,8 @@ fn the_mirror_rows_hold_on_a_state_that_kept_its_derived_values() {
             state.take_inexact();
         }
     }
+    assert_mirrors_hold(&state);
     // Kept, not built anew: no book's totals were built a second time.
     let builds = || state.books().map(|(_, book)| book.totals_builds());
     assert!(builds().any(|n| n == 1) && builds().all(|n| n <= 1));
-    assert_mirrors_hold(&state);
 }

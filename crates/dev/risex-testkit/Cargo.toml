@@ -21,4 +21,5 @@ rise-source.workspace = true
 risex-state.workspace = true
 rise-store.workspace = true
 risex-risk.workspace = true
+risex-rules.workspace = true
 risex-views.workspace = true

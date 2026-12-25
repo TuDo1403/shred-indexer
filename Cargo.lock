@@ -4379,6 +4379,7 @@ dependencies = [
  "rise-source",
  "rise-store",
  "risex-risk",
+ "risex-rules",
  "risex-state",
  "risex-views",
 ]

@@ -93,6 +93,7 @@ fn every_number_of_the_contracts_is_ours_after_every_transaction() {
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
         }
         theirs.extend(numbers(&tx["after"]));
+        risex_testkit::assert_rules(&state);
 
         let spot = state.spot().unwrap();
         let mut owed: BTreeMap<Address, I256> = BTreeMap::new();

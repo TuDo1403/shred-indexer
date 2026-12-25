@@ -1,9 +1,9 @@
-//! Cases 13 to 17: a plugin's `extract`, again and again over one state, with what it is told before it.
+//! Cases 13 to 17 and 19: a plugin's `extract`, again and again over one state, with what it is told before it.
 
 use std::hint::black_box;
 
 use alloy::{
-    primitives::{Address, B256, Bytes, Log, LogData, U256},
+    primitives::{Address, B256, Bytes, I256, Log, LogData, U256},
     sol_types::SolEvent,
 };
 use rise_plugin::{At, Keys, Plugin, TxView};
@@ -17,8 +17,16 @@ use risex_delist::Delist;
 use risex_drift::Drift;
 use risex_funding::Funding;
 use risex_limits::Limits;
+use risex_rulewatch::RuleWatch;
 use risex_stale::{Stale, StaleRecord};
-use risex_state::{state::State, touched::Touched};
+use risex_state::{
+    book::Book,
+    ids::{RestingOrderId, Side},
+    spot::{Spot, SpotMarket},
+    state::State,
+    touched::Touched,
+};
+use risex_testkit::one_market::{STEP_PRICE, STEP_SIZE};
 
 use super::start_state;
 
@@ -51,6 +59,9 @@ pub type DelistExtract = Extract<Delist, true, false>;
 /// Case 17: the limits plugin summing the manager's token balances at par, deriving the TVL the global bucket
 /// stands on and comparing both with what it last said; nothing moved, so it says nothing.
 pub type LimitsExtract = Extract<Limits, false, false>;
+
+/// Case 19: the rule plugin noting a spot fill between two accounts, and asking the cheap protocol rules about both.
+pub type RulesExtract = Extract<RuleWatch, true, false>;
 
 impl<P: Plugin<Risex>, const NOTE: bool, const TIME: bool> Extract<P, NOTE, TIME> {
     /// One round: how many records came out.
@@ -239,6 +250,55 @@ impl LimitsExtract {
     }
 }
 
+impl RulesExtract {
+    /// The maker and the taker of the fill noted.
+    pub const USERS: [u32; 2] = [1, 2];
+
+    /// The start state's plugin, started as a run starts it. The fixture has no spot, without which the one rule asked
+    /// today answers at once, so the state is given two spot markets, as mainnet has: in each the maker has an order
+    /// partly filled and not settled, and one behind it.
+    pub fn new() -> Self {
+        let mut state = start_state();
+        let quote = Address::repeat_byte(1);
+        let bases = [Address::repeat_byte(2), Address::repeat_byte(3)];
+        let mut spot = Spot::new([(quote, 6), (bases[0], 18), (bases[1], 18)]);
+        for (id, base) in (1..).zip(bases) {
+            let mut book = Book::new(STEP_SIZE, STEP_PRICE, 0);
+            for (slot, tick) in [(0, 1000), (1, 1010)] {
+                let order = RestingOrderId::new(Side::Sell, Self::USERS[0], slot);
+                book.rest(order, 1000, 0, tick, 0, false)
+                    .expect("the order rests on an empty level");
+            }
+            book.take(1000, 300, 0).expect("the level holds the size");
+            spot.set_market(id, SpotMarket { base, quote }, book);
+        }
+        for user in Self::USERS {
+            for token in [quote, bases[0], bases[1]] {
+                spot.set_balance(token, user, I256::from_raw(U256::from(10u128.pow(24))));
+            }
+        }
+        state.set_spot(Some(spot));
+
+        let mut rules = RuleWatch::from_options(None).expect("no option is valid");
+        let mut records = Vec::new();
+        Plugin::<Risex>::full(&mut rules, &state, &Keys::all(), &mut records);
+        let (logs, mut touched) = transaction(Vec::new());
+        touched.spot.extend(Self::USERS);
+        Self {
+            state,
+            plugin: rules,
+            tx: (logs, touched),
+            records,
+        }
+        .warmed()
+    }
+
+    /// The state every round asks about.
+    pub const fn state(&self) -> &State {
+        &self.state
+    }
+}
+
 macro_rules! default_is_new {
     ($($case:ty),*) => {$(
         impl Default for $case {
@@ -253,5 +313,6 @@ default_is_new!(
     StaleExtract,
     DriftExtract,
     DelistExtract,
-    LimitsExtract
+    LimitsExtract,
+    RulesExtract
 );

@@ -44,6 +44,7 @@ fn setup(name: &'static str) -> (&'static Case, Box<dyn Any>) {
 #[bench::delist_extract(args = ("delist_extract"), setup = setup)]
 #[bench::limits_extract(args = ("limits_extract"), setup = setup)]
 #[bench::host_shred(args = ("host_shred"), setup = setup)]
+#[bench::rules_extract(args = ("rules_extract"), setup = setup)]
 fn case((case, mut data): (&'static Case, Box<dyn Any>)) -> Box<dyn Any> {
     (case.run)(&mut *data);
     data

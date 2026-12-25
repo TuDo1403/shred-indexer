@@ -1,0 +1,21 @@
+[package]
+name = "risex-rulewatch"
+description = "The rule table as a plugin: a page while a cheap protocol rule of risex-rules is broken"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rise-plugin.workspace = true
+risex-rules.workspace = true
+risex-state.workspace = true
+
+[dev-dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-source.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true

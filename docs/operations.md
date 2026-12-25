@@ -132,7 +132,8 @@ label changed them); it is built again`): the inexact pass again, section 17 giv
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
-order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
+order book does not store or that could not be read, a mirror rule broken when a periodic snapshot is due, a block whose
+parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
 state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
 nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet.
 A damaged log with no own snapshot that reads and fits to start from instead (also beside a state of another reducer or config,
@@ -148,6 +149,20 @@ anchor (it cannot know that no range holds its block), so the blocks the run wri
 that lists the log registers its own snapshot at its own block (the same one when `state.snap` has not been rewritten since,
 which fills the gap), so the gap stays otherwise; `risex-audit bootstrap --block <S>` (`<S>` as above) and
 `risex-audit history anchor` fill it. `run` exits with the writer's error as it is.
+
+**A rule is broken.** At each periodic snapshot the run asks a table of rules about the whole state (`risex-rules`), of two
+kinds:
+
+- A **mirror rule** says that two values the indexer derives agree. A broken one means the indexer's own state is wrong
+  (`mirror rule <id> is broken for <owner>: <what differs>`), so it is a stop like the others: no snapshot is written from that
+  state, `run` exits 2 and `serve` parks. The values went wrong at some block since the last snapshot, not at the block named, so
+  do not go on from what is on disk: import the chain's state again (`serve` with `RECOVERY__REIMPORT=true`; `run` with `--import`
+  and with `state.snap` and `log/` moved aside, since it imports only when it finds no state). Keep the log line and the files
+  moved aside: it is a bug of the indexer, to report.
+- A **protocol rule** is the contracts' own. A broken one is a fact about the chain, possibly an attack: the run goes on, and
+  `RulesBroken` pages. The `error` line `a protocol rule is broken` has the rule, how many owners break it and the first five.
+  Compare `state.snap` with the chain at its own block (`risex-audit views`, `risex-audit spot`): equal
+  figures mean the chain broke the rule, different ones that the indexer is wrong.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
 `shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while
@@ -253,7 +268,7 @@ ends the wait (exit 3). Compose waits 90 s.
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
 | Errors were recorded, the run went on past a cause (`--on-error continue`), pending differed from sealed at the end, the stream was lost, fewer than half of the blocks after catch-up sealed from shreds, the run stopped before a block sealed from shreds, or a plugin's output did not reach its consumer (a worker or consumer thread of a plugin ended or panicked, or a write of its output failed) | 1 | final snapshot written, none from the first cause on when `condemned` is set | read `out/report.json` (`condemned`, `stream_closed`, `reducer_errors`, `states_equal`, and for the plugins `monitor.shards_dead`, `monitor.panicked`, `monitor.consumer_gone`, `monitor.consumed.write_errors`); usually start again |
-| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a contract of ours, a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause, except after a block whose parent is not the last one applied (it was neither applied nor logged, so whether a restart meets it again depends on the chain; `serve` parks on its recorded stop all the same): fix the cause first (section 14 for an upgrade) |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a contract of ours, a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a mirror rule broken when a periodic snapshot is due (section 2), a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction (none for a mirror rule: `tx_index` is 4294967295 and the hash zero) | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause, except after a block whose parent is not the last one applied (it was neither applied nor logged, so whether a restart meets it again depends on the chain; `serve` parks on its recorded stop all the same): fix the cause first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
@@ -273,8 +288,8 @@ after catch-up sealed from shreds, the stream was lost, a plugin's output did no
 consumer thread ended or panicked, or a write of its output failed: the report's `monitor.shards_dead`, `monitor.panicked`,
 `monitor.consumer_gone` and `monitor.consumed.write_errors`), or the run failed to start or ended in an error; 2 stopped on a
 cause (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation
-`config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, or a block whose
-parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
+`config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a mirror rule
+broken when a periodic snapshot is due, or a block whose parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
 parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`; `index --once` prints its report and exits 1 when the
 inexact pass failed, the newest anchor was damaged or the anchors cannot be listed, which a range set aside is not: section 17; a standing `index` does not exit for a pass that failed, it counts it, section 8); `api` exits 0 when told to stop and 1 on an error.
@@ -311,6 +326,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `index_passes_total`, `index_failures_total`, `index_covered_block` | the index builder's, from whichever process builds: the `index` process's own `/metrics` (`index --metrics`; compose and helm: port 9091, the only `shred_indexer_` series it serves), or the indexer's with `INDEX__ENABLED=true`; the other publishes none, so there is one series of each. Passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`, or as `the inexact pass failed`, `the newest anchor cannot be read` (a damaged one) or `the anchors cannot be listed`, a pass whose event index was built and counts as done too; a range set aside is neither, section 17), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, 0 before the first tick |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at; the first two are the RISEx glue's gauges; all three are 0 before the first snapshot |
+| `rules_broken`, `rules_unknown` | as old as the last periodic snapshot too, the RISEx glue's, 0 before the first: how many times a protocol rule that pages is broken, one for each rule and owner (section 2; the log names them), and the answers the state could not give (no mark, a dropped book), of every protocol rule. A negative balance is not in the first: it is `accounts_negative_equity` |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
 | `ticked_age_seconds`, `uptime_seconds`, `build_info` | how stale the *(tick)* figures are; the version and contracts tag |
 
@@ -362,6 +378,7 @@ snapshot, and `/healthz` says `starting`.
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning. With `PARTITION` replicas each raise the same alert; the rules take the maximum per `name`, `subject` and `severity`, so it is one alert |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
 | `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error; the gauge is as old as the last periodic snapshot, so it resolves at the first one taken after the account is above zero again (up to 600 blocks, about 10 m) | 0 until the first check |
+| `RulesBroken` (1 m) | the `error` line `a protocol rule is broken` (`rule=`, `count=`, `owners=`); section 2 says how to tell the chain from the indexer; the gauge is as old as the last periodic snapshot, so it resolves at the first one the rule holds in (up to 600 blocks, about 10 m) | 0 until the first check |
 | `AccountCheckOld` (5 m) | periodic snapshots: `shred_indexer_snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |
 
 ## 11. Log lines to search for
@@ -379,6 +396,7 @@ the same value as `serve`, so a bad value is refused by `serve` there.
 |---|---|
 | `the sealed state cannot be trusted: stopping`, and under `serve` `the run stopped on a cause` | a cause, or a block whose parent is not the last one applied (even under `--on-error continue`); stopped: `run` exits 2, `serve` parks after `the run stopped on a cause` |
 | `the sealed state cannot be trusted` (`warn`), then `the run goes on past a cause` | a cause under `--on-error continue`; condemned |
+| `a protocol rule is broken` | `RulesBroken`: the rule, how many owners break it and the first five, at each periodic snapshot (section 2). `a rule that does not page is broken` (`warn`) is the same of a rule that is only counted (`accounts_negative_equity`) |
 | `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
 | `a plugin worker died` | a worker of a plugin that is not critical ended (`plugin=`, `worker=`), once per death: the run goes on without it; restart |
 | `worker N of a critical plugin ended: its output stopped` | a worker thread of a critical plugin died (today only risk's, a monitor shard, is critical); the run ends with an error. Never at one shard (`MONITOR__SHARDS=1`, the default): there a dead risk worker is the pending thread's panic, and the run ends with `the pending thread panicked` |

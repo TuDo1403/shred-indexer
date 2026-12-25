@@ -3,23 +3,34 @@
 
 mod common;
 
-use std::{future::pending, ops::ControlFlow, sync::Arc, time::Duration};
+use std::{
+    future::pending,
+    ops::ControlFlow,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use alloy::primitives::B256;
 use common::{
-    ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, glue, options, own_snapshot,
-    paths, start_from, state, with_snapshot_block,
+    ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, global_rule, glue, options,
+    own_snapshot, paths, start_from, state, with_snapshot_block,
 };
 use rise_engine::{
     drive::{Step, drive, drive_steps},
+    glue::{Gauge, Glue},
     metrics::render,
     phase::{Exit, Phase, PhaseCell},
     run::{RunPaths, run_with_status},
     status::Status,
 };
 use rise_source::shred::StreamStats;
-use risex_indexer::glue::NodeReads;
-use risex_indexer::glue::{NEGATIVE_EQUITY, UNKNOWN, check_accounts, marks};
+use risex_indexer::glue::{
+    NEGATIVE_EQUITY, NodeReads, RULES_BROKEN, RULES_UNKNOWN, UNKNOWN, marks,
+};
+use risex_rules::{Kind, Rule, Verdict};
 use risex_state::CONTRACTS_TAG;
 use tokio::sync::mpsc;
 
@@ -229,21 +240,142 @@ fn a_market_without_a_mark_is_counted() {
     assert_eq!(marks(&state), (1, 1), "no feed has ever priced it");
 }
 
-/// An account below zero is counted, one at zero is not, and the count touches nothing in the state.
+/// The value of the gauge `name` in `audit`.
+fn gauge(audit: &[Gauge], name: &str) -> u64 {
+    audit.iter().find(|gauge| gauge.0 == name).unwrap().2
+}
+
+/// An account below zero is counted and one at zero is not; it is no alarm, and the count touches nothing in the
+/// state. A broken alarm rule is the other gauge, and the log names it.
 #[test]
-fn an_account_below_zero_is_counted() {
+fn the_audit_counts_an_account_below_zero_and_a_broken_protocol_rule() {
+    const BROKEN: &[Rule] = &[
+        global_rule("test.protocol", Kind::Protocol, |_, _| {
+            Verdict::Broken("drained".to_owned())
+        }),
+        // Not the audit's: the sealed side asks it.
+        global_rule("test.mirror", Kind::Mirror, |_, _| {
+            Verdict::Broken("kept 1, computed 2".to_owned())
+        }),
+        global_rule("test.unknown", Kind::Protocol, |_, _| Verdict::Unknown),
+    ];
     let mut state = state();
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
-    assert_eq!(check_accounts(&state), (0, 0));
+    let audit = glue(NoBook).audit(&state);
+    assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 0);
     state.set_balance(
         TOKEN,
         9,
         alloy::primitives::I256::try_from(-3_000_000).unwrap(),
     );
     let before = state.clone();
-    assert_eq!(check_accounts(&state), (1, 0));
+    let audit = glue(NoBook).audit(&state);
+    assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 1);
+    assert_eq!(gauge(&audit, UNKNOWN.0), 0);
+    assert_eq!(gauge(&audit, RULES_BROKEN.0), 0, "not an alarm");
     assert!(state == before);
+
+    let (captured, _guard) = capture();
+    let audit = glue(NoBook).with_rules(BROKEN).audit(&state);
+    assert_eq!(gauge(&audit, RULES_BROKEN.0), 1);
+    assert_eq!(gauge(&audit, RULES_UNKNOWN.0), 1);
+    let log = captured.log();
+    let line = "a protocol rule is broken rule=\"test.protocol\" count=1 owners=[Global]";
+    assert!(log.contains(line), "{log}");
+    assert!(!log.contains("test.mirror"), "{log}");
+}
+
+/// The two account gauges are what the pass before the table counted, on real accounts: over
+/// `risex_views::sweep`, no balances is unknown, and a negative Cross or Isolated balance is negative. The fixture
+/// alone has neither, so it is also asked with an account in debt, and with a market whose book is gone.
+#[test]
+fn the_audit_counts_what_the_old_pass_counted_on_the_replay_fixture() {
+    let whole = risex_testkit::replay_state();
+    let mut indebted = whole.clone();
+    let ((token, user), _) = whole.balances().next().unwrap();
+    let debt = alloy::primitives::I256::try_from(i128::MIN).unwrap();
+    indebted.set_balance(token, user, debt);
+    let mut bookless = whole.clone();
+    let ((market, _), _) = whole.positions().next().unwrap();
+    bookless.take_book(market).unwrap();
+
+    let counts = [whole, indebted, bookless].map(|state| {
+        let (mut negative, mut unknown) = (0, 0);
+        for view in risex_views::sweep(&state) {
+            let Some(balances) = view.balances else {
+                unknown += 1;
+                continue;
+            };
+            let mut isolated = view.markets.iter().filter_map(|leg| leg.isolated);
+            negative += u64::from(
+                balances.cross_balance.is_negative()
+                    || isolated.any(|own| own.balance.is_negative()),
+            );
+        }
+        let audit = glue(NoBook).audit(&state);
+        assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), negative);
+        assert_eq!(gauge(&audit, UNKNOWN.0), unknown);
+        (negative, unknown)
+    });
+    assert_eq!((counts[0], counts[1]), ((0, 0), (1, 0)));
+    assert!(counts[2].1 > 0, "{counts:?}");
+}
+
+/// The mirror rules are asked once for each snapshot written, and not at the blocks that pass while the write
+/// before still runs: no snapshot is of a state they did not see, and a slow write does not repeat the pass.
+#[test]
+fn the_mirror_rules_are_asked_once_for_each_snapshot() {
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    const RULES: &[Rule] = &[
+        global_rule("test.mirror", Kind::Mirror, |_, _| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Verdict::Holds
+        }),
+        // The audit is part of the write: the first is still running when the last block is applied.
+        global_rule("test.slow", Kind::Protocol, |_, _| {
+            std::thread::sleep(Duration::from_millis(400));
+            Verdict::Holds
+        }),
+    ];
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = own_snapshot(dir.path());
+        rise_store::write(
+            &snapshot,
+            &risex_state::reducer_version(),
+            4153,
+            START - 1,
+            SNAPSHOT_HASH,
+            999,
+            &state(),
+        )
+        .unwrap();
+        let mut options = options();
+        options.snapshot_every = 1;
+        let (_keep, shreds) = mpsc::channel(1);
+        let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+        let report = run_with_status(
+            &paths(dir.path()),
+            &options,
+            start_from(Some(&snapshot), None),
+            shreds,
+            VecSource {
+                blocks: with_snapshot_block(blocks(4)),
+                latency: Duration::ZERO,
+            },
+            Arc::new(glue(NoBook).with_rules(RULES)),
+            tokio::time::sleep(Duration::from_millis(300)),
+            pending(),
+            None,
+            Some(status),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.blocks, 4);
+        assert_eq!(ASKED.load(Ordering::Relaxed), report.snapshots_written);
+        assert!((1..4).contains(&report.snapshots_written), "{report:?}");
+    });
 }
 
 /// A history snapshot write that fails is counted in the status and rendered in the metrics, and the run's report
@@ -370,38 +502,15 @@ fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
             .iter()
             .map(|&(name, _, value)| (name, value))
             .collect();
-        assert_eq!(audit, [(NEGATIVE_EQUITY.0, 1), (UNKNOWN.0, 0)]);
+        // The manager holds nothing of the token, and the one account has no claim on it: no alarm.
+        assert_eq!(
+            audit,
+            [
+                (NEGATIVE_EQUITY.0, 1),
+                (UNKNOWN.0, 0),
+                (RULES_BROKEN.0, 0),
+                (RULES_UNKNOWN.0, 0)
+            ]
+        );
     });
-}
-
-/// Settled collateral below zero is not a loss while the open positions' unsettled value covers it: the
-/// account is counted only when its Cross balance, or an Isolated position's own balance, is below zero.
-#[test]
-fn an_account_is_below_zero_by_its_margin_balance_not_its_settled_collateral() {
-    use alloy::primitives::{I256, U256};
-    use risex_indexer::glue::below_zero;
-    use risex_state::margin::Balances;
-    let view = |collateral: i64, cross: i64| risex_views::AccountView {
-        user: 9,
-        markets: Vec::new(),
-        stored: Some(I256::try_from(collateral).unwrap()),
-        total: None,
-        balances: Some(Balances {
-            collateral: I256::try_from(collateral).unwrap(),
-            cross_balance: I256::try_from(cross).unwrap(),
-            free_cross: U256::ZERO,
-        }),
-        cross_health: None,
-    };
-    assert_eq!(
-        below_zero(&view(-5, 7)),
-        Some(false),
-        "covered by its positions"
-    );
-    assert_eq!(below_zero(&view(5, -7)), Some(true));
-    assert_eq!(
-        below_zero(&view(-5, 0)),
-        Some(false),
-        "at zero is not below"
-    );
 }

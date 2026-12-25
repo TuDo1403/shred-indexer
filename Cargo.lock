@@ -4268,6 +4268,7 @@ dependencies = [
  "risex-layout",
  "risex-limits",
  "risex-risk",
+ "risex-rules",
  "risex-stale",
  "risex-state",
  "risex-testkit",

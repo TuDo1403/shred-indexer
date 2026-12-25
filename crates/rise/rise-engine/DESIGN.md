@@ -21,7 +21,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 | `src/pending.rs` | `PendingSide`: applies shreds to the pending state, the rollback's `restore`, the thread, signal forwarding. |
 | `src/sealed.rs`, `sealed/snapshots.rs` | `SealedSide`: applies sealed blocks, logs them, finds causes, records the stop; the snapshot writers. |
 | `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
-| `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R>`: the dapp's report `R` is flattened and read through `Deref`. |
+| `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R>`: the dapp's report `R` is flattened beside the engine's fields (one JSON object) and read through `Deref`. |
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
 | `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share; `report.rs`: `HostReport`, `Totals`. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
@@ -35,6 +35,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 - A rollback's copy is the sealed state after exactly the blocks sent before the request (`split.rs`).
 - After a cause the run stops and writes no state; with `--on-error continue` it goes on, condemned: never settled, never
   proved (`RunReport::condemned`); `OnError::stops` is the one place the flag is read (`bin/risex-indexer/tests/run.rs`).
+- `Glue::drift` passes the sealed state itself before each periodic copy: `snapshot_due` answers once for both (`tests/status.rs`).
 - The run's state is one `Phase` in one `PhaseCell` (in `Progress`), moved only by `Phase::on`: the run starts it, the
   pending side makes it live at the first seal from shreds and the loop makes it draining at the stop, the sealed
   side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
@@ -53,8 +54,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 
 - `Glue` is a trait with a RISEx implementation in the binary, not a toy dapp here: the engine's
   tests are the binary's, over RISEx, so no test stands in for the real reducer.
-- `RunReport<R>` keeps the report's JSON as it was: the dapp's fields sit beside the engine's, read through `Deref`.
 - `Service` counts the index builder's passes and the history service's figures and `/metrics` exports them: a log with
   an index beside it is an engine concept (any dapp's events can be indexed); moving them into the glue buys nothing.
-- A reducer error on the pending side is logged from `Dapp::first_error`: `warn` for a block's first, `debug` after.
-- `Glue::causes` takes what `apply` reported before the block (`Since`), counted by the sealed side from `Applied`.
+- A reducer error on the pending side is logged from `Dapp::first_error`: `warn` for a block's first, `debug` after. `Glue::causes`
+  takes what `apply` reported before the block (`Since`), counted by the sealed side from `Applied`.

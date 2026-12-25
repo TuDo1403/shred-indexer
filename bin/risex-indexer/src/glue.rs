@@ -17,10 +17,11 @@ use rise_plugin::Partition;
 use rise_source::Block;
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
+use risex_rules::{Kind, RULES, Rule, check_all_with};
 use risex_state::state::State;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::{
     block_causes::of_block, grid::confirm_grid, monitor::MonitorOptions, plugins,
@@ -30,7 +31,7 @@ use crate::{
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
 
-/// The name and help text of each of the four gauges `figures` and `audit` return, public for the tests, which take
+/// The name and help text of each of the six gauges `figures` and `audit` return, public for the tests, which take
 /// each by its name and not by its place in [`GAUGES`]. This one counts the markets the pending state holds
 /// (`figures`).
 pub const MARKETS: (&str, &str) = (
@@ -53,9 +54,33 @@ pub const UNKNOWN: (&str, &str) = (
     "Accounts whose risk verdict is unknown in that same state.",
 );
 
-/// The four gauges as `(name, help)`. `gauges` lists them, and `tests/metrics.rs` builds its snapshots from them, so
+/// How many owners break a protocol rule that is an alarm, in the same last copied state (`audit`).
+pub const RULES_BROKEN: (&str, &str) = (
+    "shred_indexer_rules_broken",
+    "Owners that break a protocol rule that pages, one for each rule broken, in that same state: the log names them.",
+);
+/// The verdicts of protocol rules the same last copied state could not give (`audit`).
+pub const RULES_UNKNOWN: (&str, &str) = (
+    "shred_indexer_rules_unknown",
+    "Verdicts of protocol rules that same state could not give.",
+);
+
+/// The six gauges as `(name, help)`. `gauges` lists them, and `tests/metrics.rs` builds its snapshots from them, so
 /// the table of what the service exposes is checked against these names and not against a copy.
-pub const GAUGES: [(&str, &str); 4] = [MARKETS, WITHOUT_MARK, NEGATIVE_EQUITY, UNKNOWN];
+pub const GAUGES: [(&str, &str); 6] = [
+    MARKETS,
+    WITHOUT_MARK,
+    NEGATIVE_EQUITY,
+    UNKNOWN,
+    RULES_BROKEN,
+    RULES_UNKNOWN,
+];
+
+/// The rule behind [`NEGATIVE_EQUITY`] and [`UNKNOWN`].
+const EQUITY_RULE: &str = "account.equity_not_negative";
+
+/// How many of the owners that break a rule its log line names.
+const OWNERS_NAMED: usize = 5;
 
 /// What a run reads from the node besides blocks, each at the block's hash: the order book's grid and storage words.
 pub trait NodeReads {
@@ -98,34 +123,6 @@ pub fn marks(state: &State) -> (u32, u32) {
         without += u32::from(state.prices(id).is_none());
     }
     (markets, without)
-}
-
-/// Whether the account owes more than it holds: its Cross balance, or an Isolated position's own balance, is
-/// below zero. Settled collateral alone is not the test: it is below zero for a healthy account whose open
-/// positions' unsettled value covers it. `None` when the balances are unknown.
-pub fn below_zero(view: &risex_views::AccountView) -> Option<bool> {
-    let balances = view.balances?;
-    Some(
-        balances.cross_balance.is_negative()
-            || view
-                .markets
-                .iter()
-                .any(|leg| leg.isolated.is_some_and(|own| own.balance.is_negative())),
-    )
-}
-
-/// Accounts of `state` that are [`below_zero`], and accounts whose risk facts are unknown.
-/// One pass over every account (`risex_views::sweep`): it runs where a copy of the state is already being
-/// written, never on either loop.
-pub fn check_accounts(state: &State) -> (u64, u64) {
-    let (mut negative, mut unknown) = (0, 0);
-    for view in risex_views::sweep(state) {
-        match below_zero(&view) {
-            Some(below) => negative += u64::from(below),
-            None => unknown += 1,
-        }
-    }
-    (negative, unknown)
 }
 
 /// What a run's report carries that is RISEx's: its settling of inexact marks and what its sealed side found
@@ -199,6 +196,8 @@ pub struct RisexGlue<B> {
     /// The storage layout files: with them a mark the reducer raises is set from the storage words of its
     /// shred or block (see [`Exact`]). Without them marks stay as the reducer leaves them.
     exact: Option<ExactFiles>,
+    /// The table `drift` and `audit` ask.
+    rules: &'static [Rule],
     sealed: Mutex<SealedState>,
 }
 
@@ -214,6 +213,7 @@ impl<B> RisexGlue<B> {
             partition: Partition::default(),
             effects: None,
             exact: None,
+            rules: RULES,
             sealed: Mutex::default(),
         }
     }
@@ -250,6 +250,13 @@ impl<B> RisexGlue<B> {
     #[must_use]
     pub fn with_exact(mut self, exact: Option<ExactFiles>) -> Self {
         self.exact = exact;
+        self
+    }
+
+    /// The same, asking `rules` in place of the table, for a test.
+    #[must_use]
+    pub const fn with_rules(mut self, rules: &'static [Rule]) -> Self {
+        self.rules = rules;
         self
     }
 
@@ -349,6 +356,19 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         causes
     }
 
+    /// The first broken mirror rule. One the state cannot answer is no cause; it is logged, since no gauge counts it.
+    fn drift(&self, state: &State) -> Option<String> {
+        let checked = check_all_with(self.rules, |rule| rule.kind == Kind::Mirror, state);
+        if !checked.unknown.is_empty() {
+            warn!(unknown = ?checked.unknown, "mirror rules could not be checked");
+        }
+        let broken = checked.broken.first()?;
+        let (id, owner, detail) = (broken.rule.id, broken.owner, &broken.detail);
+        Some(format!(
+            "mirror rule {id} is broken for {owner:?}: {detail}"
+        ))
+    }
+
     /// Settles the marks `block` raised from the contracts' storage at its end. A block that raised none
     /// makes no call. A read that fails after its retries leaves the marks, counted as unpatched and logged:
     /// an unsettled mark has never been a cause to stop, and a failed read is no more than that.
@@ -400,10 +420,34 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     }
 
     fn audit(&self, state: &State) -> Vec<Gauge> {
-        let (negative_equity, unknown) = check_accounts(state);
+        let checked = check_all_with(self.rules, |rule| rule.kind == Kind::Protocol, state);
+        let (mut negative_equity, mut rules_broken) = (0, 0);
+        // The pass goes rule by rule, so the breaks of one rule are together.
+        for breaks in checked.broken.chunk_by(|a, b| a.rule.id == b.rule.id) {
+            let (rule, count) = (breaks[0].rule, breaks.len() as u64);
+            let owners: Vec<_> = breaks.iter().take(OWNERS_NAMED).map(|b| b.owner).collect();
+            if rule.id == EQUITY_RULE {
+                negative_equity = count;
+            }
+            if rule.alarm {
+                rules_broken += count;
+                error!(rule = rule.id, count, ?owners, "a protocol rule is broken");
+            } else {
+                warn!(
+                    rule = rule.id,
+                    count,
+                    ?owners,
+                    "a rule that does not page is broken"
+                );
+            }
+        }
+        let equity = checked.unknown.iter().find(|(id, _)| *id == EQUITY_RULE);
+        let rules_unknown = checked.unknown.iter().map(|(_, count)| count).sum();
         vec![
             (NEGATIVE_EQUITY.0, NEGATIVE_EQUITY.1, negative_equity),
-            (UNKNOWN.0, UNKNOWN.1, unknown),
+            (UNKNOWN.0, UNKNOWN.1, equity.map_or(0, |(_, count)| *count)),
+            (RULES_BROKEN.0, RULES_BROKEN.1, rules_broken),
+            (RULES_UNKNOWN.0, RULES_UNKNOWN.1, rules_unknown),
         ]
     }
 

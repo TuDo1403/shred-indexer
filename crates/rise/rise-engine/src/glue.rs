@@ -61,6 +61,14 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
     fn causes(&self, sealed: &D, block: &Block, since: Since)
     -> impl Future<Output = Vec<Stopped>>;
 
+    /// What makes the sealed state disagree with itself, if anything: a cause of the block it is asked at. Asked on
+    /// the sealed loop when a periodic snapshot is due, before the state is copied: a copy builds every derived
+    /// value anew, so only the state itself can show one that went wrong.
+    fn drift(&self, state: &D::State) -> Option<String> {
+        let _ = state;
+        None
+    }
+
     /// Settles what the events of `block` could not say, from the node at the end of the block. A failure
     /// leaves things as they are: it is not a cause.
     fn settle(&self, sealed: &mut D, block: &Block) -> impl Future<Output = ()>;

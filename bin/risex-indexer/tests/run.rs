@@ -14,8 +14,9 @@ use std::{
 use alloy::primitives::{Address, B256, I256, Log};
 use common::{
     ALICE, CM, POLL, PanicsPast, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks,
-    blocks_opening_a_market, capture, deposit, glue, log_config, options, own_snapshot, paths,
-    run_from_logged, run_started, shreds, start_from, state, with_snapshot_block,
+    blocks_opening_a_market, capture, deposit, global_rule, glue, log_config, options,
+    own_snapshot, paths, run_from_logged, run_started, shreds, start_from, state,
+    with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_log::LogHandle;
@@ -24,6 +25,7 @@ use rise_source::{Block, BlockSource, TxLogs};
 use risex_dapp::Risex;
 use risex_indexer::glue::{NodeReads, RisexGlue};
 use risex_indexer::start::Start;
+use risex_rules::{Kind, Rule, Verdict};
 use risex_state::state::State;
 
 fn tokens(n: u64) -> I256 {
@@ -424,6 +426,110 @@ fn a_continued_run_with_no_cause_writes_its_snapshots() {
         )
         .unwrap();
         assert_eq!(header.block, START + 2);
+    });
+}
+
+const BROKEN_MIRROR: &[Rule] = &[global_rule("test.mirror", Kind::Mirror, |_, _| {
+    Verdict::Broken("kept 1, computed 2".to_owned())
+})];
+
+/// A run over `blocks` with the rules of `rules`.
+async fn run_with_rules(
+    dir: &Path,
+    blocks: Vec<Block>,
+    options: &RunOptions,
+    rules: &'static [Rule],
+) -> RunReport {
+    let shreds = shreds(&blocks);
+    let glue = glue(no_grids()).with_rules(rules);
+    run_with_glue(dir, blocks, shreds, options, glue)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_broken_mirror_rule_when_a_snapshot_is_due_stops_the_run_and_leaves_no_snapshot() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let options = RunOptions {
+            snapshot_every: 2,
+            ..options()
+        };
+        let report = run_with_rules(dir.path(), blocks(4), &options, BROKEN_MIRROR).await;
+        assert_eq!(report.exit_code(), 2);
+        assert_eq!(report.snapshots_written, 0);
+        // At the block the first snapshot is due, after every transaction of it.
+        let stopped = report.stopped_on.unwrap();
+        assert_eq!(
+            (stopped.block, stopped.tx_index, stopped.tx_hash),
+            (START + 1, u32::MAX, B256::ZERO)
+        );
+        assert_eq!(
+            stopped.cause,
+            "mirror rule test.mirror is broken for Global: kept 1, computed 2"
+        );
+        assert!(!dir.path().join("out.snap").exists());
+    });
+}
+
+/// The cause of a transaction is the news when the block's state then breaks a mirror rule too.
+#[test]
+fn a_transactions_cause_comes_before_a_broken_mirror_rule_of_its_block() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let options = RunOptions {
+            snapshot_every: 2,
+            ..options()
+        };
+        let report =
+            run_with_rules(dir.path(), blocks_with_an_error(), &options, BROKEN_MIRROR).await;
+        let stopped = report.stopped_on.unwrap();
+        assert_eq!((stopped.block, stopped.tx_index), (START + 1, 0));
+        assert!(stopped.cause.contains("no user id"), "{}", stopped.cause);
+    });
+}
+
+#[test]
+fn a_run_that_continues_past_a_broken_mirror_rule_is_condemned_and_writes_no_snapshot() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let options = RunOptions {
+            on_error: OnError::Continue,
+            snapshot_every: 1,
+            ..options()
+        };
+        let report = run_with_rules(dir.path(), blocks(4), &options, BROKEN_MIRROR).await;
+        assert_eq!(report.stopped_on, None);
+        assert_eq!(report.condemned, Some((START, u32::MAX)));
+        assert_eq!((report.blocks, report.snapshots_written), (4, 0));
+        assert!(!dir.path().join("out.snap").exists());
+    });
+}
+
+#[test]
+fn no_mirror_rule_is_asked_where_no_snapshot_is_due() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_with_rules(dir.path(), blocks(4), &options(), BROKEN_MIRROR).await;
+        assert!(report.ok(), "{report:?}");
+    });
+}
+
+#[test]
+fn a_broken_protocol_rule_does_not_stop_the_run() {
+    const BROKEN: &[Rule] = &[global_rule("test.protocol", Kind::Protocol, |_, _| {
+        Verdict::Broken("drained".to_owned())
+    })];
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let options = RunOptions {
+            snapshot_every: 1,
+            ..options()
+        };
+        let report = run_with_rules(dir.path(), blocks(4), &options, BROKEN).await;
+        assert_eq!(report.stopped_on, None);
+        assert!(report.snapshots_written >= 1, "{report:?}");
+        assert!(report.ok(), "{report:?}");
     });
 }
 

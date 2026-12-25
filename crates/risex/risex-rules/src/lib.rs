@@ -172,14 +172,14 @@ impl Levels {
     }
 }
 
-/// Every rule of `rules` for every owner of its level.
-pub fn check_all_with(rules: &'static [Rule], state: &State) -> Checked {
+/// Every rule of `rules` that `wanted` accepts, for every owner of its level.
+pub fn check_all_with(rules: &'static [Rule], wanted: fn(&Rule) -> bool, state: &State) -> Checked {
     let mut levels = Levels::default();
     let mut checked = Checked {
         broken: Vec::new(),
         unknown: Vec::new(),
     };
-    for rule in rules {
+    for rule in rules.iter().filter(|rule| wanted(rule)) {
         let mut unknown = 0;
         // shortcut: each account rule builds its own view, share one view per account when the table has many account rows
         for &owner in levels.of(state, rule.level) {
@@ -200,9 +200,9 @@ pub fn check_all_with(rules: &'static [Rule], state: &State) -> Checked {
     checked
 }
 
-/// [`check_all_with`] over [`RULES`].
+/// [`check_all_with`] over all of [`RULES`].
 pub fn check_all(state: &State) -> Checked {
-    check_all_with(RULES, state)
+    check_all_with(RULES, |_| true, state)
 }
 
 /// Every [`Cost::Cheap`] rule of `rules` that `wanted` accepts, for each of `accounts` and every owner of the

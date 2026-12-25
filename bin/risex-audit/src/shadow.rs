@@ -144,7 +144,7 @@ impl Watch {
 
     /// Every rule over the whole state, and what they found over the run into `report`.
     fn finish(mut self, state: &State, block: u64, report: &mut ShadowReport) -> Vec<RuleRow> {
-        let checked = check_all_with(self.rules, state);
+        let checked = check_all_with(self.rules, |_| true, state);
         for broken in checked.broken {
             self.found
                 .note(block, None, broken.rule, broken.owner, broken.detail);

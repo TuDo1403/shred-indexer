@@ -5,7 +5,7 @@
 #   scripts/check-metrics.sh --self-test   the script's own cases, on a throwaway tree
 #
 # The metrics the service exposes are the table in bin/risex-indexer/tests/metrics.rs (a test keeps it equal
-# to what `render` writes, the dapp's four gauges by the names the glue lists). Every `shred_indexer_*` name in
+# to what `render` writes, the dapp's six gauges by the names the glue lists). Every `shred_indexer_*` name in
 # deploy/prometheus/alerts.yml and in deploy/grafana/dashboards must be one of them, or a histogram's `_bucket`, `_sum`
 # or `_count`. Every other file that names a metric is not read, whichever it is (alerts.test.yml, deploy/helm/README.md,
 # docs/operations.md and docs/architecture.md among them). Metrics of Prometheus itself (`up`) are not the service's and

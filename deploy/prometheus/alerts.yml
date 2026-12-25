@@ -30,12 +30,13 @@
 # A rule over `increase()` keeps firing after its cause is fixed, until its window empties of it: 10 minutes for
 # ShredStreamGaps, Rollbacks, EventLogDropping, MonitorOverflows, HistoryInternalErrors and the two feed rules; 5
 # minutes for HistoryRefreshFailing; 1 hour for SnapshotFailures and ReimportedAfterStop; 2 hours for IndexFailing; 3
-# hours for HistorySnapshotFailures. AccountsNegativeEquity reads a gauge as old as the last periodic snapshot.
+# hours for HistorySnapshotFailures. AccountsNegativeEquity and RulesBroken read gauges as old as the last periodic
+# snapshot.
 # HistoryNotServing (a gauge) and IndexStalled (true only while nothing moves) have no window to empty: they resolve at
 # the first evaluation that sees the cause gone. Where each says so: ShredStreamGaps, Rollbacks, EventLogDropping and
 # MonitorOverflows in their rows of docs/operations.md section 10; the two feed rules, the three history rules,
-# IndexStalled and AccountsNegativeEquity in their comments and rows; the others in their comments, their summaries and
-# their rows.
+# IndexStalled, AccountsNegativeEquity and RulesBroken in their comments and rows; the others in their comments, their
+# summaries and their rows.
 groups:
   - name: shred-indexer
     rules:
@@ -296,6 +297,14 @@ groups:
         for: 5m
         annotations:
           summary: "An account's Cross balance or an Isolated position's balance is below zero in the last checked state: bad debt, or a state error. Read verdicts.jsonl."
+      # As old as the last periodic snapshot too: it resolves at the first one the rule holds in.
+      - alert: RulesBroken
+        expr: shred_indexer_rules_broken > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A protocol rule is broken in the last checked state: the log names the rule and its first owners (`a protocol rule is broken`); docs/operations.md section 2."
       - alert: AccountCheckOld
         expr: changes(shred_indexer_accounts_checked_block[30m]) == 0 and shred_indexer_uptime_seconds > 1800 and shred_indexer_parked == 0 and shred_indexer_importing == 0
         for: 5m

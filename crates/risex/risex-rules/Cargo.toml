@@ -1,0 +1,19 @@
+[package]
+name = "risex-rules"
+description = "The table of state rules by owner, and the passes over it"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+risex-state.workspace = true
+risex-views.workspace = true
+
+[dev-dependencies]
+# Test-only: the one-market state the views are tested on.
+risex-testkit.workspace = true

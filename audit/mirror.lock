@@ -60,6 +60,11 @@ src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:558 _sett
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:558 _settleNextSlice d3ba980ef900b110 crates/risex/risex-state/src/perps/taker.rs::slices
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:579 _settleSlice 59dc73dc3bf05433 crates/risex/risex-state/src/perps/taker.rs::replay
 src/libraries/exchanges/perps/funding-rate/LibFundingRateV2.sol:146 seed 75d36786fd4fb742 crates/risex/risex-state/src/state.rs::Funding::restart
+src/libraries/exchanges/spot/LibSpotDeferredProjection.sol:106 getProjectedBalanceAndTotalLocked 2d8ed5d75f7f0545 crates/risex/risex-state/src/spot/amounts.rs::Spot::amounts
+src/libraries/exchanges/spot/LibSpotDeferredProjection.sol:152 _computeMarketTokenProjection 3ea1d9f13f8275cf crates/risex/risex-state/src/spot/amounts.rs::Spot::amounts
+src/libraries/exchanges/spot/LibSpotHooks.sol:34 onAddToBook 06af87a7b5e60495 crates/risex/risex-state/src/spot/amounts.rs::Spot::stored_lock
+src/libraries/exchanges/spot/LibSpotHooks.sol:73 onRemoveFromBook ddfd43fd4c1210d7 crates/risex/risex-state/src/spot/amounts.rs::Spot::stored_lock
+src/libraries/exchanges/spot/LibSpotSettlement.sol:51 computeFee b6f36289a5306ae9 crates/risex/risex-state/src/spot/reduce.rs::Spot::settle_maker_chunk
 src/libraries/misc/LibConstant.sol:49 BPS_DENOMINATOR c2dab673950bd728 crates/risex/risex-state/src/sol/LibConstant.rs::BPS_DENOMINATOR
 src/libraries/misc/LibConstant.sol:66 CLOSEOUT_MARGIN_FACTOR 6b221f98f1031d3c crates/risex/risex-state/src/sol/LibConstant.rs::CLOSEOUT_MARGIN_FACTOR
 src/libraries/misc/LibMathHelper.sol:20 toWad 9ca2fb51471849f1 crates/risex/risex-state/src/sol/LibMathHelper.rs::toWad
@@ -77,7 +82,7 @@ src/libraries/oracles/LibStorkFeed.sol:510 _validate f0687b082cf85dd5 crates/ris
 src/libraries/oracles/LibStorkFeed.sol:524 resolveMaxAge 484bc7e4c7e81efb crates/risex/risex-state/src/oracle.rs::Feed::price
 src/libraries/oracles/LibStorkFeed.sol:531 _ageNs a88d37d79db4a8cd crates/risex/risex-state/src/oracle.rs::Feed::price
 src/libraries/oracles/LibStorkFeed.sol:538 _secondsToNs 90bae3c081cdc9d2 crates/risex/risex-state/src/oracle.rs::Feed::price
-src/libraries/order-book/LibMatchingEngine.sol:332 _settleTakeLevel 9c061fe0de7caeb4 crates/risex/risex-state/src/perps/orders.rs::whole_steps
+src/libraries/order-book/LibMatchingEngine.sol:332 _settleTakeLevel 9c061fe0de7caeb4 crates/risex/risex-state/src/book/event.rs::whole_steps
 src/libraries/order-book/LibOrderBookQuote.sol:24 quoteMakerFill 663c3268a4e68bd5 crates/risex/risex-state/src/sol/LibOrderBookQuote.rs::quoteMakerFill
 src/libraries/order-book/LibOrderRemoval.sol:34 remove 30bab2a25f1ed56b crates/risex/risex-state/src/book.rs::Book::cancel
 src/libraries/order-book/LibOrderRemoval.sol:85 finalizeOrRetain 23b8f52deeb57593 crates/risex/risex-state/src/book.rs::Book::finalize_or_retain
@@ -93,7 +98,7 @@ src/libraries/storages/perps/market/TrustedMakerStorage.sol:39 marginScaleOf 8d8
 src/protocols/collateral/extensions/CollateralPerps.sol:89 getStoredTotalTokenBalanceInUSDCByUserId e22d38077205f52e crates/risex/risex-views/src/account.rs::stored
 src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:112 settleDelisted a33e115161847d44 crates/risex/risex-state/src/perps/fills.rs::Perps::settle_delisted
 src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding be4e0129fa519485 crates/risex/risex-state/src/state.rs::Funding::restart
-src/protocols/fee/FeeManager.sol:842 _addBuilderFeeBps 444646ee3467c382 crates/risex/risex-state/src/perps/orders.rs::composite_rate
+src/protocols/fee/FeeManager.sol:842 _addBuilderFeeBps 444646ee3467c382 crates/risex/risex-state/src/book/event.rs::composite_rate
 src/protocols/oracles/extensions/OraclePerps.sol:87 getPerpsPrices 867730ef9ce9001b crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:247 _viewFeeds 007ee49360c3c054 crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:259 _frozenPrices 55fa577cfdf545ef crates/risex/risex-state/src/oracle.rs::Oracle::prices
@@ -103,7 +108,7 @@ src/protocols/oracles/extensions/OraclePerps.sol:294 _prices d60f165ccc5c1d59 cr
 src/protocols/oracles/extensions/OraclePerps.sol:307 _mark 6be7f59e00aa1d3c crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:319 _median ea8dfe74158c6266 crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:363 getPerpsExternalMarkPrice 3a7e7144c8a3cbec crates/risex/risex-state/src/oracle.rs::Oracle::external_mark
-src/protocols/order-book/OrdersManager.sol:664 _emitPlaceOrder 6095f774ea438f69 crates/risex/risex-state/src/perps/orders.rs::composite_rate
+src/protocols/order-book/OrdersManager.sol:664 _emitPlaceOrder 6095f774ea438f69 crates/risex/risex-state/src/book/event.rs::composite_rate
 src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice 612a657f772d8fe8 crates/risex/risex-views/src/market.rs::size_until_price
 src/protocols/order-book/extensions/OrderBookViews.sol:58 getCurrentFillBoundary 2d8a05afb6c9d06e crates/risex/risex-state/src/book/query.rs::Book::fill_boundary
 src/protocols/order-book/extensions/OrderBookViews.sol:78 _computeCurrentFillBoundary cd5e3c39e9447828 crates/risex/risex-state/src/book/query.rs::Book::fill_boundary

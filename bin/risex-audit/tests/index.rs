@@ -252,6 +252,8 @@ fn anchor_with_user_six(dir: &Path) {
         account_registry: a(0xa6),
         oracle: a(0xa7),
         stork: a(0xa8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.register(a(6), 6);
     let path = dir.join("start-9.snap");
@@ -373,6 +375,8 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
             account_registry: a(0xa6),
             oracle: a(0xa7),
             stork: a(0xa8),
+            spot_manager: Address::repeat_byte(0x5a),
+            token_manager: Address::repeat_byte(0x5b),
         });
         state.register(a(5), 55);
         let path = conflict.path().join("start-9.snap");

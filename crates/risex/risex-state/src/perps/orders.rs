@@ -2,7 +2,10 @@
 //! taker levels and maker chunks, and the book steps they drive.
 
 use crate::{
-    book::{Book, BookError, Cancelled, Chunk},
+    book::{
+        Book, BookError, Cancelled, Chunk,
+        event::{composite_rate, place, whole_steps},
+    },
     gaps::{Gaps, credit_maker_chunk, staged_gaps},
     ids::{RestingOrderId, Side, WideOrderId},
     math::MathError,
@@ -16,30 +19,6 @@ use crate::{
 use alloy::primitives::{I256, U256};
 use risex_abi::RisexEvents;
 use serde::{Deserialize, Serialize};
-
-/// A fill size in steps. The contract only ever fills whole steps.
-///
-/// @sol src/libraries/order-book/LibMatchingEngine.sol:332 `_settleTakeLevel`
-fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
-    let broken = BookError::Inconsistent("fill size is not a whole number of steps");
-    if step_size == 0 {
-        return Err(broken);
-    }
-    let (steps, rest) = size.div_rem(U256::from(step_size));
-    if !rest.is_zero() {
-        return Err(broken);
-    }
-    u32::try_from(steps).map_err(|_| broken)
-}
-
-/// A base rate plus the builder's, as the contract stores it in an `int16`: above that it reverts.
-///
-/// @sol src/protocols/fee/FeeManager.sol:842 `_addBuilderFeeBps`
-/// @sol src/protocols/order-book/OrdersManager.sol:664 `_emitPlaceOrder`
-fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
-    i16::try_from(i32::from(base) + i32::from(builder))
-        .map_err(|_| BookError::Inconsistent("composite fee rate does not fit int16"))
-}
 
 /// One taker placement's levels, summed until its `PlaceOrder` (the contract's transient accumulator, R§2.1).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -88,24 +67,7 @@ impl Perps {
                 e.orderParams.priceTicks.to(),
             )?;
         }
-        let booked = self.book_op(shared, e.marketId, |book| {
-            for (tick, match_seq) in &segments {
-                let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
-                book.set_taker_fee(*tick, *match_seq, rate)?;
-            }
-            if id.is_resting() {
-                // The event's size is the request; what the placement took first is not queued (Q§2.1).
-                book.rest(
-                    RestingOrderId(id.0 >> 1),
-                    e.orderParams.sizeSteps,
-                    filled,
-                    e.orderParams.priceTicks.to(),
-                    composite_rate(e.fee.makerFeeBps, e.fee.builderFeeBps)?,
-                    e.orderParams.reduceOnly,
-                )?;
-            }
-            Ok(id.is_resting() || !segments.is_empty())
-        })?;
+        let booked = self.book_op(shared, e.marketId, |book| place(book, e, filled, &segments))?;
         if booked.is_some() && id.is_resting() {
             self.note_user_market(e.marketId, id.owner());
         }

@@ -19,12 +19,16 @@ use risex_state::{
 };
 use serde::Serialize;
 
-use crate::diff::{diff_books, diff_gaps, diff_oracle};
+use crate::{
+    diff::{diff_books, diff_gaps, diff_oracle},
+    statediff_spot::diff_spot,
+};
 
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct StateDiff {
-    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `maker`, `book`, `gaps` or `oracle`.
+    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `maker`, `book`, `gaps`, `oracle` or
+    /// `spot`.
     pub area: &'static str,
     /// Which instance: `market 2 user 9`.
     pub key: String,
@@ -413,6 +417,8 @@ pub fn diff_states(
         &left.isolated_release(),
         &right.isolated_release(),
     );
+
+    compared("spot", diff_spot(left, right, &mut field));
 
     let books: BTreeSet<u16> = both
         .iter()

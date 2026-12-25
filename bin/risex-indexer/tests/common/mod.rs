@@ -75,6 +75,8 @@ pub fn state() -> State {
         account_registry: contract(6),
         oracle: contract(7),
         stork: contract(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
@@ -197,14 +199,15 @@ pub fn own_snapshot(dir: &Path) -> PathBuf {
     dir.join("in.snap")
 }
 
-/// The config [`state`] was imported under: its nine contracts (`keeper` for the limit keeper, which a test moves)
+/// The config [`state`] was imported under: its eleven contracts (`keeper` for the limit keeper, which a test moves)
 /// and the collateral `tokens` with their decimals, which an import seeds exactly.
 pub fn config(keeper: Address, tokens: &[(Address, u8)]) -> Emitters {
     let contracts = state().contracts();
     let mut text = format!(
         "chain_id = 4153\n[emitters]\nperps_manager = \"{}\"\norders_manager = \"{}\"\n\
          collateral_manager = \"{}\"\ncollateral_limit_keeper = \"{keeper}\"\nfee_manager = \"{}\"\n\
-         funding = \"{}\"\naccount_registry = \"{}\"\noracle = \"{}\"\nstork = \"{}\"\n[tokens]\n",
+         funding = \"{}\"\naccount_registry = \"{}\"\noracle = \"{}\"\nstork = \"{}\"\n\
+         spot_manager = \"{}\"\ntoken_manager = \"{}\"\n[tokens]\n",
         contracts.perps_manager,
         contracts.orders_manager,
         contracts.collateral_manager,
@@ -213,6 +216,8 @@ pub fn config(keeper: Address, tokens: &[(Address, u8)]) -> Emitters {
         contracts.account_registry,
         contracts.oracle,
         contracts.stork,
+        contracts.spot_manager,
+        contracts.token_manager,
     );
     for (token, decimals) in tokens {
         text.push_str(&format!("\"{token}\" = {decimals}\n"));

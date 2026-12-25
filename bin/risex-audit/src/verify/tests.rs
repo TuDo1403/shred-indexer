@@ -124,6 +124,7 @@ fn seeder_and_import_decode_a_position_identically() {
             tokens: &[],
             balance_slots: &[],
             relayers: &[],
+            spot_tokens: None,
         },
     )
     .unwrap();

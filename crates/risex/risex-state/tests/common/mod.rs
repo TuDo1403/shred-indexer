@@ -45,6 +45,8 @@ pub fn state() -> State {
         account_registry: REGISTRY,
         oracle: ORACLE,
         stork: STORK,
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     s.set_market(
         M,

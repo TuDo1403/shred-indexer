@@ -178,11 +178,11 @@ fn read_compatible_refuses_another_state_revision_naming_both() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("state-3") && message.contains("state-7"),
+        message.contains("state-3") && message.contains("state-8"),
         "{message}"
     );
     // Another contracts tag is as foreign as another revision.
-    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-7");
+    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-8");
     assert!(matches!(
         read_compatible(&path),
         Err(StoreError::Reducer { .. })
@@ -297,11 +297,11 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (path, header) = written(dir.path());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(risex_state::STATE_REVISION, 7);
-    assert!(header.reducer.ends_with("+state-7"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 8);
+    assert!(header.reducer.ends_with("+state-8"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0xc5ef92832d4e243e0341b1d64823f5e025e5c1c1487498d14626a300258e45d1"
+        "0x5b046e5b3384e127374998efde951056b0d7400e3fa2f1db3e96f60e6fb656f4"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"
@@ -591,6 +591,9 @@ fn pinned_fixture_has_distinct_fields() {
         "Shared",
         "Perps",
         "Release",
+        "Spot",
+        "SpotMarket",
+        "Take",
     ] {
         assert!(names.contains(expected), "the fixture holds no {expected}");
     }

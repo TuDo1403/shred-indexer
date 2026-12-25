@@ -1,7 +1,7 @@
 # risex-index: design
 
 A RocksDB store of lookups over the event log: an account's transactions, the candidate positions of a transaction hash,
-the positions the reducer could not make exact, and each account's and market's margin inputs after each transaction (so
+the positions the reducer could not make exact, and each account's margin inputs and spot amounts and each market's after each transaction (so
 an account's state at a point is read, not replayed). A builder fills it from the sealed segments; everything in it is
 derived and can be rebuilt. It stores no events (a position points into the log), indexes no open segment, writes no
 segment, anchor or snapshot, and answers no range outside a table's coverage. One process writes (`Index::open`); any
@@ -22,7 +22,7 @@ number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index
 Ten column families (`TABLES`): `acct` (the account's log count, capped at 255), `addr`, `txh`, `pend` (an address with
 no user id yet waits here), `inex` (the reason, 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`, is in the key),
 `cov` (per table, the builder version and the covered ranges), and the history tables `hacc`, `hleg`, `hmkt`, `hblk`: an
-entity's value after a position, written only where it differs from the last, so its value at a point is the newest
+entity's value after a position (spot is in `hacc`, so a spot fill writes no leg), written only where it differs from the last, so its value at a point is the newest
 entry at or before it. The history tables share `inex`'s coverage, and each state range starts with every entity's value
 at its anchor (`tx = u16::MAX`), so a read takes a `since` position and treats an older entry as another range's.
 

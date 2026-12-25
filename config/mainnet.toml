@@ -24,6 +24,10 @@ collateral_limit_keeper = "0x736fa7302976b42ebc67d301779c31e828070fad"
 # Circle's bridged USDC, `usdc_token` of the contracts' `[external_addresses]`. Its other events are not ours:
 # an emitter listed under `[tokens]` is not stopped on for a log that does not decode, nor for its own upgrade.
 usdc_e             = "0xe436820ba0c69702c1d3e601d421c0ef38262739"
+# Spot: the protocol's manager and its ledger of balances, the `[spot_manager]` and `[token_manager]` proxies of
+# risex-contracts script/data/mainnet/deployment.json at v0.1.32.
+spot_manager       = "0x1f92be734731e28f52c20ab0baa73db7cbf521f8"
+token_manager      = "0x07dce641354bbbc93c785f86971ad9f78f676bd5"
 
 # ERC-20 decimals of each collateral token, read with decimals() on 2026-11-11. No event carries them, and
 # deposit and withdrawal amounts are in the token's own units.
@@ -36,3 +40,10 @@ usdc_e             = "0xe436820ba0c69702c1d3e601d421c0ef38262739"
 # `balanceOf` returns too. The manager's balance of each token is the TVL the limit keeper reads.
 [token_balances]
 "0xe436820ba0c69702c1d3e601d421c0ef38262739" = 9  # USDC.e
+
+# ERC-20 decimals of each token the spot ledger lists, read with decimals() on 2026-12-25. Not `[tokens]`: a spot
+# token is not collateral and its contract is not tracked. A token listed on chain and missing here refuses an import.
+[spot_tokens]
+"0xe436820ba0c69702c1d3e601d421c0ef38262739" = 6   # USDC.e
+"0xce0bedda8404d209e09da8bd8f979d7d29bbeeee" = 6   # XAUt.e
+"0x37a7e904d4ba502970f50cdf68acb2053fe5202b" = 18  # WETH.e

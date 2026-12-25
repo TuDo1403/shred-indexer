@@ -10,7 +10,7 @@
 
 use crate::{
     book::BookError, ids::RestingOrderId, limits::Bucket, math::MathError, oracle::Prices,
-    state::State,
+    spot::Spot, state::State,
 };
 use alloy::primitives::{Address, I256, Log, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
@@ -217,19 +217,43 @@ pub enum ReduceError {
         /// `realizedPnl` of the event.
         event: I256,
     },
+    /// A spot `BalanceUpdated` whose old balance is not the mirror's: an event that moved it was missed or booked
+    /// wrong. The event's new balance is taken, so the error is reported once.
+    #[error("spot balance of user {user} in {token}: mirrored {mirrored}, event {event}")]
+    SpotBalance {
+        /// The token.
+        token: Address,
+        /// The account's user id.
+        user: u32,
+        /// What the mirror held.
+        mirrored: I256,
+        /// `oldBalance` of the event.
+        event: I256,
+    },
+    /// The spot protocol gives back more trading fees than the mirror holds: a collection was missed.
+    #[error("spot fees collected in {token} are {mirrored}, the event takes {event}")]
+    SpotFees {
+        /// The token.
+        token: Address,
+        /// What the mirror holds.
+        mirrored: U256,
+        /// What the event takes, WAD.
+        event: U256,
+    },
 }
 
 impl State {
     /// Applies one decoded log. `emitter` is the log's address: an event is acted on only when it comes from the
     /// contract that owns it. This is the event table: each arm names the emitter that owns the event and calls
-    /// the method that holds its rule, grouped below by the file it belongs to.
+    /// the method that holds its rule, grouped below by the file it belongs to. What is left goes to the spot
+    /// part's own table (`Spot::apply`).
     #[expect(
         clippy::too_many_lines,
         reason = "the event table: one arm per event, each calling the method that holds its rule"
     )]
     pub fn apply(&mut self, emitter: &Address, event: &Event) -> Result<Applied, ReduceError> {
         let c = self.shared.contracts;
-        let (shared, perps) = (&mut self.shared, &mut self.perps);
+        let (shared, perps, spot) = (&mut self.shared, &mut self.perps, &mut self.spot);
         let event = match event {
             Event::Risex(event) => event,
             Event::Stork(e) => {
@@ -381,19 +405,23 @@ impl State {
             }
             // Takeover and RiskResolution are markers after the events that carry the change: a takeover closes
             // the target's whole position, which realizes the same whether or not its steps release;
-            // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
-            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
+            // CollectedFees and DeductedFees of perps, CollectedBuilderFees and CollateralTransferred touch no state
+            // held here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
-            _ => Ok(Applied::Ignored),
+            // Last, so that a perps event pays nothing for spot.
+            _ => spot.as_mut().map_or(Ok(Applied::Ignored), |spot| {
+                spot.apply(shared, emitter, event)
+            }),
         }
     }
 
     /// Call after the last log of a transaction. A taker accumulator still open is `DanglingTakerFill`; it is
     /// dropped either way, so one bad transaction does not poison the next.
     pub fn end_tx(&mut self) -> Result<(), ReduceError> {
-        let dangling = self.perps.end_tx();
+        let perps = self.perps.end_tx();
+        let spot = self.spot.as_mut().and_then(Spot::end_tx);
         self.shared.end_limits();
-        dangling.map_or(Ok(()), Err)
+        perps.or(spot).map_or(Ok(()), Err)
     }
 
     /// Decodes and applies every log of one transaction in order, then ends the transaction. A log that

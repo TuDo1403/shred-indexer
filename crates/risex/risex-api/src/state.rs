@@ -40,7 +40,7 @@ impl View {
                     from: at.block,
                     blocks: 0,
                 },
-                view: account_view_json(&stored.view),
+                view: account_view_json(&stored.view, stored.spot.as_ref()),
                 inexact: self.inexact(stored.user, at)?,
             });
         }
@@ -94,6 +94,7 @@ impl View {
             ),
         };
         let view = risex_views::account_view(state, user);
+        let spot = risex_views::spot_amounts(state, user);
         Ok(AccountStateOut {
             as_of: Point {
                 block: reached.block,
@@ -107,7 +108,7 @@ impl View {
                 from: reached.from,
                 blocks: reached.replayed,
             },
-            view: account_view_json(&view),
+            view: account_view_json(&view, spot.as_ref()),
             inexact: self.inexact(user, at)?,
         })
     }

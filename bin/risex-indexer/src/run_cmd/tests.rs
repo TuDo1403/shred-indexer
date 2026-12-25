@@ -7,7 +7,7 @@ use risex_state::state::State;
 use super::*;
 use crate::{Cli, Command};
 
-/// The shipped config and a state imported under it: its nine contracts and exactly its tokens.
+/// The shipped config and a state imported under it: its eleven contracts and exactly its tokens.
 pub(crate) fn mainnet() -> (Emitters, State) {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let config = manifest.join("../../config/mainnet.toml");

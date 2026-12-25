@@ -110,6 +110,8 @@ fn empty_state() -> State {
         account_registry: REGISTRY,
         oracle: contract(8),
         stork: contract(9),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     })
 }
 
@@ -348,6 +350,7 @@ fn a_changed_stored_value_is_found() {
                 stored: Some(I256::try_from(7).unwrap()),
                 margin_scale: 0,
                 markets: Vec::new(),
+                spot: None,
             };
             batch.head(user, pos, &head).unwrap();
         }

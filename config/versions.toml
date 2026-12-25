@@ -38,8 +38,11 @@ account_registry   = ["0x531a0c7687cbaf02383b21443619487eb18b91e5"]
 router             = ["0xce1be14b2558ea6a473d7ad4e269c1f8b9dffff9"]
 stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
 fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
+spot_manager       = ["0xe775ba930296bc4976f9d520d8920e236ae5203c"]
+token_manager      = ["0xa08219568d3105c84094e415a0acc1fd9ce378b8"]
 
-# The v0.1.31 upgrade: nine proxies moved in one transaction; stork and fallback_oracle did not. v0.1.31 adds
+# The v0.1.31 upgrade: nine proxies moved in one transaction; stork and fallback_oracle did not. The two spot proxies
+# moved in the same block, as they did at v0.1.32. v0.1.31 adds
 # events (DelistedPositionSettled) and changes no event v0.1.30 emits, so one reducer reduces both labels.
 [[version]]
 from = 27364401
@@ -60,6 +63,8 @@ account_registry   = ["0x7cfe6f2843428d085ea4f30770521f6c8b1ea2d5"]
 router             = ["0xdadcbbaefb3ed83d6d4b2e68648b3d0f6d715f1f"]
 stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
 fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
+spot_manager       = ["0xabc4cba050679f2a0d5c2682e3e1ddd90c11347b"]
+token_manager      = ["0x902d576a6033874a56134f3bfbff26dfa1910170"]
 
 # The v0.1.32 upgrade: eight proxies moved in one transaction; funding, account_registry, stork and fallback_oracle
 # did not (docs/audit/2026-12-release-v0.1.32.md, section 1). A partial reduce of an Isolated position releases
@@ -84,3 +89,5 @@ account_registry   = ["0x7cfe6f2843428d085ea4f30770521f6c8b1ea2d5"]
 router             = ["0x64b660d2ad2ca56559fc6e405afeae60e55d5f93"]
 stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
 fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
+spot_manager       = ["0xe81d5885918203722c3e6cf69b38cb55bccfe7dd"]
+token_manager      = ["0x10a4c182811faa2835bb8909eacb18c59386a9a1"]

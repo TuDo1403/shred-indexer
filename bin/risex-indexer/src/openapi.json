@@ -65,7 +65,7 @@
     },
     "/v1/state/accounts/{id}": {
       "get": {
-        "summary": "An account's view (margin, balances, health per market) at the end of a block, or after a transaction of it, with its inexact marks",
+        "summary": "An account's view (margin, balances, health per market, spot balances and locks) at the end of a block, or after a transaction of it, with its inexact marks",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "description": "a user id or an address", "schema": { "type": "string" } },
           { "name": "block", "in": "query", "required": true, "schema": { "type": "integer" } },

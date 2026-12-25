@@ -6,8 +6,8 @@
 
 use risex_dapp::history::History;
 use risex_index::{Index, Pos, Table, point_keys, ranges::subtract};
-use risex_state::state::State;
-use risex_views::{MarketRow, account_record, account_view, market_row, view_of};
+use risex_state::{spot::Spot, state::State};
+use risex_views::{MarketRow, account_record, account_view, market_row, spot_amounts, view_of};
 use serde::Serialize;
 
 use super::{HistoryArgs, open};
@@ -79,6 +79,7 @@ fn users(state: &State) -> (Vec<u32>, Vec<u32>) {
                 .filter(|(_, position)| position.size != 0)
                 .map(|((_, user), _)| user),
         )
+        .chain(state.spot().into_iter().flat_map(Spot::users))
         .collect();
     held.sort_unstable();
     held.dedup();
@@ -192,7 +193,8 @@ impl Run<'_> {
             self.report.fell_back += 1;
             // No record is right only for an account that holds nothing.
             let empty = account_record(state, user);
-            if !empty.legs.is_empty() || empty.stored.is_some_and(|s| !s.is_zero()) {
+            let spot = empty.spot.as_ref().is_some_and(|tokens| !tokens.is_empty());
+            if spot || !empty.legs.is_empty() || empty.stored.is_some_and(|s| !s.is_zero()) {
                 self.differ(at, Some(user), "missing_record", format!("{empty:?}"));
             }
             return Ok(());
@@ -207,6 +209,9 @@ impl Run<'_> {
                 "view",
                 format!("{stored:?} against {replayed:?}"),
             );
+        } else if record.spot != spot_amounts(state, user) {
+            let detail = format!("{:?} against {:?}", record.spot, spot_amounts(state, user));
+            self.differ(at, Some(user), "spot", detail);
         } else if record.address != state.account(user) {
             let detail = format!("{:?} against {:?}", record.address, state.account(user));
             self.differ(at, Some(user), "address", detail);

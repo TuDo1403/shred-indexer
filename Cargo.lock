@@ -4353,6 +4353,7 @@ dependencies = [
  "risex-state",
  "risex-testkit",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

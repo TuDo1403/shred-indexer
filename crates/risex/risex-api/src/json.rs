@@ -5,6 +5,8 @@
 //! `0x` lower-case hex. A log's fields are named by the ABI the log decodes under today; a log that does not
 //! decode keeps its raw topics and data, and has no name.
 
+use std::collections::BTreeMap;
+
 use alloy::{
     dyn_abi::{DynSolValue, EventExt},
     json_abi::Param,
@@ -15,6 +17,7 @@ use risex_abi::{abi_event, decode_raw};
 use risex_state::{
     margin::Health,
     position::{MarginMode, Position},
+    spot::SpotAmounts,
 };
 use risex_views::{AccountView, MarketLeg, Unknown};
 use serde::Serialize;
@@ -157,8 +160,18 @@ fn value_json(value: &DynSolValue, param: &Param) -> Value {
     }
 }
 
-/// An account's view as JSON: every amount a decimal string.
-pub(crate) fn account_view_json(view: &AccountView) -> Value {
+/// An account's view as JSON: every amount a decimal string. `spot` is `null` when the state does not follow spot,
+/// and `[]` for an account that holds nothing there.
+pub(crate) fn account_view_json(
+    view: &AccountView,
+    spot: Option<&BTreeMap<Address, SpotAmounts>>,
+) -> Value {
+    let token = |(token, of): (&Address, &SpotAmounts)| {
+        json!({
+            "token": address_text(token), "stored": of.stored.to_string(), "balance": of.balance.to_string(),
+            "locked": of.locked.to_string(), "available": of.available.to_string(),
+        })
+    };
     let facts = |f: &risex_state::margin::Facts| {
         json!({
             "pnl": f.pnl.to_string(), "funding": f.funding.to_string(), "unsettled": f.unsettled.to_string(),
@@ -176,6 +189,7 @@ pub(crate) fn account_view_json(view: &AccountView) -> Value {
         })),
         "cross_health": view.cross_health.map(health_name),
         "markets": view.markets.iter().map(|m| leg_json(m, &facts)).collect::<Vec<_>>(),
+        "spot": spot.map(|tokens| tokens.iter().map(token).collect::<Vec<_>>()),
     })
 }
 

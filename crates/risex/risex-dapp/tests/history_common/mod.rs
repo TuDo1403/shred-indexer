@@ -28,6 +28,8 @@ pub const CONTRACTS: Contracts = Contracts {
     account_registry: Address::repeat_byte(6),
     oracle: Address::repeat_byte(7),
     stork: Address::repeat_byte(8),
+    spot_manager: Address::repeat_byte(0x5a),
+    token_manager: Address::repeat_byte(0x5b),
 };
 
 /// The state before block 100's successor: one registered account and one token, as of block 100.

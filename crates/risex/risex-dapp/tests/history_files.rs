@@ -82,7 +82,7 @@ fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revis
     assert_eq!(path, &src);
     // The store's refusal, which the error holds once, is what it says.
     let why = error.to_string();
-    assert!(why.contains("state-3") && why.contains("+state-7"), "{why}");
+    assert!(why.contains("state-3") && why.contains("+state-8"), "{why}");
     assert!(!anchors_dir(&log).join("100.snap").exists());
 }
 

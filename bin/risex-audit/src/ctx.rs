@@ -31,7 +31,7 @@ pub struct VerifyCtx<'a> {
 }
 
 impl<'a> VerifyCtx<'a> {
-    /// Fails when the config does not name one of the nine contracts the reducer listens to.
+    /// Fails when the config does not name one of the eleven contracts the reducer listens to.
     pub fn new(
         roots: &'a Roots,
         layout: &'a Layout,
@@ -74,8 +74,8 @@ pub(crate) fn make_file(path: &Path) -> eyre::Result<std::fs::File> {
     std::fs::File::create(path).wrap_err_with(|| format!("creating {}", path.display()))
 }
 
-/// The nine contracts the reducer acts on.
-pub(crate) const fn listened(c: &Contracts) -> [Address; 9] {
+/// The eleven contracts the reducer acts on.
+pub(crate) const fn listened(c: &Contracts) -> [Address; 11] {
     [
         c.perps_manager,
         c.orders_manager,
@@ -86,12 +86,14 @@ pub(crate) const fn listened(c: &Contracts) -> [Address; 9] {
         c.account_registry,
         c.oracle,
         c.stork,
+        c.spot_manager,
+        c.token_manager,
     ]
 }
 
-/// Whether a log of `address` that does not decode is a finding: one of the nine contracts the reducer acts
+/// Whether a log of `address` that does not decode is a finding: one of the eleven contracts the reducer acts
 /// on, or, when the config is at hand, any contract of ours it names ([`Emitters::ours`]). With the live config
-/// that is the live run's rule; without it, the nine alone miss only the emitters whose events the reducer does
+/// that is the live run's rule; without it, the eleven alone miss only the emitters whose events the reducer does
 /// not apply (a router). The union means a config that does not match the snapshot can widen the rule but never
 /// empty it.
 pub(crate) fn is_finding(

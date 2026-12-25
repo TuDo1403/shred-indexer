@@ -1,6 +1,6 @@
 # Architecture
 
-An event-sourced indexer for the RISEx perps contracts on RISE mainnet (chain id 4153). It rebuilds the contracts' state from
+An event-sourced indexer for the RISEx perps and spot contracts on RISE mainnet (chain id 4153). It rebuilds the contracts' state from
 their events alone, bit for bit, and keeps two copies: the **sealed state**, after the last sealed block and from its receipts,
 and the **pending state**, the sealed state plus the transactions of blocks not yet sealed, from RISE's shred stream. On the
 pending state run **plugins**: the liquidatable monitor (which accounts are below their maintenance margin, tens of microseconds
@@ -140,7 +140,8 @@ order book (`2026-11-queue-verification`), marks and margins (`2026-11-mark-marg
 bootstrapped state follows the chain (`2026-11-bootstrap-shadow`); pending equals sealed at every seal (`2026-11-live-ordering`);
 the monitor equals the full pass over 4.7M mainnet transactions and 12,368 blocks with 247 injected rollbacks
 (`2026-11-liquidatable-monitor`, `-monitor-loop-cost`, `-hot-loop-split`); the log, history and indexes equal chain imports
-(`2026-11-event-log`, `2026-11-state-engine`, `2026-11-index-store`).
+(`2026-11-event-log`, `2026-11-state-engine`, `2026-11-index-store`); spot balances, locks and fees equal storage, the views
+and the token holdings, on mainnet and on a fork (`2026-12-spot`).
 
 What CI runs, and what each check holds: `README.md`, Checks (the speed gate's cases: `docs/audit/2026-11-gates.md`).
 Live latency has its own protocol (`docs/benchmarking.md`); the detection algorithm is in `docs/health-detection.md`, the

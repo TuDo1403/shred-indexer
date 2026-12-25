@@ -3,7 +3,7 @@
 
 use alloy::primitives::{Address, B256, I256, U256, Uint, aliases::I192};
 use risex_abi::{Event, RisexEvents, RisexEventsEvents, ValueUpdate};
-use risex_audit::statediff::{DiffArgs, diff_states, run};
+use risex_audit::statediff::{DiffArgs, StateDiff, diff_states, run};
 use risex_state::{
     book::Book,
     gaps::Gaps,
@@ -28,6 +28,8 @@ fn state() -> State {
         account_registry: contract(6),
         oracle: contract(7),
         stork: contract(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.set_market(
         1,
@@ -526,4 +528,67 @@ fn an_inexact_row_with_an_unknown_reason_is_refused() {
         text.contains("parsing an inexact row") && text.contains("unknown variant `Other`"),
         "{text}"
     );
+}
+
+/// The spot part: each field on its own, and a state that does not follow spot at all.
+#[test]
+fn a_difference_in_spot_is_found_and_names_what_differs() {
+    use risex_state::spot::{Spot, SpotMarket};
+    const ETH: Address = Address::repeat_byte(0xe7);
+    let market = SpotMarket {
+        base: ETH,
+        quote: TOKEN,
+    };
+    let spot = || {
+        let mut spot = Spot::new([(TOKEN, 6), (ETH, 18)]);
+        spot.set_market(0x8001, market, Book::new(1_000, 10, 1));
+        spot.set_balance(TOKEN, 5, I256::ONE);
+        spot.set_fees(TOKEN, U256::from(7));
+        spot
+    };
+    let differ = |change: &dyn Fn(&mut Spot)| {
+        let (mut left, mut right) = (state(), state());
+        let mut changed = spot();
+        change(&mut changed);
+        left.set_spot(Some(spot()));
+        right.set_spot(Some(changed));
+        let (diffs, summary) = diff_states(&left, &right, &[]);
+        assert!(summary.compared["spot"] >= 4);
+        let named = |d: &StateDiff| format!("{} {}: {}", d.area, d.key, d.field);
+        diffs.iter().map(named).collect::<Vec<_>>()
+    };
+    assert!(differ(&|_| {}).is_empty());
+    let user = format!("spot token {TOKEN} user 5: balance");
+    assert_eq!(
+        differ(&|s| s.set_balance(TOKEN, 5, I256::MINUS_ONE)),
+        [user]
+    );
+    // A balance of zero and none are the same.
+    assert!(differ(&|s| s.set_balance(ETH, 5, I256::ZERO)).is_empty());
+    let fees = format!("spot token {TOKEN}: fees");
+    assert_eq!(differ(&|s| s.set_fees(TOKEN, U256::ONE)), [fees]);
+    let quote = |s: &mut Spot| {
+        let other = SpotMarket {
+            quote: ETH,
+            ..market
+        };
+        s.set_market(0x8001, other, Book::new(1_000, 10, 1));
+    };
+    assert_eq!(differ(&quote), ["spot market 32769: market"]);
+    let grid = |s: &mut Spot| s.set_market(0x8001, market, Book::new(1_000, 11, 1));
+    assert_eq!(
+        differ(&grid),
+        ["spot market 32769 tick 0: config.stepPrice"]
+    );
+    let more = |s: &mut Spot| s.set_market(0x8002, market, Book::new(1_000, 10, 1));
+    assert_eq!(
+        differ(&more),
+        ["spot market 32770: market", "spot market 32770: book held"]
+    );
+
+    let (left, mut right) = (state(), state());
+    right.set_spot(Some(spot()));
+    let (diffs, summary) = diff_states(&left, &right, &[]);
+    assert_eq!((diffs.len(), diffs[0].field.as_str()), (1, "followed"));
+    assert_eq!(summary.different["spot"], 1);
 }

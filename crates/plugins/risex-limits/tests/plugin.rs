@@ -126,6 +126,8 @@ fn a_tvl_that_cannot_be_summed_is_not_said() {
         account_registry: Address::repeat_byte(6),
         oracle: Address::repeat_byte(7),
         stork: Address::repeat_byte(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     };
     let mut state = State::new(contracts);
     let mut limits = Limits::from_options(None).unwrap();

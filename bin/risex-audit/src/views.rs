@@ -35,6 +35,7 @@ use crate::{
 };
 
 sol! {
+    #[derive(Debug)]
     struct Call3 {
         address target;
         bool allowFailure;
@@ -152,7 +153,7 @@ mod compare;
 pub use compare::{ChainAccount, ChainMarket, Compared, compare_account, compare_market};
 use compare::{unhealthy_on_chain, unknown_reason};
 
-fn call<C: SolCall>(target: Address, call: &C) -> Call3 {
+pub(crate) fn call<C: SolCall>(target: Address, call: &C) -> Call3 {
     Call3 {
         target,
         allowFailure: true,
@@ -161,7 +162,7 @@ fn call<C: SolCall>(target: Address, call: &C) -> Call3 {
 }
 
 /// The decoded answer of a call; `None` when it reverted.
-fn answer<C: SolCall>(data: Option<&Bytes>) -> eyre::Result<Option<C::Return>> {
+pub(crate) fn answer<C: SolCall>(data: Option<&Bytes>) -> eyre::Result<Option<C::Return>> {
     data.map(|data| {
         C::abi_decode_returns(data).wrap_err_with(|| format!("decoding {}", C::SIGNATURE))
     })
@@ -178,7 +179,7 @@ async fn alone(provider: &RootProvider, call: &Call3, block: u64) -> eyre::Resul
 /// The return data of `calls` at `block`, in order; `None` = reverted. Sent as `aggregate3` batches of
 /// [`BATCH`]. A call that fails inside a batch is asked again on its own, so that a batch that ran out
 /// of gas is not read as a revert; `asked_alone` counts those.
-async fn multicall(
+pub(crate) async fn multicall(
     provider: &RootProvider,
     block: u64,
     calls: &[Call3],

@@ -71,6 +71,13 @@ impl Shared {
         }
     }
 
+    /// Reports a user whose spot balance or order changed.
+    pub(crate) fn touch_spot(&mut self, user: u32) {
+        if self.touch.on {
+            self.touch.lists.touched.spot.push(user);
+        }
+    }
+
     /// Reports every user of `users`, while reporting is on.
     pub(crate) fn touch_users(&mut self, users: impl IntoIterator<Item = u32>) {
         if self.touch.on {

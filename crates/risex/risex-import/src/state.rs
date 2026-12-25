@@ -29,6 +29,7 @@ use risex_layout::{
     roots::Roots,
 };
 use risex_state::{
+    follows_spot,
     limits::{Bucket, Policy},
     position::Position,
     releases_isolated,
@@ -46,6 +47,7 @@ use crate::{
         oracle_market_count, user_count, words,
     },
     reader::is_untrusted,
+    spot::{SpotReport, import_spot},
 };
 
 /// Where the state lives and what cannot be enumerated from storage.
@@ -63,6 +65,9 @@ pub struct BootstrapCtx<'a> {
     /// Addresses that may hold a relayer fee tier. The tiers are keyed by address, so storage cannot list
     /// them: the set comes from event history, and a relayer missing from it has no tier in the state.
     pub relayers: &'a [Address],
+    /// The tokens of the spot ledger with their ERC-20 decimals; `None` where the release at the block is not one spot is
+    /// followed at (`risex_state::follows_spot`), and the state then holds no spot part.
+    pub spot_tokens: Option<&'a [(Address, u8)]>,
 }
 
 /// The addresses of a relayers file: one a line, blank lines skipped. Relayer fee tiers are keyed by address,
@@ -102,6 +107,8 @@ pub struct ImportReport {
     pub fee_tiers: u64,
     /// Relayers of the given set that hold a tier.
     pub relayers: u64,
+    /// The spot part; `None` when the release at the block is not one it is followed at.
+    pub spot: Option<SpotReport>,
     /// HTTP requests sent. Filled by the command.
     pub requests: u32,
     /// Wall-clock time of the import. Filled by the command.
@@ -115,8 +122,19 @@ impl ImportReport {
     }
 }
 
+/// The tokens `manager` lists as supported, in the order its set holds them.
+pub(crate) fn listed_tokens(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    manager: Address,
+) -> eyre::Result<Vec<Address>> {
+    let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
+    let set = slot(ctx, TOKEN, &path)?;
+    address_set_values(set, |slots| words(storage, manager, slots)).map(|set| set.values)
+}
+
 /// The slot holding the member at `path`.
-fn slot(ctx: &ImportCtx<'_>, namespace: &str, path: &[Step<'_>]) -> eyre::Result<U256> {
+pub(crate) fn slot(ctx: &ImportCtx<'_>, namespace: &str, path: &[Step<'_>]) -> eyre::Result<U256> {
     locate(ctx.roots, ctx.layout, namespace, path)
         .map(|at| at.slot)
         .ok_or_else(|| eyre!("the layout has no {namespace} member at {path:?}"))
@@ -152,7 +170,7 @@ fn fee_tiers(
 
 /// Imports the state at `block` the way every import must: refuses a block the layout files or the proxies of ours
 /// cannot be read at ([`check_import_block`]), then reads the whole state ([`import_state`]). The context comes
-/// from `emitters` (its nine contracts, the tokens with their decimals and balance slots), so a caller gives only
+/// from `emitters` (its eleven contracts, the tokens with their decimals and balance slots), so a caller gives only
 /// what differs between callers: the storage, the files, the relayers and the block. A step an import needs
 /// before the read is added here, once.
 pub fn check_and_import_state(
@@ -167,18 +185,23 @@ pub fn check_and_import_state(
     let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
     let balance_slots = emitters.token_balance_slots();
     check_import_block(storage, (emitters, versions, layout), block)?;
+    let spot_tokens: Vec<(Address, u8)> = emitters.spot_token_decimals().into_iter().collect();
+    // No storage says which rules the code runs: the release at the block does, and the check above holds it
+    // against the implementations.
+    let release = versions.at(block).map(|version| version.contracts.as_str());
     let ctx = BootstrapCtx {
         import: ImportCtx::new(roots, layout, &contracts),
         contracts,
         tokens: &tokens,
         balance_slots: &balance_slots,
         relayers,
+        spot_tokens: release
+            .is_some_and(follows_spot)
+            .then_some(spot_tokens.as_slice()),
     };
     let (mut state, report) = import_state(storage, &ctx)?;
-    // No storage says which rules the code runs: the release at the block does, and the check above holds it
-    // against the implementations.
-    if let Some(version) = versions.at(block) {
-        state.set_isolated_release(releases_isolated(&version.contracts));
+    if let Some(release) = release {
+        state.set_isolated_release(releases_isolated(release));
     }
     Ok((state, report))
 }
@@ -231,6 +254,11 @@ pub fn import_state(
     import.collateral()?;
     import.fees()?;
     import.oracle_and_books()?;
+    if let Some(tokens) = ctx.spot_tokens {
+        let (spot, report) = import_spot(import.storage, ctx, tokens, import.users)?;
+        import.state.set_spot(Some(spot));
+        import.report.spot = Some(report);
+    }
     Ok((import.state, import.report))
 }
 
@@ -437,16 +465,8 @@ impl<S: Storage> Import<'_, S> {
     fn collateral(&mut self) -> eyre::Result<()> {
         let (ctx, users) = (self.ctx, self.users);
         let (import, c) = (&ctx.import, &ctx.contracts);
-        let set = slot(
-            import,
-            TOKEN,
-            &[Step::Member("supportedTokens"), Step::Member("_spacer")],
-        )?;
-        let listed = address_set_values(set, |slots| {
-            words(self.storage, c.collateral_manager, slots)
-        })?;
+        let listed = listed_tokens(self.storage, import, c.collateral_manager)?;
         if let Some(token) = listed
-            .values
             .iter()
             .find(|token| ctx.tokens.iter().all(|(known, _)| known != *token))
         {
@@ -488,7 +508,7 @@ impl<S: Storage> Import<'_, S> {
                 "the collateral manager's balance of token {token} was not taken: no decimals"
             );
             self.state
-                .set_token_supported(*token, listed.values.contains(token));
+                .set_token_supported(*token, listed.contains(token));
         }
         self.report.manager_tvl = self
             .state

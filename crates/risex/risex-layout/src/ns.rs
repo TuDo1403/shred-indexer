@@ -30,6 +30,10 @@ pub const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
 pub const FEEDS: &str = "risex.storage.oracles.Feed";
 /// The trusted makers and their margin scales (contracts v0.1.32).
 pub const TRUSTED_MAKER: &str = "risex.storage.perps.market.TrustedMaker";
+/// The spot accounts: what each account's resting orders lock, by market and in total.
+pub const SPOT_ACCOUNT: &str = "risex.storage.spot.Account";
+/// The spot markets: how many, and the config of each.
+pub const SPOT_MARKET: &str = "risex.storage.spot.Market";
 
 /// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
 pub fn key(n: u64) -> Step<'static> {

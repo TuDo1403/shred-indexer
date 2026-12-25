@@ -78,6 +78,8 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         account_registry: contract(6),
         oracle: contract(7),
         stork: contract(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);

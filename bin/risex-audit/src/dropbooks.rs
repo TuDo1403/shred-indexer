@@ -94,6 +94,8 @@ mod tests {
             account_registry: c(6),
             oracle: c(7),
             stork: c(8),
+            spot_manager: Address::repeat_byte(0x5a),
+            token_manager: Address::repeat_byte(0x5b),
         });
         for (id, open_interest) in [(1, 10), (2, 30), (3, 20), (4, 30)] {
             state.set_market(id, market(open_interest));

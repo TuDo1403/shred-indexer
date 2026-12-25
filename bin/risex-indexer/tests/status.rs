@@ -270,20 +270,39 @@ fn the_audit_counts_an_account_below_zero_and_a_broken_protocol_rule() {
         alloy::primitives::I256::try_from(-3_000_000).unwrap(),
     );
     let before = state.clone();
+    let (captured, _guard) = capture();
     let audit = glue(NoBook).audit(&state);
     assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 1);
     assert_eq!(gauge(&audit, UNKNOWN.0), 0);
     assert_eq!(gauge(&audit, RULES_BROKEN.0), 0, "not an alarm");
     assert!(state == before);
+    let log = captured.log();
+    let line = "count=1 owners=[Account(9)] detail=\"cross balance -3000000\"";
+    assert!(log.contains(line), "{log}");
 
-    let (captured, _guard) = capture();
     let audit = glue(NoBook).with_rules(BROKEN).audit(&state);
     assert_eq!(gauge(&audit, RULES_BROKEN.0), 1);
     assert_eq!(gauge(&audit, RULES_UNKNOWN.0), 1);
     let log = captured.log();
-    let line = "a protocol rule is broken rule=\"test.protocol\" count=1 owners=[Global]";
+    let line = "a protocol rule is broken rule=\"test.protocol\" count=1 owners=[Global] detail=\"drained\"";
     assert!(log.contains(line), "{log}");
     assert!(!log.contains("test.mirror"), "{log}");
+}
+
+/// The cause of a broken mirror rule goes to `coverage.json`, `/healthz` and the log, and the rule's text can hold
+/// every resting order of a user: it is cut, between two characters.
+#[test]
+fn the_cause_of_a_broken_mirror_rule_is_cut() {
+    const LONG: &[Rule] = &[global_rule("test.mirror", Kind::Mirror, |_, _| {
+        Verdict::Broken("é".repeat(10_000))
+    })];
+    let cause = glue(NoBook).with_rules(LONG).drift(&state()).unwrap();
+    assert!(
+        cause.starts_with("mirror rule test.mirror is broken for Global: éé"),
+        "{cause}"
+    );
+    assert!(cause.ends_with("é..."), "{cause}");
+    assert_eq!(cause.chars().count(), 303);
 }
 
 /// The two account gauges are what the pass before the table counted, on real accounts: over

@@ -82,6 +82,10 @@ const EQUITY_RULE: &str = "account.equity_not_negative";
 /// How many of the owners that break a rule its log line names.
 const OWNERS_NAMED: usize = 5;
 
+/// How many characters of a broken mirror rule's cause are kept: its text can hold every resting order of a user, and
+/// the cause is in `coverage.json`, in each answer of `/healthz` and in the log.
+const CAUSE_CHARS: usize = 300;
+
 /// What a run reads from the node besides blocks, each at the block's hash: the order book's grid and storage words.
 pub trait NodeReads {
     /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
@@ -364,9 +368,12 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         }
         let broken = checked.broken.first()?;
         let (id, owner, detail) = (broken.rule.id, broken.owner, &broken.detail);
-        Some(format!(
-            "mirror rule {id} is broken for {owner:?}: {detail}"
-        ))
+        let mut cause = format!("mirror rule {id} is broken for {owner:?}: {detail}");
+        if let Some((end, _)) = cause.char_indices().nth(CAUSE_CHARS) {
+            cause.truncate(end);
+            cause.push_str("...");
+        }
+        Some(cause)
     }
 
     /// Settles the marks `block` raised from the contracts' storage at its end. A block that raised none
@@ -426,17 +433,26 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         for breaks in checked.broken.chunk_by(|a, b| a.rule.id == b.rule.id) {
             let (rule, count) = (breaks[0].rule, breaks.len() as u64);
             let owners: Vec<_> = breaks.iter().take(OWNERS_NAMED).map(|b| b.owner).collect();
+            // The first owner's.
+            let detail = breaks[0].detail.as_str();
             if rule.id == EQUITY_RULE {
                 negative_equity = count;
             }
             if rule.alarm {
                 rules_broken += count;
-                error!(rule = rule.id, count, ?owners, "a protocol rule is broken");
+                error!(
+                    rule = rule.id,
+                    count,
+                    ?owners,
+                    detail,
+                    "a protocol rule is broken"
+                );
             } else {
                 warn!(
                     rule = rule.id,
                     count,
                     ?owners,
+                    detail,
                     "a rule that does not page is broken"
                 );
             }

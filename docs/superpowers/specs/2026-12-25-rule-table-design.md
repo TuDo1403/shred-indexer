@@ -59,8 +59,8 @@ pub enum Level { Account, Book, Market, Pool, Global }   // which owners a rule 
 /// Protocol: the contracts' own rule. Mirror: our derived values agree with each other.
 pub enum Kind { Protocol, Mirror }
 
-/// Cheap: constant-time in the size of the state and allocation-free, so it may run at every flush.
-/// Full: only in a pass over the whole state.
+/// Cheap: reads only its owner's own data (an account's markets and orders), so its cost does not grow with the
+/// number of accounts or orders in the state, and it may run at every flush. Full: only in a pass over the whole state.
 pub enum Cost { Cheap, Full }
 
 pub enum Verdict { Holds, Broken(String), Unknown }       // Unknown: the state cannot say (no mark, a dropped book)
@@ -77,11 +77,13 @@ pub struct Rule {
 
 pub const RULES: &[Rule];
 pub struct Broken { pub rule: &'static Rule, pub owner: Owner, pub detail: String }
+/// What a pass found: the broken rules with their owners, and the `Unknown` verdicts counted by rule id.
+pub struct Checked { pub broken: Vec<Broken>, pub unknown: Vec<(&'static str, u64)> }
 
 /// Every owner of `level` in the state.
 pub fn owners(state: &State, level: Level) -> Vec<Owner>;
-/// Every rule for every owner: what is broken, and how many verdicts were `Unknown`.
-pub fn check_all(state: &State) -> (Vec<Broken>, u64);
+/// Every rule for every owner.
+pub fn check_all(state: &State) -> Checked;
 ```
 
 - Rules read the state through its getters and `risex-views`, never a field, so the ledger merge can move fields under them.
@@ -102,11 +104,15 @@ where the state holds the inputs, at least one per level. Expected:
 |---|---|---|---|
 | Account | Cross balance and each Isolated balance are not below zero (today's `check_accounts`) | Protocol | Cheap |
 | Account | each spot token's stored balance and available amount are not below zero | Protocol | Cheap |
-| Book | best bid is below best ask (perps, spot) | Protocol | Cheap |
+| Book | best bid is below best ask (perps, spot) | Protocol | Full |
 | Book | the running totals equal the from-scratch totals; the projected chunks equal the from-scratch ones | Mirror | Full |
 | Market | open interest equals the sum of the positions' sizes | Protocol | Full |
 | Pool | the manager's balance of a token covers the collateral balances in it | Protocol | Full |
 | Global | `State::user_markets` is a superset of the markets each account is in | Mirror | Full |
+
+Only the account rows are cheap today: a book's best price costs a walk of its orders. So in this first table the plugin's
+pass over every market, book and pool has no row of its own; it is built and tested with a table made for the test, and the
+first pool rule with a running total uses it.
 
 A row is kept only if it holds on mainnet (acceptance, below). One that does not is a wrong rule or a finding: the builder
 reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
@@ -114,7 +120,7 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
 ### The runners
 
 1. **Tests.** `risex-testkit` gains `assert_rules(&State)` (`check_all`, panics naming the first broken rule and owner). The
-   tests that already walk a fixture transaction by transaction call it: the replay fixture's and `spot_fork.rs`.
+   fork test `spot_fork.rs` calls it after every transaction, and a walk of the replay fixture after every block.
 2. **Offline replay.** `risex-audit shadow` checks the `Cheap` rules after every transaction (touched accounts, every other
    owner) and every rule at the end. A broken rule of either kind is a row in its report with the transaction's position,
    and exit 1.
@@ -124,10 +130,11 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
    `Alert { name: rule.alert, subject: <account or market id, 0 otherwise>, severity: Page, value: 1 }`.
    - An alert is cleared only by `Holds`. `Unknown` after `Broken` leaves it on: a market that loses its mark in an incident
      must not clear the page.
-   - While the pending state is suspect (a reducer error not yet sealed) the plugin asks nothing and its alerts stay as they
-     are.
+   - While the pending state is suspect (`Frame::Suspect` to `Frame::Settled`) the worker raises and clears nothing; when
+     the doubt ends it says what changed meanwhile.
    - Not critical: its death is reported (`PluginWorkerDead`) and the run goes on.
-4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today.
+4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today, at every periodic snapshot
+   of a run, with or without a status page (today the audit runs only with one).
    - **Protocol rules.** The gauge `shred_indexer_rules_broken` counts the owners breaking any of them, and
      `shred_indexer_rules_unknown` the unknown verdicts. A new Prometheus rule pages on `rules_broken > 0`. Which rule and
      which owners go to the log: one error line per broken rule with its count and its first owners. No metric carries the
@@ -142,8 +149,8 @@ The per-event checks (`ReduceError`) are unchanged.
 
 ## Constraints
 
-- **The shred path.** `note` and `extract` run on the pending thread. `extract` asks only `Cheap` rules and allocates nothing
-  when no verdict changed. The speed gate gets a case for it (`rules_extract`); with the plugin off no existing case moves.
+- **The shred path.** `note` and `extract` run on the pending thread. `extract` asks only `Cheap` rules and reuses its own
+  buffers. The speed gate gets a case for it (`rules_extract`); with the plugin off no existing case moves.
 - **No state revision.** Nothing is added to the encoded state, so snapshots, anchors and indexes stay valid.
 - The layer rule holds: the plugin depends on `rise-plugin`, never on `rise-engine`.
 - The repository's limits apply: `DESIGN.md` for each new crate, at most 60 lines; `Lines-Added:` trailers; every CI check.

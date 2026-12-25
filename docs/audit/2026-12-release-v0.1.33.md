@@ -55,6 +55,9 @@ minutes to 30,606,119: 708 blocks, 0 reducer errors, 0 undecodable logs, 0 field
 a `bootstrap` of that block: 0 different. The run exited 1: the shred stream disconnected three times and fewer than half
 of the blocks sealed from shreds, while the machine was building at the same time.
 
+**Speed.** `scripts/gate-local.sh` against `main` (`0312c405`): all 18 cases ok, no instruction count moved by more than
+0.04 %, none of allocations or bytes moved.
+
 ## 4. Not run
 
 - A growth discount on mainnet: none has been set. The reducer and the import are covered by unit tests only.

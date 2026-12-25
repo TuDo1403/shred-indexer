@@ -31,7 +31,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "account.spot_not_negative",
         alert: "account_spot_not_negative",
-        level: Level::Account,
+        level: Level::SpotAccount,
         kind: Kind::Protocol,
         cost: Cost::Cheap,
         alarm: true,

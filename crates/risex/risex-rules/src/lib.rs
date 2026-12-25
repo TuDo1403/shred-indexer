@@ -3,7 +3,7 @@
 //! I/O, clock or thread (DESIGN.md).
 //!
 //! [`check_all`] asks every rule about every owner in the state. [`check_cheap`] asks the cheap rules alone, about
-//! the accounts the caller names and every owner of the other levels.
+//! the accounts the caller names (in both venues) and every owner of the other levels.
 
 mod rows;
 
@@ -48,11 +48,14 @@ impl Owner {
     }
 }
 
-/// Which owners a rule is asked about: the variants of [`Owner`], without their ids.
+/// Which owners a rule is asked about: the variants of [`Owner`] without their ids, accounts by venue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
-    /// [`Owner::Account`].
+    /// [`Owner::Account`], of the accounts with a balance, a position or an order in perps. Not those in spot alone: a
+    /// perps market without a book makes every account asked about unknown, so they would inflate that count.
     Account,
+    /// [`Owner::Account`], of the accounts with a balance or an order in spot.
+    SpotAccount,
     /// [`Owner::Book`], of both venues.
     Book,
     /// [`Owner::Market`].
@@ -139,9 +142,12 @@ pub struct Checked {
 /// Every owner of `level` in the state, sorted, each once.
 pub fn owners(state: &State, level: Level) -> Vec<Owner> {
     let mut owners: Vec<Owner> = match level {
-        Level::Account => {
-            let spot = state.spot().into_iter().flat_map(Spot::users);
-            let users = active_users(state).into_iter().chain(spot);
+        Level::Account => active_users(state)
+            .into_iter()
+            .map(Owner::Account)
+            .collect(),
+        Level::SpotAccount => {
+            let users = state.spot().into_iter().flat_map(Spot::users);
             users.map(Owner::Account).collect()
         }
         Level::Book => {
@@ -164,7 +170,7 @@ pub fn owners(state: &State, level: Level) -> Vec<Owner> {
 
 /// The owners of one pass: a level's are built once, and only when a rule asks for them.
 #[derive(Default)]
-struct Levels([Option<Vec<Owner>>; 5]);
+struct Levels([Option<Vec<Owner>>; 6]);
 
 impl Levels {
     fn of(&mut self, state: &State, level: Level) -> &[Owner] {
@@ -205,8 +211,9 @@ pub fn check_all(state: &State) -> Checked {
     check_all_with(RULES, |_| true, state)
 }
 
-/// Every [`Cost::Cheap`] rule of `rules` that `wanted` accepts, for each of `accounts` and every owner of the
-/// other levels. It runs on a hot thread: a level's owners are listed only if such a rule is about that level.
+/// Every [`Cost::Cheap`] rule of `rules` that `wanted` accepts: one of either account level for each of `accounts`,
+/// whatever its venue, and one of another level for every owner. It runs on a hot thread: a level's owners are listed
+/// only if such a rule is about that level.
 pub fn check_cheap(
     rules: &'static [Rule],
     wanted: fn(&Rule) -> bool,
@@ -220,7 +227,7 @@ pub fn check_cheap(
             continue;
         }
         let mut ask = |owner| each(rule, owner, (rule.check)(state, owner));
-        if rule.level == Level::Account {
+        if matches!(rule.level, Level::Account | Level::SpotAccount) {
             for &user in accounts {
                 ask(Owner::Account(user));
             }

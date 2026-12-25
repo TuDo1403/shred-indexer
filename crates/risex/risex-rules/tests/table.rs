@@ -103,6 +103,29 @@ fn check_all_names_the_rule_and_the_owner_and_counts_unknowns() {
     assert_eq!(checked.unknown, [(EQUITY, 1)]);
 }
 
+/// Without a perps book every account's equity is unknown, so asking it of a spot-only account would count one more.
+#[test]
+fn the_full_pass_asks_a_spot_only_account_the_spot_rule_and_not_the_equity_rule() {
+    let mut s = base(100 * W);
+    s.take_book(M).unwrap();
+    let mut spot = Spot::new([(USDC, 6)]);
+    spot.set_balance(USDC, 8, i(-W));
+    s.set_spot(Some(spot));
+
+    let checked = check_all(&s);
+    let unknown = checked.unknown.iter().find(|(id, _)| *id == EQUITY);
+    assert_eq!(unknown, Some(&(EQUITY, 1)), "USER alone");
+    let broken: Vec<_> = checked
+        .broken
+        .iter()
+        .map(|b| (b.rule.id, b.owner))
+        .collect();
+    assert!(
+        broken.contains(&("account.spot_not_negative", Owner::Account(8))),
+        "{broken:?}"
+    );
+}
+
 const fn row(id: &'static str, level: Level, kind: Kind, cost: Cost) -> Rule {
     const fn holds(_: &State, _: Owner) -> Verdict {
         Verdict::Holds
@@ -121,6 +144,7 @@ const fn row(id: &'static str, level: Level, kind: Kind, cost: Cost) -> Rule {
 
 const TABLE: &[Rule] = &[
     row("account", Level::Account, Kind::Protocol, Cost::Cheap),
+    row("spot", Level::SpotAccount, Kind::Protocol, Cost::Cheap),
     row("pool", Level::Pool, Kind::Protocol, Cost::Cheap),
     row("global", Level::Global, Kind::Protocol, Cost::Full),
     row("mirror", Level::Market, Kind::Mirror, Cost::Cheap),
@@ -131,6 +155,9 @@ fn check_cheap_asks_the_given_accounts_and_every_other_owner() {
     let mut s = state();
     s.set_token_decimals(OTHER, 18);
     s.set_balance(USDC, 9, i(W));
+    let mut spot = Spot::new([(USDC, 6)]);
+    spot.set_balance(USDC, 8, i(W));
+    s.set_spot(Some(spot));
     let mut asked = Vec::new();
     check_cheap(
         TABLE,
@@ -139,11 +166,12 @@ fn check_cheap_asks_the_given_accounts_and_every_other_owner() {
         &[USER],
         &mut |rule, owner, _| asked.push((rule.id, owner)),
     );
-    // Not account 9, which was not given; not the Full rule; not the rule `wanted` refuses.
+    // Not accounts 9 and 8 (in spot), which were not given; not the Full rule; not the rule `wanted` refuses.
     assert_eq!(
         asked,
         [
             ("account", Owner::Account(USER)),
+            ("spot", Owner::Account(USER)),
             ("pool", Owner::Pool(USDC)),
             ("pool", Owner::Pool(OTHER)),
         ]
@@ -188,7 +216,8 @@ fn owners_are_sorted_and_without_duplicate() {
     let account = Owner::Account;
     let book = Owner::Book;
     for (level, expected) in [
-        (Level::Account, vec![account(USER), account(8), account(9)]),
+        (Level::Account, vec![account(USER), account(9)]),
+        (Level::SpotAccount, vec![account(USER), account(8)]),
         (
             Level::Book,
             vec![

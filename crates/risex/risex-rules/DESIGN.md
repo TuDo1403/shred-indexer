@@ -22,7 +22,8 @@ counted by rule: never `Holds`, never `Broken`.
 
 | Level | Owners |
 |---|---|
-| `Account` | every account with a balance, a position or an order, in perps or spot |
+| `Account` | every account with a balance, a position or an order in perps, as `sweep` lists them |
+| `SpotAccount` | every account with a balance or an order in spot |
 | `Book` | each perps and each spot order book held |
 | `Market` | each perps market |
 | `Pool` | each collateral token the manager follows |
@@ -54,7 +55,6 @@ liquidatable, so it is counted by the existing negative-equity gauge and alert.
 
 ## Costs
 
-- `Cheap`: reads only its owner's own data, so its cost does not grow with the number of accounts, though it does follow
-  the owner's markets and the pending fills of those books. It may run at every flush: `check_cheap` takes the accounts
-  from the caller and lists the other levels' owners itself.
+- `Cheap`: reads only its owner's own data and its books' pending fills, not all accounts, so it may run at every flush:
+  `check_cheap` takes the accounts of both account levels from the caller, and lists the other owners itself.
 - `Full`: walks all accounts or all orders, so only `check_all` runs it.

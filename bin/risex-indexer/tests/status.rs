@@ -31,7 +31,7 @@ use risex_indexer::glue::{
     NEGATIVE_EQUITY, NodeReads, RULES_BROKEN, RULES_UNKNOWN, UNKNOWN, marks,
 };
 use risex_rules::{Kind, Rule, Verdict};
-use risex_state::CONTRACTS_TAG;
+use risex_state::{CONTRACTS_TAG, spot::Spot};
 use tokio::sync::mpsc;
 
 struct NoBook;
@@ -288,7 +288,8 @@ fn the_audit_counts_an_account_below_zero_and_a_broken_protocol_rule() {
 
 /// The two account gauges are what the pass before the table counted, on real accounts: over
 /// `risex_views::sweep`, no balances is unknown, and a negative Cross or Isolated balance is negative. The fixture
-/// alone has neither, so it is also asked with an account in debt, and with a market whose book is gone.
+/// alone has neither, so it is also asked with an account in debt, and with a market whose book is gone and an account
+/// in spot alone, which the sweep does not list.
 #[test]
 fn the_audit_counts_what_the_old_pass_counted_on_the_replay_fixture() {
     let whole = risex_testkit::replay_state();
@@ -299,6 +300,9 @@ fn the_audit_counts_what_the_old_pass_counted_on_the_replay_fixture() {
     let mut bookless = whole.clone();
     let ((market, _), _) = whole.positions().next().unwrap();
     bookless.take_book(market).unwrap();
+    let mut spot = Spot::default();
+    spot.set_balance(token, u32::MAX, debt.wrapping_neg());
+    bookless.set_spot(Some(spot));
 
     let counts = [whole, indebted, bookless].map(|state| {
         let (mut negative, mut unknown) = (0, 0);

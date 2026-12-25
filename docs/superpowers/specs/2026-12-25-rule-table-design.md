@@ -18,33 +18,32 @@ credit", "the stored total equals the sum over all accounts, and the pool can co
 so the per-event mechanism cannot express them, and nothing checks such a rule live except the one hard-coded pass.
 
 The goal: **adding an invariant is adding one row**, and the row says who owns it. Success is that the first contracts
-feature after this lands its invariants as rows, with no new runner, loop or command.
+feature after this lands its invariants as rows, with no new runner, loop, metric or command.
 
-## Approaches
+## Decisions and the approaches behind them
 
-How invariants are defined:
+**How invariants are defined: a table of rules, read by every runner.** One row per invariant: an id, the owner it is about,
+a pure function of the state. Tests, the offline replay and the live run read the same table. Not picked: keep wiring by hand
+(each invariant written two or three times, state-only rules with no live home), and tests only on fork fixtures as
+`spot_fork.rs` does (nothing live, a fixture per feature).
 
-- **A table of rules, read by every runner (picked).** One row per invariant: an id, the owner it is about, a pure function
-  of the state. Tests, the offline replay and the live run read the same table. Costs one new crate and a plugin up front.
-- **Keep wiring by hand.** No up-front cost. Each invariant is then written two or three times, and state-only rules still
-  have no live home.
-- **Tests only: port the contracts' Foundry invariants onto fork fixtures**, as `spot_fork.rs` does. Strong offline, nothing
-  live, and a fixture per feature.
+**What a broken rule does in a live run** (the owner, 2026-12-25):
 
-What a broken rule does in a live run (the owner's decision, 2026-12-25): **a broken protocol rule pages and the run goes
-on; only a mirror error stops the run.** A protocol rule broken on a correct mirror means the contracts are at fault,
-possibly under attack, which is when the indexer and the liquidation monitor are needed most. The alternatives were to stop
-on any broken rule, and to keep rules offline at first.
+- **A broken protocol rule pages and the run goes on.** On a correct mirror it means the contracts are at fault, possibly
+  under attack, which is when the indexer and the liquidation monitor are needed most.
+- **A broken mirror rule stops the run**, exit 2, as every other mirror error does: the monitor must not act on a state known
+  to be wrong, and the restart imports the state again.
 
-Where the live check runs:
+**How fast a broken protocol rule pages: seconds where it is cheap, ten minutes otherwise** (the owner, 2026-12-25). The
+reducer reports only the accounts and marks a transaction changed (`risex_state::Touched`), not books, open interest or
+pools. So a plugin asks, at each flush, the cheap rules for the accounts touched and for **every** market, book and pool:
+those are a few dozen owners, so they need no report. The rest waits for the full pass at each snapshot (600 blocks, about
+ten minutes). Not picked: the full pass only (a drained pool seen ten minutes late), and fanning each price move out to the
+market's holders as `risex-risk` does (closes the gap below at the price of the most work on the shred path).
 
-- **A plugin on the pending state for the owners a transaction touched, plus the full pass at every snapshot (picked).** The
-  plugin seam already gives the touched owners (`TxView::touched`), alerts at page severity (`PluginAlertPage`),
-  `alerts.jsonl` and `shred-indexer replay`. The full pass (`Glue::audit`, every 600 blocks) is the reference the plugin is
-  held to, as `unhealthy(&sweep(..))` is for the monitor.
-- **A hook on the sealed side.** The state there is final, but the sealed side reports no touched owners and raises only
-  gauges: both would be new engine code.
-- **The full pass only.** Nothing new, but a broken rule is seen up to ten minutes late.
+**The gap this leaves, accepted:** an account whose rule breaks through a price move alone, with no transaction of its own,
+is seen at the full pass. A break caused by an action is seen at the action. The liquidation monitor already rates every
+account's health on each price move.
 
 ## What is built
 
@@ -60,13 +59,15 @@ pub enum Level { Account, Book, Market, Pool, Global }   // which owners a rule 
 /// Protocol: the contracts' own rule. Mirror: our derived values agree with each other.
 pub enum Kind { Protocol, Mirror }
 
-/// Touched: cheap enough to ask for every owner a transaction touched. Full: only in a pass over the whole state.
-pub enum Cost { Touched, Full }
+/// Cheap: constant-time in the size of the state and allocation-free, so it may run at every flush.
+/// Full: only in a pass over the whole state.
+pub enum Cost { Cheap, Full }
 
 pub enum Verdict { Holds, Broken(String), Unknown }       // Unknown: the state cannot say (no mark, a dropped book)
 
 pub struct Rule {
-    pub id: &'static str,        // "account.equity_not_negative": letters, digits, '.', '_'; stable, it is a label
+    pub id: &'static str,        // "account.equity_not_negative"; stable
+    pub alert: &'static str,     // the same with '_' for '.', a metric label as it is
     pub level: Level,
     pub kind: Kind,
     pub cost: Cost,
@@ -75,42 +76,37 @@ pub struct Rule {
 }
 
 pub const RULES: &[Rule];
-pub struct Broken { pub rule: &'static str, pub owner: Owner, pub detail: String }
+pub struct Broken { pub rule: &'static Rule, pub owner: Owner, pub detail: String }
 
-/// Every owner of `level` in the state, for the full pass.
+/// Every owner of `level` in the state.
 pub fn owners(state: &State, level: Level) -> Vec<Owner>;
-/// The owners of what a transaction touched: its users as accounts, its markets as markets and books.
-pub fn touched_owners(touched: &Touched, out: &mut Vec<Owner>);
-/// The rules of `cost` or cheaper for these owners.
-pub fn check(state: &State, owners: &[Owner], cost: Cost, broken: &mut Vec<Broken>, unknown: &mut u64);
-/// Every rule for every owner.
+/// Every rule for every owner: what is broken, and how many verdicts were `Unknown`.
 pub fn check_all(state: &State) -> (Vec<Broken>, u64);
 ```
 
-Rules read the state through its getters and `risex-views`, never a field, so the ledger merge can move fields under them.
-
-**A rule never guesses.** What the state cannot say is `Unknown`, counted and reported, never `Holds` and never `Broken`.
-
-**Pool and Global rules** need a sum over every account. A rule whose sum the state keeps as a running total (the pattern of
-the book's `RestingTotals` and the manager's TVL) is `Cost::Touched`; one that sums from scratch is `Cost::Full`. A running
-total comes with a `Mirror` rule that holds it to the from-scratch sum. No running total is added by this design: each
-feature adds the ones its rules need.
+- Rules read the state through its getters and `risex-views`, never a field, so the ledger merge can move fields under them.
+- **A rule never guesses.** What the state cannot say is `Unknown`, counted and reported, never `Holds` and never `Broken`.
+- A rule about both venues is two rows (`book.perps.…`, `book.spot.…`): an alert's subject is a bare id.
+- **Pool and Global rules** need a sum over every account. One whose sum the state keeps as a running total (the pattern of
+  the book's `RestingTotals` and of `State::manager_balance`) is `Cheap`; one that sums from scratch is `Full`. A running
+  total comes with a `Mirror` rule that holds it to the from-scratch sum. This design adds no running total: each feature
+  adds the ones its rules need.
 
 ### The first rows
 
-The table starts with what today's state can say, to prove the shape before any feature needs it. The builder picks them from
+The table starts with what today's state can say, to prove the shape before a feature needs it. The builder picks them from
 the contracts' invariant suites at v0.1.33 (`tests/invariant/{Margin,Position,Orderbook,Custody,Solvency}Invariants.t.sol`)
 where the state holds the inputs, at least one per level. Expected:
 
-| Level | Rule | Kind |
-|---|---|---|
-| Account | Cross balance and each Isolated balance are not below zero (today's `check_accounts`) | Protocol |
-| Account | each spot token's stored balance and available amount are not below zero | Protocol |
-| Book | best bid is below best ask, perps and spot | Protocol |
-| Book | the running totals equal the from-scratch totals; the projected chunks equal the from-scratch ones | Mirror |
-| Market | open interest equals the sum of the positions' sizes | Protocol |
-| Pool | the manager's balance of a token covers the collateral balances in it | Protocol |
-| Global | `State::user_markets` is a superset of the markets each account is in | Mirror |
+| Level | Rule | Kind | Cost |
+|---|---|---|---|
+| Account | Cross balance and each Isolated balance are not below zero (today's `check_accounts`) | Protocol | Cheap |
+| Account | each spot token's stored balance and available amount are not below zero | Protocol | Cheap |
+| Book | best bid is below best ask (perps, spot) | Protocol | Cheap |
+| Book | the running totals equal the from-scratch totals; the projected chunks equal the from-scratch ones | Mirror | Full |
+| Market | open interest equals the sum of the positions' sizes | Protocol | Full |
+| Pool | the manager's balance of a token covers the collateral balances in it | Protocol | Full |
+| Global | `State::user_markets` is a superset of the markets each account is in | Mirror | Full |
 
 A row is kept only if it holds on mainnet (acceptance, below). One that does not is a wrong rule or a finding: the builder
 reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
@@ -119,26 +115,35 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
 
 1. **Tests.** `risex-testkit` gains `assert_rules(&State)` (`check_all`, panics naming the first broken rule and owner). The
    tests that already walk a fixture transaction by transaction call it: the replay fixture's and `spot_fork.rs`.
-2. **Offline replay.** `risex-audit shadow` checks the `Touched` rules for the touched owners after every transaction and
-   every rule at the end. A broken rule of either kind is a row in its report with the transaction's position, and exit 1.
-3. **Live, touched owners: plugin `crates/plugins/risex-rulewatch`** (`--plugin rules`). `note` collects the touched owners,
-   `extract` asks the `Protocol` rules of `Cost::Touched` for them and emits a record per rule and owner whose verdict
-   changed, and the worker raises `Alert { name: <rule id with '.' as '_'>, subject: <account or market id, 0 otherwise>,
-   severity: Page, value: 1 }`, clearing it when the rule holds again. Not critical: its death is reported and the run goes
-   on. `Mirror` rules do not run live.
-4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today and returns the gauge
-   `shred_indexer_rules_broken{rule}` (owners breaking each `Protocol` rule) and `shred_indexer_rules_unknown`. A new
-   Prometheus rule pages on `shred_indexer_rules_broken > 0`. `shred_indexer_accounts_negative_equity` and its alert stay as
-   they are, fed by the same row.
+2. **Offline replay.** `risex-audit shadow` checks the `Cheap` rules after every transaction (touched accounts, every other
+   owner) and every rule at the end. A broken rule of either kind is a row in its report with the transaction's position,
+   and exit 1.
+3. **Live, at each flush: plugin `crates/plugins/risex-rulewatch`** (`--plugin rules`). `note` collects the touched accounts
+   (`Touched::users` and `Touched::spot`). `extract` asks the `Protocol` rules of `Cost::Cheap` for them and for every owner
+   of the other levels, and emits a record for each rule and owner whose verdict changed. The worker raises
+   `Alert { name: rule.alert, subject: <account or market id, 0 otherwise>, severity: Page, value: 1 }`.
+   - An alert is cleared only by `Holds`. `Unknown` after `Broken` leaves it on: a market that loses its mark in an incident
+     must not clear the page.
+   - While the pending state is suspect (a reducer error not yet sealed) the plugin asks nothing and its alerts stay as they
+     are.
+   - Not critical: its death is reported (`PluginWorkerDead`) and the run goes on.
+4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today.
+   - **Protocol rules.** The gauge `shred_indexer_rules_broken` counts the owners breaking any of them, and
+     `shred_indexer_rules_unknown` the unknown verdicts. A new Prometheus rule pages on `rules_broken > 0`. Which rule and
+     which owners go to the log: one error line per broken rule with its count and its first owners. No metric carries the
+     rule's name, so a new row needs no new metric or alert rule. `shred_indexer_accounts_negative_equity` and its alert
+     stay as they are, fed by the same row.
+   - **Mirror rules. The one engine change:** `Glue::audit` may also return a cause. The pass runs before the snapshot is
+     written; with a cause the snapshot is not written and the cause goes the way of a sealed cause at that block: the run
+     stops with exit 2, or is condemned under `OnError::Continue`. A snapshot of a state known to be wrong must never be
+     left to resume from.
 
-A `Mirror` rule broken in a test or in `shadow` is a bug of ours and fails that run. Nothing in this design adds a live stop:
-the per-event checks (`ReduceError`) keep that job unchanged.
+The per-event checks (`ReduceError`) are unchanged.
 
 ## Constraints
 
-- **The shred path.** `note` and `extract` run on the pending thread. The plugin asks only `Cost::Touched` rules, for touched
-  owners only, and allocates nothing when no verdict changed. The speed gate gets a case for it (`rules_extract`), and the
-  existing cases must not move beyond the gate's bounds with the plugin off.
+- **The shred path.** `note` and `extract` run on the pending thread. `extract` asks only `Cheap` rules and allocates nothing
+  when no verdict changed. The speed gate gets a case for it (`rules_extract`); with the plugin off no existing case moves.
 - **No state revision.** Nothing is added to the encoded state, so snapshots, anchors and indexes stay valid.
 - The layer rule holds: the plugin depends on `rise-plugin`, never on `rise-engine`.
 - The repository's limits apply: `DESIGN.md` for each new crate, at most 60 lines; `Lines-Added:` trailers; every CI check.
@@ -146,10 +151,15 @@ the per-event checks (`ReduceError`) keep that job unchanged.
 ## Acceptance
 
 - Every row has a unit test with a state that holds it and one that breaks it.
-- `risex-audit shadow` over the mainnet windows of `docs/audit/2026-12-spot.md` and the replay fixture: 0 broken, and the
-  count of `Unknown` reported per rule.
-- The plugin equals the full pass: after every flush of the replay fixture, the alerts that are on are exactly the `Protocol`
-  `Touched` rules `check_all` finds broken. Shown on a state with injected breaks, since mainnet should have none.
+- `risex-audit shadow`: 0 broken, with the count of `Unknown` per rule, over
+  - the replay fixture and the windows before the upgrade in `docs/audit/2026-12-spot.md` (perps rows; spot is off there
+    in a release build, so those windows say nothing about spot rows);
+  - blocks 30,499,668 to 30,521,700 and the fork fixture of `spot_fork.rs` (spot rows).
+
+  The imports are taken again from the archive node as that document describes; nothing saved from earlier runs is assumed.
+- The plugin against the full pass, on the replay fixture with injected breaks, after every flush: every alert that is on is
+  a rule `check_all` finds broken or unknown, and every broken `Cheap` rule of an owner the plugin asked is on.
+- A broken `Mirror` rule at a snapshot: no snapshot file is written and the run ends with exit 2 (an engine test).
 - A live run with `--plugin rules` ends with exit 0 and no alert.
 - A results document in `docs/audit/`.
 
@@ -161,15 +171,17 @@ the per-event checks (`ReduceError`) keep that job unchanged.
 - Rules for the features not yet released. Each arrives with its release, as rows.
 - Moving the per-event checks into the table. They stay where the event is handled.
 - A check that every numbered rule of the contracts' documents is cited by a row. `cites` makes it cheap later.
-- Stopping the run on a broken state-only rule.
+- Reporting books, markets or pools from the reducer, and fanning a price move out to holders.
 
 ## Left to the builder
 
-The exact first rows beyond the expected ones, the record's wire format, the names of private helpers, and whether
-`check_accounts` is removed or becomes a caller of the table, provided the gauge it feeds does not change.
+The exact first rows beyond the expected ones, the record's wire format, the shape of what `Glue::audit` returns, the names
+of private helpers, and whether `check_accounts` is removed or becomes a caller of the table, provided the gauge it feeds
+does not change.
 
 ## Risk
 
-A rule that is wrong pages someone for nothing. The mainnet replay in the acceptance is the guard: a row ships only after it
-held over every window. The ledger merge will rewrite the balance state; rows that read balances are rewritten against the
-new getters then, and their ids stay.
+- A rule that is wrong pages someone for nothing, and a wrong `Mirror` rule stops the service. The mainnet replay in the
+  acceptance is the guard: a row ships only after it held over every window.
+- The ledger merge will rewrite the balance state. Rows that read balances are rewritten against the new getters then, and
+  their ids stay.

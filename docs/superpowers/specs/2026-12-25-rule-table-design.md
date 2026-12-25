@@ -111,7 +111,7 @@ where the state holds the inputs, at least one per level. Expected:
 | Book | best bid is below best ask (perps, spot) | Protocol | Full |
 | Book | the running totals equal the from-scratch totals; the projected chunks equal the from-scratch ones | Mirror | Full |
 | Market | open interest equals the sum of the positions' sizes | Protocol | Full |
-| Pool | the manager's balance of a token covers the collateral balances in it | Protocol | Full |
+| Pool | the manager's balance of a token covers what the accounts can withdraw of it (projected) | Protocol | Full |
 | Global | `State::user_markets` is a superset of the markets each account is in | Mirror | Full |
 
 Only the account rows are cheap today: a book's best price costs a walk of its orders. So in this first table the plugin's
@@ -137,17 +137,18 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
    - While the pending state is suspect (`Frame::Suspect` to `Frame::Settled`) the worker raises and clears nothing; when
      the doubt ends it says what changed meanwhile.
    - Not critical: its death is reported (`PluginWorkerDead`) and the run goes on.
-4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today, at every periodic snapshot
-   of a run, with or without a status page (today the audit runs only with one).
-   - **Protocol rules.** The gauge `shred_indexer_rules_broken` counts the owners breaking any alarm rule among them, and
+4. **Live, at each periodic snapshot** (every 600 blocks), in two halves.
+   - **Protocol rules: the full pass.** `Glue::audit` asks them where it calls `check_accounts` today, on the copy written
+     to the snapshot. The gauge `shred_indexer_rules_broken` counts the owners breaking any alarm rule among them, and
      `shred_indexer_rules_unknown` the unknown verdicts. A new Prometheus rule pages on `rules_broken > 0`. Which rule and
-     which owners go to the log: one error line per broken rule with its count and its first owners. No metric carries the
+     which owners go to the log: one line per broken rule with its count and its first owners. No metric carries the
      rule's name, so a new row needs no new metric or alert rule. `shred_indexer_accounts_negative_equity` and its alert
      stay as they are, fed by the same row.
-   - **Mirror rules. The one engine change:** `Glue::audit` may also return a cause. The pass runs before the snapshot is
-     written; with a cause the snapshot is not written and the cause goes the way of a sealed cause at that block: the run
-     stops with exit 2, or is condemned under `OnError::Continue`. A snapshot of a state known to be wrong must never be
-     left to resume from.
+   - **Mirror rules: on the sealed state itself. The one engine change:** a copy of the state rebuilds every derived value,
+     so a mirror rule asked there would check a value against itself. They are asked on the sealed loop, before the copy
+     is made, through a new `Glue` hook that may return a cause. The cause goes the way of any sealed cause at that block:
+     no snapshot is written, and the run stops with exit 2, or is condemned under `OnError::Continue`. A derived value is
+     checked from the second pass of a run on: the first one builds it.
 
 The per-event checks (`ReduceError`) are unchanged.
 
@@ -170,7 +171,7 @@ The per-event checks (`ReduceError`) are unchanged.
   The imports are taken again from the archive node as that document describes; nothing saved from earlier runs is assumed.
 - The plugin against the full pass, on the replay fixture with injected breaks, after every flush: every alert that is on is
   a rule `check_all` finds broken or unknown, and every broken `Cheap` rule of an owner the plugin asked is on.
-- A broken `Mirror` rule at a snapshot: no snapshot file is written and the run ends with exit 2 (an engine test).
+- A broken `Mirror` rule when a snapshot is due: no snapshot file is written and the run ends with exit 2 (an engine test).
 - A live run with `--plugin rules` ends with exit 0 and no alert.
 - A results document in `docs/audit/`.
 

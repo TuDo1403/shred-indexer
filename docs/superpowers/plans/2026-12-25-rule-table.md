@@ -45,8 +45,8 @@ Each line is an input the spec implies; the test that pins it is in the task nam
 3. **A sum that overflows** (a pool's balances): `Unknown`, no panic. Task 2, `a_sum_that_overflows_is_unknown`.
 4. **A rollback of the pending state while an alert is on:** the worker ends with the alerts a fresh worker has.
    Task 6, `after_a_rollback_the_alerts_are_those_of_a_fresh_worker`.
-5. **The run ends while the last audit is still running:** its cause is not lost. Task 5,
-   `a_cause_the_last_audit_finds_is_reported_when_the_run_ends`.
+5. **A derived value built only by the check itself:** a mirror rule must be asked on a state that kept its values.
+   Task 2, `the_mirror_rows_hold_on_a_state_that_kept_its_derived_values`; Task 5 asks them on the sealed state.
 
 ---
 
@@ -139,7 +139,7 @@ The row: `account.equity_not_negative` (`alert: "account_equity_not_negative"`, 
 | `book.perps.bid_below_ask`, `book.spot.bid_below_ask` | Book, Protocol, Full | `best_ticks` gives bid < ask, or a side is empty |
 | `book.perps.totals_match_scratch`, `book.spot.totals_match_scratch` | Book, Mirror, Full | for each user with an order: `resting_totals(user)`, when built, equals `resting_totals_from_scratch(user)`, and `projected_chunks(user)` equals the from-scratch chunks, compared as `risex-state/tests/order_totals.rs` and `pending_view.rs` do |
 | `market.open_interest_is_positions` | Market, Protocol, Full | `Market::open_interest` equals the sum of `size.unsigned_abs()` over `state.positions()` of that market |
-| `pool.manager_covers_collateral` | Pool, Protocol, Full | `toWad(manager_balance(token), decimals)` is at least the signed sum of `state.balances()` in that token. Balance or decimals unknown, or the sum overflows: `Unknown` |
+| `pool.manager_covers_collateral` | Pool, Protocol, Full | `toWad(manager_balance(token), decimals)` is at least the sum over all accounts of what each can withdraw of it: for a market's quote token `max(min(collateral - isolated usage, free_cross), 0)` of its `account_view` (the contracts' `LibCollateralValuation.withdrawable`), else its positive balance. A known sum over the balance is `Broken`; else a balance, decimals or account unknown, or an overflow, is `Unknown` |
 | `global.user_markets_superset` | Global, Mirror, Full | every `(market, user)` with a position of size not 0 or a resting order has `market` in `state.user_markets(user)` |
 
 A rule about one venue returns `Holds` for a book of the other. `cites` names the suite and function at contracts v0.1.33
@@ -177,7 +177,8 @@ read-only), and is `""` for a Mirror row.
 - Produces: `risex_testkit::assert_rules(state: &State)`: panics with the first broken alarm rule's id, owner and detail.
 
 - [ ] **Step 1: Write the failing test** `the_rules_hold_after_every_block_of_the_replay_fixture`: apply the 100 blocks of
-  `replay_fixture(100)` as `risex-state/tests/pending_view.rs` does and call `assert_rules` after each block.
+  `replay_fixture(100)` as `risex-state/tests/pending_view.rs` does and call `assert_rules` after every tenth block and
+  after the last one (a full pass takes about 3 s in a debug test build).
 - [ ] **Step 2: Run** `cargo nextest run -p risex-rules fixture`. Expected: does not compile (`assert_rules` not found).
 - [ ] **Step 3: Implement** `assert_rules`, and call it in `spot_fork.rs` after every transaction.
 - [ ] **Step 4: Run** `cargo nextest run -p risex-rules -p risex-state --test spot_fork --test fixture`. Expected: pass.
@@ -219,53 +220,56 @@ read-only), and is `""` for a Mirror row.
 ### Task 5: The full pass in the live run
 
 **Files:**
-- Modify: `crates/rise/rise-engine/src/glue.rs`, `crates/rise/rise-engine/src/lib.rs` (export `Audit`),
-  `crates/rise/rise-engine/src/sealed.rs`, `crates/rise/rise-engine/src/sealed/snapshots.rs`,
-  `crates/rise/rise-engine/DESIGN.md`, `bin/risex-indexer/src/glue.rs`, `bin/risex-indexer/Cargo.toml`,
-  `bin/risex-indexer/tests/metrics.rs`, `bin/risex-indexer/tests/status.rs`, `deploy/prometheus/alerts.yml`,
-  `docs/operations.md`
+- Modify: `crates/rise/rise-engine/src/glue.rs`, `crates/rise/rise-engine/src/sealed.rs`,
+  `crates/rise/rise-engine/src/sealed/snapshots.rs`, `crates/rise/rise-engine/DESIGN.md`,
+  `crates/risex/risex-rules/src/lib.rs` (a pass that takes a filter) and its callers (`bin/risex-audit/src/shadow.rs`),
+  `bin/risex-indexer/src/glue.rs`,
+  `bin/risex-indexer/Cargo.toml`, `bin/risex-indexer/tests/metrics.rs`, `bin/risex-indexer/tests/status.rs`,
+  `deploy/prometheus/alerts.yml`, `docs/operations.md`
 - Test: `bin/risex-indexer/tests/run.rs`, `bin/risex-indexer/tests/status.rs`
 
 **Interfaces:**
-- Consumes: `check_all_with`, `RULES`, `Kind`.
+- Consumes: `RULES`, `Kind`, `Rule::alarm`, `owners`.
 - Produces:
 
 ```rust
-// rise-engine
-#[derive(Debug, Default)] pub struct Audit { pub gauges: Vec<Gauge>, pub cause: Option<String> }
-trait Glue<D> { fn audit(&self, state: &D::State) -> Audit; /* the rest unchanged */ }
+// risex-rules: `check_all_with` takes a filter; `check_all` passes `|_| true`.
+pub fn check_all_with(rules: &'static [Rule], wanted: fn(&Rule) -> bool, state: &State) -> Checked;
+// rise-engine, on the sealed loop, on the sealed state itself. `Glue::audit` is unchanged.
+trait Glue<D> {
+    /// What makes the sealed state disagree with itself: a cause. Asked when a periodic snapshot is due, before the
+    /// state is copied (a copy rebuilds every derived value).
+    fn drift(&self, state: &D::State) -> Option<String> { None }
+}
 // bin/risex-indexer/src/glue.rs
-pub const RULES_BROKEN: (&str, &str) = ("shred_indexer_rules_broken", "..");    // owners breaking a protocol rule
+pub const RULES_BROKEN: (&str, &str) = ("shred_indexer_rules_broken", "..");    // owners breaking an alarm protocol rule
 pub const RULES_UNKNOWN: (&str, &str) = ("shred_indexer_rules_unknown", "..");  // verdicts the state could not give
 pub const GAUGES: [(&str, &str); 6];
 impl<B> RisexGlue<B> { pub fn with_rules(self, rules: &'static [Rule]) -> Self }   // default RULES
 ```
 
-Engine behaviour:
-- The audit runs at every periodic snapshot, with or without a status, on the write's blocking thread, **before** the
-  file is written. Its gauges go to the status when there is one. With a cause the file is not written.
-- The sealed loop looks at the periodic write when it has finished: at every block, and at the end of the run. A cause
-  it yields is a `Stopped { block: <the snapshot's block>, tx_index: 0, tx_hash: B256::ZERO, cause }` handled with the
-  causes of the block being applied (first cause by `(block, tx_index)`): recorded in history, then the run stops, or
-  under `OnError::Continue` is condemned. At the end of the run it sets `stopped_on` (or condemns) the same way.
+Engine behaviour: in `on_block`, when this block is one a periodic snapshot is due at (the condition `snapshots` tests,
+in one function both use) and the run is not condemned, `drift` is asked and its answer joins the block's causes as
+`Stopped { block, tx_index: u32::MAX, tx_hash: B256::ZERO, cause }`, so a transaction's cause of the same block comes
+first. The existing handling then records it, stops or condemns, and no snapshot is written.
 
-Glue behaviour (`audit`): `NEGATIVE_EQUITY` is the count of owners breaking `account.equity_not_negative` and `UNKNOWN`
-that rule's unknown count, as today. `RULES_BROKEN` counts the broken pairs of alarm Protocol rules, `RULES_UNKNOWN` sums the unknowns.
-One line per broken rule with its id, its count and its first five owners: `error!` for an alarm rule, `warn!` else. The cause is the first broken Mirror
-pair: `"mirror rule {id} is broken for {owner:?}: {detail}"`. `check_accounts` and `below_zero` are deleted (their
-cases are Task 1's tests).
+Glue behaviour: `drift` asks the `Mirror` rules and returns `"mirror rule {id} is broken for {owner:?}: {detail}"` for the
+first broken one. `audit` asks the `Protocol` rules. `NEGATIVE_EQUITY` is the count of owners breaking
+`account.equity_not_negative` and `UNKNOWN` that rule's unknown count, as today. `RULES_BROKEN` counts the broken pairs of
+alarm rules, `RULES_UNKNOWN` sums the unknowns. One line per broken rule with its id, its count and its first five owners:
+`error!` for an alarm rule, `warn!` else. `check_accounts` and `below_zero` are deleted.
 
 - [ ] **Step 1: Write the failing tests.** In `tests/run.rs`, with test tables of one always-broken Global rule each and a
   glue made `with_rules` (extend `run_with` to take the table):
 
 ```rust
-#[test] fn a_broken_mirror_rule_at_a_snapshot_stops_the_run_and_leaves_no_snapshot() {
+#[test] fn a_broken_mirror_rule_when_a_snapshot_is_due_stops_the_run_and_leaves_no_snapshot() {
     // snapshot_every: 1, OnError::Stop, blocks(4)
     assert!(report.stopped_on.unwrap().cause.contains("mirror rule test.mirror is broken"));
     assert!(!dir.path().join("out.snap").exists());
 }
 #[test] fn a_run_that_continues_past_a_broken_mirror_rule_is_condemned_and_writes_no_snapshot() // OnError::Continue
-#[test] fn a_cause_the_last_audit_finds_is_reported_when_the_run_ends()   // one block, snapshot_every: 1
+#[test] fn no_mirror_rule_is_asked_where_no_snapshot_is_due()           // snapshot_every: 0
 #[test] fn a_broken_protocol_rule_does_not_stop_the_run() {
     assert_eq!(report.stopped_on, None); assert!(report.snapshots_written >= 1);
 }
@@ -278,7 +282,6 @@ cases are Task 1's tests).
     // the state of the old `an_account_below_zero_is_counted`
     assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 1); assert_eq!(gauge(&audit, RULES_BROKEN.0), 0);  // not an alarm
     // and with a test table of one always-broken alarm Protocol rule, RULES_BROKEN is 1
-    assert_eq!(audit.cause, None);
 }
 #[test] fn the_audit_counts_what_the_old_pass_counted_on_the_replay_fixture() {
     // reference: over risex_views::sweep, balances None is unknown, a negative cross or isolated balance is negative
@@ -286,7 +289,7 @@ cases are Task 1's tests).
 ```
 
 - [ ] **Step 2: Run** `cargo nextest run -p risex-indexer --test run --test status`. Expected: does not compile.
-- [ ] **Step 3: Implement** the engine change, then the glue.
+- [ ] **Step 3: Implement** the engine hook, then the glue.
 - [ ] **Step 4: Add the metrics and the alert.** `tests/metrics.rs`: `("shred_indexer_rules_broken", "gauge")` and
   `("shred_indexer_rules_unknown", "gauge")`. `alerts.yml`, after `AccountsNegativeEquity`:
 
@@ -304,7 +307,7 @@ cases are Task 1's tests).
   table, and in section 2 that a broken mirror rule ends the run with exit 2 and what to do (start again: it imports).
 - [ ] **Step 5: Run** `cargo nextest run -p rise-engine -p risex-indexer`, `scripts/check-metrics.sh`,
   `scripts/check-alerts.sh`. Expected: all pass.
-- [ ] **Step 6: Commit** `feat(engine): the snapshot's audit runs the rule table and a broken mirror rule stops the run`.
+- [ ] **Step 6: Commit** `feat(engine): a broken mirror rule stops the run, and the audit counts broken protocol rules`.
 
 ### Task 6: The plugin
 
@@ -357,7 +360,7 @@ Behaviour, on the pattern of `crates/plugins/risex-stale`:
 #[test] fn after_a_rollback_the_alerts_are_those_of_a_fresh_worker()
 #[test] fn after_every_flush_no_alert_is_on_that_the_full_pass_does_not_find() {
     // replay_fixture(100), a balance set below -1 for a user of block 10's first transaction, flush per transaction:
-    // every alert on is in check_all_with(table).broken or names a rule with an unknown, and every broken
+    // every alert on is in check_all_with(table, |_| true, state).broken or names a rule with an unknown, and every broken
     // Cheap Protocol pair whose account was noted since it broke, or that is not an account, is on
 }
 ```
@@ -394,7 +397,8 @@ Behaviour, on the pattern of `crates/plugins/risex-stale`:
   swapping. Expected for each: `rules_broken: 0`, `errors: 0`. Record `rules_unknown` per rule, and `rules_noted`.
 - [ ] **Step 3: Judge the rows.** A row broken on mainnet is a wrong row or a finding. Report it with the block and the
   owner, remove the row from `RULES`, give the reason in `risex-rules/DESIGN.md`, and run Tasks 1 to 6's tests again.
-- [ ] **Step 4: A live run** of at least 700 blocks (one periodic snapshot) with `--plugin rules`. Expected: exit 0, no
+- [ ] **Step 4: A live run** of at least 1,300 blocks (two periodic snapshots: the second checks kept derived values;
+  record how long the mirror pass held the sealed loop and how long the audit took) with `--plugin rules`. Expected: exit 0, no
   alert named after a rule in `alerts.jsonl`, `shred_indexer_rules_broken 0` on the status page after the snapshot.
 - [ ] **Step 5: Write `docs/audit/2026-12-rules.md`:** the table as shipped, the replays with their counts, the live run,
   the gate's figures, the rows left out and why, and the accepted gap (a price move alone is seen at the full pass).

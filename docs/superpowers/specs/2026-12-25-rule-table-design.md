@@ -31,6 +31,9 @@ a pure function of the state. Tests, the offline replay and the live run read th
 
 - **A broken protocol rule pages and the run goes on.** On a correct mirror it means the contracts are at fault, possibly
   under attack, which is when the indexer and the liquidation monitor are needed most.
+- **A negative account balance does not page** (the account equity row, `alarm: false`). The contracts allow a negative
+  Isolated balance while a position is liquidatable, so a price gap would page on a normal liquidation. It is counted in
+  the negative-equity gauge, whose alert fires after five minutes as before.
 - **A broken mirror rule stops the run**, exit 2, as every other mirror error does: the monitor must not act on a state known
   to be wrong, and the restart imports the state again.
 
@@ -71,6 +74,7 @@ pub struct Rule {
     pub level: Level,
     pub kind: Kind,
     pub cost: Cost,
+    pub alarm: bool,             // a break pages (Protocol), stops (Mirror) and fails a replay; false: only counted
     pub cites: &'static str,     // the contracts' rule or invariant it mirrors, "" for a Mirror rule
     pub check: fn(&State, Owner) -> Verdict,
 }
@@ -125,7 +129,7 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
    owner) and every rule at the end. A broken rule of either kind is a row in its report with the transaction's position,
    and exit 1.
 3. **Live, at each flush: plugin `crates/plugins/risex-rulewatch`** (`--plugin rules`). `note` collects the touched accounts
-   (`Touched::users` and `Touched::spot`). `extract` asks the `Protocol` rules of `Cost::Cheap` for them and for every owner
+   (`Touched::users` and `Touched::spot`). `extract` asks the alarm `Protocol` rules of `Cost::Cheap` for them and for every owner
    of the other levels, and emits a record for each rule and owner whose verdict changed. The worker raises
    `Alert { name: rule.alert, subject: <account or market id, 0 otherwise>, severity: Page, value: 1 }`.
    - An alert is cleared only by `Holds`. `Unknown` after `Broken` leaves it on: a market that loses its mark in an incident
@@ -135,7 +139,7 @@ reports it and leaves it out, with the reason in the crate's `DESIGN.md`.
    - Not critical: its death is reported (`PluginWorkerDead`) and the run goes on.
 4. **Live, full pass.** `Glue::audit` calls `check_all` where it calls `check_accounts` today, at every periodic snapshot
    of a run, with or without a status page (today the audit runs only with one).
-   - **Protocol rules.** The gauge `shred_indexer_rules_broken` counts the owners breaking any of them, and
+   - **Protocol rules.** The gauge `shred_indexer_rules_broken` counts the owners breaking any alarm rule among them, and
      `shred_indexer_rules_unknown` the unknown verdicts. A new Prometheus rule pages on `rules_broken > 0`. Which rule and
      which owners go to the log: one error line per broken rule with its count and its first owners. No metric carries the
      rule's name, so a new row needs no new metric or alert rule. `shred_indexer_accounts_negative_equity` and its alert

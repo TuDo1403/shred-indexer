@@ -18,6 +18,8 @@ for the speed gate; Prometheus rules in `deploy/prometheus/alerts.yml`.
 ## Global Constraints
 
 - A broken protocol rule pages and the run goes on. A broken mirror rule stops the run, exit 2. Nothing else stops a run.
+- `Rule::alarm` is false only on `account.equity_not_negative` (a negative balance does not page): such a break is counted
+  and reported, but never pages, never raises `shred_indexer_rules_broken`, and fails no replay or test.
 - A rule never guesses: what the state cannot say is `Verdict::Unknown`, counted, never `Holds`, never `Broken`.
 - Rules read the state through its public getters and `risex-views`, never a field.
 - `Cost::Cheap` reads only its owner's own data. A rule that walks all accounts or all orders is `Cost::Full`.
@@ -71,7 +73,7 @@ impl Owner { pub fn subject(&self) -> u64 }      // the account or market id, 0 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cost { Cheap, Full }
 #[derive(Clone, Debug, PartialEq, Eq)] pub enum Verdict { Holds, Broken(String), Unknown }
 pub struct Rule { pub id: &'static str, pub alert: &'static str, pub level: Level, pub kind: Kind, pub cost: Cost,
-                  pub cites: &'static str, pub check: fn(&State, Owner) -> Verdict }
+                  pub alarm: bool, pub cites: &'static str, pub check: fn(&State, Owner) -> Verdict }
 pub struct Broken { pub rule: &'static Rule, pub owner: Owner, pub detail: String }
 pub struct Checked { pub broken: Vec<Broken>, pub unknown: Vec<(&'static str, u64)> }   // unknown: rules with a count > 0
 pub const RULES: &[Rule];
@@ -172,7 +174,7 @@ read-only), and is `""` for a Mirror row.
 - Test: `crates/risex/risex-rules/tests/fixture.rs`
 
 **Interfaces:**
-- Produces: `risex_testkit::assert_rules(state: &State)`: panics with the first broken rule's id, owner and detail.
+- Produces: `risex_testkit::assert_rules(state: &State)`: panics with the first broken alarm rule's id, owner and detail.
 
 - [ ] **Step 1: Write the failing test** `the_rules_hold_after_every_block_of_the_replay_fixture`: apply the 100 blocks of
   `replay_fixture(100)` as `risex-state/tests/pending_view.rs` does and call `assert_rules` after each block.
@@ -190,7 +192,8 @@ read-only), and is `""` for a Mirror row.
 
 **Interfaces:**
 - Consumes: `check_cheap`, `check_all_with`, `RULES`.
-- Produces: `ShadowReport` gains `rules_broken: u64` (distinct rule and owner pairs found broken) and
+- Produces: `ShadowReport` gains `rules_broken: u64` (distinct pairs of an alarm rule and owner found broken), `rules_noted: u64` (the same for rules
+  that are not alarms) and
   `rules_unknown: BTreeMap<String, u64>` (by rule id, from the pass at the end); `ShadowReport::failed` is true when
   `rules_broken > 0`; rows `{"block", "tx_index", "tx", "rule", "owner", "detail"}` go to `rules.jsonl` under `--out`.
 
@@ -247,8 +250,8 @@ Engine behaviour:
   under `OnError::Continue` is condemned. At the end of the run it sets `stopped_on` (or condemns) the same way.
 
 Glue behaviour (`audit`): `NEGATIVE_EQUITY` is the count of owners breaking `account.equity_not_negative` and `UNKNOWN`
-that rule's unknown count, as today. `RULES_BROKEN` counts the broken Protocol pairs, `RULES_UNKNOWN` sums the unknowns.
-One `error!` line per broken rule with its id, its count and its first five owners. The cause is the first broken Mirror
+that rule's unknown count, as today. `RULES_BROKEN` counts the broken pairs of alarm Protocol rules, `RULES_UNKNOWN` sums the unknowns.
+One line per broken rule with its id, its count and its first five owners: `error!` for an alarm rule, `warn!` else. The cause is the first broken Mirror
 pair: `"mirror rule {id} is broken for {owner:?}: {detail}"`. `check_accounts` and `below_zero` are deleted (their
 cases are Task 1's tests).
 
@@ -273,7 +276,8 @@ cases are Task 1's tests).
 ```rust
 #[test] fn the_audit_counts_an_account_below_zero_and_a_broken_protocol_rule() {
     // the state of the old `an_account_below_zero_is_counted`
-    assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 1); assert_eq!(gauge(&audit, RULES_BROKEN.0), 1);
+    assert_eq!(gauge(&audit, NEGATIVE_EQUITY.0), 1); assert_eq!(gauge(&audit, RULES_BROKEN.0), 0);  // not an alarm
+    // and with a test table of one always-broken alarm Protocol rule, RULES_BROKEN is 1
     assert_eq!(audit.cause, None);
 }
 #[test] fn the_audit_counts_what_the_old_pass_counted_on_the_replay_fixture() {
@@ -327,7 +331,7 @@ pub const RULEWATCH: Entry;    // TABLE ends with it; replay_only: false
 
 Behaviour, on the pattern of `crates/plugins/risex-stale`:
 - `note` pushes `Touched::users` and `Touched::spot`. `extract` sorts and dedups them, calls `check_cheap` wanting
-  `Kind::Protocol`, and holds the set of broken `(rule, owner)`: `Broken` not in the set is a record `broken: true`,
+  alarm rules of `Kind::Protocol`, and holds the set of broken `(rule, owner)`: `Broken` not in the set is a record `broken: true`,
   `Holds` in the set a record `broken: false`, `Unknown` nothing. Its buffers are taken and put back to keep capacity.
 - `full` clears what was noted and the set, asks every account of `owners` and every other owner, and emits a record
   per broken pair. `route` is `Route::All`. `rolled_back` is the default.
@@ -346,7 +350,7 @@ Behaviour, on the pattern of `crates/plugins/risex-stale`:
 #[test] fn an_account_no_transaction_touched_is_not_asked()            // the accepted gap: no record
 #[test] fn every_pool_is_asked_at_each_flush_without_being_touched()
 #[test] fn unknown_after_broken_leaves_the_alert_on()
-#[test] fn a_mirror_rule_and_a_full_rule_are_never_asked()
+#[test] fn a_mirror_rule_a_full_rule_and_a_rule_that_is_no_alarm_are_never_asked()
 #[test] fn two_pools_breaking_one_rule_share_an_alert_that_clears_with_the_last()
 #[test] fn a_full_set_names_everything_broken_and_a_fresh_worker_raises_it()
 #[test] fn nothing_is_said_during_a_doubt_and_the_change_is_said_when_it_ends()
@@ -387,7 +391,7 @@ Behaviour, on the pattern of `crates/plugins/risex-stale`:
   window from the archive node (`https://archive.rpc.risechain.com`), then `risex-audit shadow`. Nothing saved from
   earlier runs is assumed. The windows: the six before the upgrade listed there (perps rows; spot is off), and
   30,499,668 to 30,521,700 (spot rows). Run independent windows at the same time, as many as the machine takes without
-  swapping. Expected for each: `rules_broken: 0`, `errors: 0`. Record `rules_unknown` per rule.
+  swapping. Expected for each: `rules_broken: 0`, `errors: 0`. Record `rules_unknown` per rule, and `rules_noted`.
 - [ ] **Step 3: Judge the rows.** A row broken on mainnet is a wrong row or a finding. Report it with the block and the
   owner, remove the row from `RULES`, give the reason in `risex-rules/DESIGN.md`, and run Tasks 1 to 6's tests again.
 - [ ] **Step 4: A live run** of at least 700 blocks (one periodic snapshot) with `--plugin rules`. Expected: exit 0, no

@@ -83,6 +83,8 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
     });
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
+    // The manager already holds what block 101 deposits: the recording carries no token `Transfer` that would say so.
+    state.set_manager_balance(TOKEN, U256::from(5_000_000));
     let snapshot = dir.join("in.snap");
     rise_store::write(
         &snapshot,

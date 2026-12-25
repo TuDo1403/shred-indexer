@@ -4084,6 +4084,7 @@ dependencies = [
  "risex-import",
  "risex-index",
  "risex-layout",
+ "risex-rules",
  "risex-state",
  "risex-views",
  "serde",

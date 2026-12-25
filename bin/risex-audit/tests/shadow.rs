@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use alloy::{
     primitives::{Address, B256, I256, U256},
     sol_types::SolEvent,
@@ -10,7 +12,9 @@ use alloy::{
 use common::{CM, TOKEN, shadow_fixture as fixture};
 use rise_source::write_envelope;
 use risex_abi::RisexEvents::DepositedCollateral;
-use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
+use risex_audit::shadow::{ShadowArgs, ShadowReport, run, run_with};
+use risex_rules::{Cost, Kind, Level, Owner, Rule, Verdict};
+use risex_state::state::State;
 use serde_json::json;
 
 #[tokio::test]
@@ -328,4 +332,112 @@ async fn shadow_refuses_an_out_that_cannot_be_made_before_it_applies_a_block() {
         "{said}"
     );
     assert!(!dir.path().join("out.snap").exists());
+}
+
+fn rule_rows(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("shadow/rules.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Broken for an account once the fixture's deposit has credited it.
+fn funded(state: &State, owner: Owner) -> Verdict {
+    match owner {
+        Owner::Account(user) if !state.balance(TOKEN, user).is_zero() => {
+            Verdict::Broken("funded".to_owned())
+        }
+        _ => Verdict::Holds,
+    }
+}
+
+const fn row(
+    id: &'static str,
+    level: Level,
+    cost: Cost,
+    alarm: bool,
+    check: fn(&State, Owner) -> Verdict,
+) -> Rule {
+    Rule {
+        id,
+        alert: id,
+        level,
+        kind: Kind::Protocol,
+        cost,
+        alarm,
+        cites: "",
+        check,
+    }
+}
+
+const FUNDED: &[Rule] = &[
+    row("alarm", Level::Account, Cost::Cheap, true, funded),
+    row("noted", Level::Account, Cost::Cheap, false, funded),
+];
+
+const AT_END: &[Rule] = &[
+    row("full", Level::Global, Cost::Full, true, |_, _| {
+        Verdict::Broken("always".to_owned())
+    }),
+    row("unknown", Level::Global, Cost::Full, true, |_, _| {
+        Verdict::Unknown
+    }),
+];
+
+#[tokio::test]
+async fn a_window_that_breaks_no_rule_reports_none_and_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        to: 101,
+        ..fixture(dir.path())
+    };
+    let report = run(args).await.unwrap();
+    assert_eq!((report.rules_broken, report.rules_noted), (0, 0));
+    assert!(!report.failed());
+    assert!(rule_rows(dir.path()).is_empty());
+    assert!(report.rules_unknown.is_empty());
+}
+
+#[tokio::test]
+async fn a_rule_broken_at_a_transaction_is_one_row_at_that_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        to: 101,
+        ..fixture(dir.path())
+    };
+    let report = run_with(args, FUNDED).await.unwrap();
+    // Each pair is counted once though it stays broken to the end; the rule that is no alarm is counted apart.
+    assert_eq!((report.rules_broken, report.rules_noted), (1, 1));
+    assert!(report.failed());
+    let at = |rule: &str| {
+        json!({
+            "block": 101, "tx_index": 0, "tx": B256::repeat_byte(201),
+            "rule": rule, "owner": "Account(9)", "detail": "funded",
+        })
+    };
+    assert_eq!(rule_rows(dir.path()), [at("alarm"), at("noted")]);
+}
+
+#[tokio::test]
+async fn a_full_rule_broken_only_at_the_end_is_a_row_without_a_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        to: 101,
+        ..fixture(dir.path())
+    };
+    let report = run_with(args, AT_END).await.unwrap();
+    assert_eq!(report.rules_broken, 1);
+    assert!(report.failed());
+    assert_eq!(
+        report.rules_unknown,
+        BTreeMap::from([("unknown".to_owned(), 1)])
+    );
+    assert_eq!(
+        rule_rows(dir.path()),
+        [json!({
+            "block": 101, "tx_index": null, "tx": null,
+            "rule": "full", "owner": "Global", "detail": "always",
+        })]
+    );
 }

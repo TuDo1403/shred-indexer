@@ -3,6 +3,9 @@
 //! The state it ends in must equal a fresh import at the end block (`diff-snapshots`). A reducer error is
 //! recorded and the run continues: stopping and re-seeding is the production policy, and a verification
 //! run has to see everything that goes wrong.
+//!
+//! The rules of `risex-rules` run over the carried state: the cheap ones after every transaction, about the accounts
+//! it touched, and every one after the last block.
 
 use std::{
     collections::BTreeMap,
@@ -18,6 +21,8 @@ use rise_order::Apply;
 use rise_source::{Block, BlockSource, FileSource};
 use risex_config::Emitters;
 use risex_dapp::{Risex, UndecodableRow, write_jsonl};
+use risex_rules::{Owner, RULES, Rule, Verdict, check_all_with, check_cheap};
+use risex_state::{HashSet, state::State, touched::Touched};
 use serde::Serialize;
 
 use crate::ctx::is_finding;
@@ -40,6 +45,120 @@ pub struct ShadowReport {
     pub apply_micros_total: u64,
     /// The transactions whose apply took longest, slowest first, at most `SLOWEST`.
     pub slowest_txs: Vec<SlowTx>,
+    /// Pairs of an alarm rule and an owner found broken, each once.
+    pub rules_broken: u64,
+    /// The same for the rules that are not alarms: reported, and no failure.
+    pub rules_noted: u64,
+    /// Owners the pass after the last block could not answer for, by rule id.
+    pub rules_unknown: BTreeMap<String, u64>,
+}
+
+/// One row of `rules.jsonl`: where a rule was first found broken for an owner.
+#[derive(Debug, Serialize)]
+struct RuleRow {
+    /// The transaction's block, or the last block for a break the pass at the end found.
+    block: u64,
+    /// `None`, as `tx`, for a break the pass at the end found.
+    tx_index: Option<u32>,
+    tx: Option<B256>,
+    rule: &'static str,
+    owner: String,
+    detail: String,
+    #[serde(skip)]
+    alarm: bool,
+}
+
+/// The pairs of a rule and an owner found broken. A pair is one row and one count, where it was first found,
+/// whatever it does afterwards.
+#[derive(Debug, Default)]
+struct Found {
+    seen: HashSet<(&'static str, Owner)>,
+    rows: Vec<RuleRow>,
+}
+
+impl Found {
+    fn note(
+        &mut self,
+        block: u64,
+        tx: Option<(u32, B256)>,
+        rule: &'static Rule,
+        owner: Owner,
+        detail: String,
+    ) {
+        if self.seen.insert((rule.id, owner)) {
+            self.rows.push(RuleRow {
+                block,
+                tx_index: tx.map(|(index, _)| index),
+                tx: tx.map(|(_, hash)| hash),
+                rule: rule.id,
+                owner: format!("{owner:?}"),
+                detail,
+                alarm: rule.alarm,
+            });
+        }
+    }
+}
+
+/// The rules as one run asks them.
+struct Watch {
+    rules: &'static [Rule],
+    /// Taken from the state after each transaction. Kept, as `accounts`, for its allocations.
+    touched: Touched,
+    accounts: Vec<u32>,
+    found: Found,
+}
+
+impl Watch {
+    /// Turns `state`'s report of what it touches on: [`Watch::after_tx`] reads it.
+    fn new(rules: &'static [Rule], state: &mut State) -> Self {
+        state.report_touched(true);
+        Self {
+            rules,
+            touched: Touched::default(),
+            accounts: Vec::new(),
+            found: Found::default(),
+        }
+    }
+
+    /// The cheap rules, about the accounts `tx` touched.
+    fn after_tx(&mut self, state: &mut State, block: u64, tx: (u32, B256)) {
+        state.take_touched_into(&mut self.touched);
+        self.accounts.clear();
+        self.accounts.extend(&self.touched.users);
+        self.accounts.extend(&self.touched.spot);
+        // Both lists may repeat, and one account may be in both.
+        self.accounts.sort_unstable();
+        self.accounts.dedup();
+        check_cheap(
+            self.rules,
+            |_| true,
+            state,
+            &self.accounts,
+            &mut |rule, owner, verdict| {
+                if let Verdict::Broken(detail) = verdict {
+                    self.found.note(block, Some(tx), rule, owner, detail);
+                }
+            },
+        );
+    }
+
+    /// Every rule over the whole state, and what they found over the run into `report`.
+    fn finish(mut self, state: &State, block: u64, report: &mut ShadowReport) -> Vec<RuleRow> {
+        let checked = check_all_with(self.rules, state);
+        for broken in checked.broken {
+            self.found
+                .note(block, None, broken.rule, broken.owner, broken.detail);
+        }
+        let rows = self.found.rows;
+        report.rules_broken = rows.iter().filter(|row| row.alarm).count() as u64;
+        report.rules_noted = rows.len() as u64 - report.rules_broken;
+        report.rules_unknown = checked
+            .unknown
+            .into_iter()
+            .map(|(id, owners)| (id.to_owned(), owners))
+            .collect();
+        rows
+    }
 }
 
 /// One of the slowest transactions of a shadow run.
@@ -62,9 +181,9 @@ const SLOWEST: usize = 16;
 
 impl ShadowReport {
     /// Whether the command exits non-zero: the reducer reported an error or could not decode a log, so the
-    /// state written is not one to compare.
+    /// state written is not one to compare, or an alarm rule is broken.
     pub const fn failed(&self) -> bool {
-        self.errors != 0 || self.undecodable != 0
+        self.errors != 0 || self.undecodable != 0 || self.rules_broken != 0
     }
 }
 
@@ -120,6 +239,11 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
+    run_with(args, RULES).await
+}
+
+/// [`run`] with the table of rules to check, so a test can give one that breaks.
+pub async fn run_with(args: ShadowArgs, rules: &'static [Rule]) -> eyre::Result<ShadowReport> {
     ensure!(
         args.from <= args.to,
         "--from {} is after --to {}",
@@ -127,12 +251,12 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         args.to
     );
     let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
-    apply(args).await
+    apply(args, rules).await
 }
 
-/// The command under the lock on its `--out-snapshot`. Apart from `run` only to keep each under clippy's
+/// The command under the lock on its `--out-snapshot`. Apart from `run_with` only to keep each under clippy's
 /// `too_many_lines`: nothing else calls it.
-async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
+async fn apply(args: ShadowArgs, rules: &'static [Rule]) -> eyre::Result<ShadowReport> {
     let (header, state) = crate::ctx::read_snapshot(&args.snapshot)?;
     let contracts = state.contracts();
     let mut risex = Risex::new(state);
@@ -161,6 +285,7 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (mut errors, mut inexact, mut undecodable) = (Vec::new(), Vec::new(), Vec::new());
     let mut end = (header.block_hash, header.timestamp);
     let mut applying = Duration::ZERO;
+    let mut watch = Watch::new(rules, &mut risex.state);
     for number in args.from..=args.to {
         let block = blocks
             .next(number)
@@ -191,6 +316,7 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
                     },
                 );
             }
+            watch.after_tx(&mut risex.state, number, (tx.tx_index, tx.tx_hash));
             // The rows are capped by the reducer; taking them after each transaction keeps all of them.
             errors.extend(risex.error_rows.drain(..));
             inexact.extend(risex.inexact.drain(..));
@@ -223,6 +349,8 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
+    let broken = watch.finish(&risex.state, args.to, &mut report);
+    write_jsonl(&args.out.join("rules.jsonl"), &broken)?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
     write_jsonl(&args.out.join("undecodable.jsonl"), &undecodable)?;

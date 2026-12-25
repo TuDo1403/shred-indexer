@@ -62,6 +62,11 @@ pub(crate) struct Perps {
     pub(crate) market_fee_tiers: HashMap<u16, FeeTier>,
     pub(crate) default_maker_fee: i16,
     pub(crate) default_taker_fee: i16,
+    /// The growth discount of each market that has one, parts per million (contracts v0.1.33): it scales the tier
+    /// rates of a new order, whose events carry the scaled rates. The taker side also has a floor, the fee
+    /// envelope's, which is not held: the tiers and this do not give a new order's taker rate by themselves.
+    #[serde(serialize_with = "ordered_map")]
+    pub(crate) growth_discounts: HashMap<u16, u32>,
     /// Order-book mirrors, for the markets that have one. A market without one is reduced from the fill
     /// events alone.
     #[serde(serialize_with = "ordered_map")]

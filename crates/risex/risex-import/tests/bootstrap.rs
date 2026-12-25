@@ -709,7 +709,18 @@ fn balances_and_fee_tiers_are_imported() {
     f.put_tier("marketFeeTiers", key(1), -5, 300);
     f.put_tier("feeTiers", key(3), 0, 100);
     f.put_tier("relayerFeeTiers", Step::Key(RELAYER.into_word()), 10, 200);
+    // Contracts v0.1.33: a full discount, the widest value the word holds.
+    let path = [
+        Step::Scope(C.perps_manager),
+        Step::Member("growthDiscountBps"),
+        key(2),
+    ];
+    f.put(C.fee_manager, FEE, &path, U256::from(1_000_000));
     let (state, report) = f.import();
+    assert_eq!(
+        state.growth_discounts().collect::<Vec<_>>(),
+        [(2, 1_000_000)]
+    );
     assert_eq!(state.balance(TOKEN, 2), I256::try_from(-7).unwrap());
     assert_eq!(state.balance(TOKEN, 1), I256::ZERO);
     assert_eq!(state.default_fees(), (-20, 450));

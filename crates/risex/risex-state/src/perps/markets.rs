@@ -262,6 +262,15 @@ impl Perps {
         Applied::Changed
     }
 
+    /// Writes a market's growth discount as the contract stores it: 0, off, is no entry.
+    pub(crate) fn set_growth_discount(&mut self, market: u16, discount: u32) {
+        if discount == 0 {
+            self.growth_discounts.remove(&market);
+        } else {
+            self.growth_discounts.insert(market, discount);
+        }
+    }
+
     /// The first funding call of a market sets its cursors to that block's time and emits nothing
     /// (R§5.5). The first premium snapshot starts at that time, and nothing but a settlement, which
     /// carries the cursor itself, moves it afterwards.

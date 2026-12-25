@@ -23,7 +23,7 @@ pub(crate) fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> 
 
 /// A base rate plus the builder's, as the contract stores it in an `int16`: above that it reverts.
 ///
-/// @sol src/protocols/fee/FeeManager.sol:842 `_addBuilderFeeBps`
+/// @sol src/protocols/fee/FeeManager.sol:888 `_addBuilderFeeBps`
 /// @sol src/protocols/order-book/OrdersManager.sol:664 `_emitPlaceOrder`
 pub(crate) fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
     i16::try_from(i32::from(base) + i32::from(builder))

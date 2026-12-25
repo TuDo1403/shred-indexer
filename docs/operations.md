@@ -437,7 +437,7 @@ next `serve` start imports again, `run` needs `--import`; the writer refuses `lo
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `shred_indexer_build_info`).
 
-**The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.32 (deb89fe34)`
+**The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.33 (623e454d3)`
 at the last release): the script writes the one tag that points at the contracts' HEAD with its short hash, and
 refuses (asking for the label) when there are none or several, or when the path is not the top level of a git
 checkout; pass the label for a tree that is not one. It never writes a commit hash. An import (`run --import`, `serve`
@@ -452,8 +452,8 @@ newest entry's equals `CONTRACTS_TAG`. `risex-audit bootstrap` reads that file f
 
 **Re-label the older entries.** Regenerating the layout leaves every older entry whose `layout` still names the old
 tag refusing imports at its blocks, until someone has confirmed that the new layout reads that range and has
-changed the entry's `layout` to the new tag (the `v0.1.30` and `v0.1.31` entries name `v0.1.32` because what
-changed since was padding or a new namespace). The check, per entry: before regenerating, make a fresh import at a block of the range
+changed the entry's `layout` to the new tag (the `v0.1.30` to `v0.1.32` entries name `v0.1.33` because what
+changed since was padding, a new namespace or a new mapping). The check, per entry: before regenerating, make a fresh import at a block of the range
 with the old files (`risex-audit bootstrap --block <block> --out old.snap`); after regenerating and changing the
 entry's `layout`, import the same block again (`--out new.snap`); `risex-audit diff-snapshots old.snap new.snap
 --out diff.jsonl` must print `"different": {}`. If it does not, the new layout does not read that range: keep the

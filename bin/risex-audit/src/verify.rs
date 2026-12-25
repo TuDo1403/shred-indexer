@@ -580,7 +580,8 @@ fn in_scope(row: &SlotRow) -> bool {
             | "risex.storage.shared.fee.Fee{·}.marketFeeTiers[·].maker"
             | "risex.storage.shared.fee.Fee{·}.marketFeeTiers[·].taker"
             | "risex.storage.shared.fee.Fee{·}.relayerFeeTiers[·].maker"
-            | "risex.storage.shared.fee.Fee{·}.relayerFeeTiers[·].taker",
+            | "risex.storage.shared.fee.Fee{·}.relayerFeeTiers[·].taker"
+            | "risex.storage.shared.fee.Fee{·}.growthDiscountBps[·]",
         ) => true,
         Some("risex.storage.shared.fee.Fee{·}") => {
             changed(&["defaultMakerFeeBps", "defaultTakerFeeBps"])

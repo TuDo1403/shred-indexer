@@ -253,6 +253,7 @@ pub fn import_state(
     import.maker_scales()?;
     import.collateral()?;
     import.fees()?;
+    import.growth_discounts()?;
     import.oracle_and_books()?;
     if let Some(tokens) = ctx.spot_tokens {
         let (spot, report) = import_spot(import.storage, ctx, tokens, import.users)?;
@@ -543,6 +544,29 @@ impl<S: Storage> Import<'_, S> {
             refill_per_block: narrow(bucket[1], "the global bucket's refillPerBlock")?,
             enabled: !bucket[2].is_zero(),
         });
+        Ok(())
+    }
+
+    /// The growth discount of each market. A block before contracts v0.1.33 reads zero.
+    fn growth_discounts(&mut self) -> eyre::Result<()> {
+        let ctx = self.ctx;
+        let markets = self.market_ids();
+        let slots = markets
+            .iter()
+            .map(|market| {
+                let path = [
+                    Step::Scope(ctx.import.perps_manager),
+                    Step::Member("growthDiscountBps"),
+                    Step::Key(B256::from(U256::from(*market))),
+                ];
+                slot(&ctx.import, FEE, &path)
+            })
+            .collect::<eyre::Result<Vec<_>>>()?;
+        let discounts = words(self.storage, ctx.contracts.fee_manager, &slots)?;
+        for (market, word) in markets.into_iter().zip(discounts) {
+            let discount = narrow(word, format!("the growth discount of market {market}"))?;
+            self.state.set_growth_discount(market, discount);
+        }
         Ok(())
     }
 

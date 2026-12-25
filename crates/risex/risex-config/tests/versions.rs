@@ -90,7 +90,7 @@ fn the_reducer_entries_name_their_layout() {
         let layout = entry.layout.as_deref();
         assert_eq!(layout.is_some(), entry.reducer, "{}", entry.contracts);
     }
-    assert_eq!(v.newest().layout.as_deref(), Some("v0.1.32"));
+    assert_eq!(v.newest().layout.as_deref(), Some("v0.1.33"));
 }
 
 #[test]
@@ -134,6 +134,24 @@ fn v0_1_32_starts_at_30494440_with_the_implementation_the_reducer_switches_on() 
             entry.contracts
         );
     }
+}
+
+/// The fee manager is the one contract the release upgrades.
+#[test]
+fn v0_1_33_starts_at_30581816() {
+    let v = mainnet();
+    let (before, after) = (v.at(30_581_815).unwrap(), v.at(30_581_816).unwrap());
+    assert_eq!(
+        (before.contracts.as_str(), after.contracts.as_str()),
+        ("v0.1.32", "v0.1.33")
+    );
+    let moved: Vec<_> = after
+        .implementations
+        .iter()
+        .filter(|(name, to)| before.implementations.get(*name) != Some(*to))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(moved, ["fee_manager"]);
 }
 
 #[test]

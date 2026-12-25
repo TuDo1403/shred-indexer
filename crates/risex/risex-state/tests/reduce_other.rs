@@ -342,6 +342,31 @@ fn update_default_fees_are_stored() {
         .unwrap();
     assert_eq!(s.default_fees(), (-10, 30));
 }
+
+/// Contracts v0.1.33: a discount of zero turns it off, and leaves no entry.
+#[test]
+fn update_growth_discount_is_stored_by_market() {
+    let mut s = state();
+    let discount = |protocol, new| {
+        Event::Risex(Ev::UpdateGrowthDiscount(E::UpdateGrowthDiscount {
+            protocol,
+            marketId: M,
+            oldDiscountBps: 0,
+            newDiscountBps: new,
+        }))
+    };
+    let before = s.clone();
+    assert_eq!(
+        s.apply(&FM, &discount(STRANGER, 500_000)).unwrap(),
+        Applied::Ignored
+    );
+    assert_eq!(s, before);
+    s.apply(&FM, &discount(PM, 500_000)).unwrap();
+    assert_eq!(s.growth_discount(M), 500_000);
+    s.apply(&FM, &discount(PM, 0)).unwrap();
+    assert_eq!(s.growth_discounts().count(), 0);
+    assert_eq!(s, before);
+}
 #[test]
 fn fee_events_of_another_protocol_are_ignored() {
     let mut s = state();

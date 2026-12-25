@@ -178,11 +178,11 @@ fn read_compatible_refuses_another_state_revision_naming_both() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("state-3") && message.contains("state-8"),
+        message.contains("state-3") && message.contains("state-9"),
         "{message}"
     );
     // Another contracts tag is as foreign as another revision.
-    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-8");
+    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-9");
     assert!(matches!(
         read_compatible(&path),
         Err(StoreError::Reducer { .. })
@@ -297,11 +297,11 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (path, header) = written(dir.path());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(risex_state::STATE_REVISION, 8);
-    assert!(header.reducer.ends_with("+state-8"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 9);
+    assert!(header.reducer.ends_with("+state-9"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0x5b046e5b3384e127374998efde951056b0d7400e3fa2f1db3e96f60e6fb656f4"
+        "0x8579143f9708cb4e6c747f3b189197c121672e8f261c5d1044a5597c73eceed1"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"
@@ -646,6 +646,7 @@ fn crowded() -> State {
         s.set_maker_scale(user, 500_000);
         s.set_relayer_fee_tier(address(u64::from(n)), FeeTier::default());
         s.set_market_fee_tier(id, FeeTier::default());
+        s.set_growth_discount(id, 500_000);
         s.set_token_decimals(address(2_000 + u64::from(n)), 6);
         s.set_market(id, s.market(common::M).unwrap().clone());
         s.set_book(id, Book::new(1_000, 10, 0));

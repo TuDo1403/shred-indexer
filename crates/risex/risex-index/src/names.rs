@@ -304,6 +304,7 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::UnusedBudgetReturned(_)
         | R::UpdateDefaultMakerFee(_)
         | R::UpdateDefaultTakerFee(_)
+        | R::UpdateGrowthDiscount(_)
         | R::UpdateLiquidationFeeReceiver(_)
         | R::UpdateMarketConfig_0(_)
         | R::UpdateMarketConfig_1(_)

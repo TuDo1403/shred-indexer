@@ -22,10 +22,13 @@ pub struct SpotAmounts {
     pub stored: I256,
     /// `getProjectedBalanceByUserId`: the stored balance with those fills.
     pub balance: I256,
-    /// `getProjectedTotalLockedBalance`: what the open part of its resting orders locks, over every market.
+    /// `getTotalLockedBalanceByUserId`: what the open part of its resting orders locks, over every market. The view
+    /// counts a pending fill as settled, in spite of its name; what is stored is [`Spot::stored_lock`].
     pub locked: U256,
     /// `getProjectedAvailableBalanceByUserId`: `balance` less `locked`.
     pub available: I256,
+    /// The maker fees those fills will pay, already off `balance` and in no collected fee yet; negative for rebates.
+    pub pending_fee: I256,
 }
 
 /// Base and quote of a market, WAD.
@@ -83,6 +86,7 @@ impl Spot {
                 )?;
             }
             let mut moved = (I256::ZERO, I256::ZERO);
+            let mut fees = I256::ZERO;
             let chunks = book.projected_chunks_in(user);
             for chunk in chunks.map_err(|source| ReduceError::Book {
                 market: *id,
@@ -97,14 +101,16 @@ impl Spot {
                 moved.0 = moved.0.checked_add(base).ok_or(MathError::Overflow)?;
                 let quote = quote.checked_sub(fee).ok_or(MathError::Overflow)?;
                 moved.1 = moved.1.checked_add(quote).ok_or(MathError::Overflow)?;
+                fees = fees.checked_add(fee).ok_or(MathError::Overflow)?;
             }
-            for (token, moved, open) in [
-                (market.base, moved.0, open.0),
-                (market.quote, moved.1, open.1),
+            for (token, moved, open, fee) in [
+                (market.base, moved.0, open.0, I256::ZERO),
+                (market.quote, moved.1, open.1, fees),
             ] {
                 let of = tokens.entry(token).or_default();
                 of.balance = of.balance.checked_add(moved).ok_or(MathError::Overflow)?;
                 of.locked = of.locked.checked_add(open).ok_or(MathError::Overflow)?;
+                of.pending_fee = of.pending_fee.checked_add(fee).ok_or(MathError::Overflow)?;
             }
         }
         for of in tokens.values_mut() {

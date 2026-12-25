@@ -18,6 +18,7 @@ use risex_audit::{
     replay::{self, ReplayArgs},
     shadow::{self, ShadowArgs},
     shreds::{self, ShredsCommand},
+    spot::{self, SpotArgs},
     statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
     views::{self, ViewsArgs},
@@ -65,6 +66,11 @@ enum Command {
     /// when a number differs, one was skipped as unknown (a market with no book, or one that cannot be
     /// projected, included), an account has no address, or nothing was compared.
     Views(ViewsArgs),
+    /// Compare the spot balances, locks and fees of a snapshot with the contracts' views and storage at its block, for
+    /// every registered account, and each token's holdings with what is owed in it; exits with 1 when a number differs,
+    /// a view reverted, a token's holdings are short, an account's amounts could not be computed, or no account
+    /// held anything.
+    Spot(SpotArgs),
     /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
     /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.
     Mirror(MirrorArgs),
@@ -124,6 +130,7 @@ async fn main() -> eyre::Result<()> {
         }
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,
+        Command::Spot(args) => spot::run(args).await,
         Command::Mirror(args) => mirror::run(&args),
         Command::Log(command) => {
             let json = match command {

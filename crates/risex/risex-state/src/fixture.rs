@@ -187,6 +187,7 @@ pub fn sample() -> State {
             market_fee_tiers: HashMap::from_iter([(market, tier(35, -45))]),
             default_maker_fee: -20,
             default_taker_fee: 450,
+            growth_discounts: HashMap::from_iter([(market, 250_000)]),
             books: HashMap::from_iter([(market, book.clone())]),
             inexact: vec![(market, user, Inexact::RestingGap)],
             gaps,

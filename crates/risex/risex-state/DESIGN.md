@@ -1,6 +1,6 @@
 # risex-state: design
 
-The reducer: it takes the decoded events of the RISEx perps and spot contracts (v0.1.30 to v0.1.32) and changes a `State` the way the contracts' storage changed. `State` is
+The reducer: it takes the decoded events of the RISEx perps and spot contracts (v0.1.30 to v0.1.33) and changes a `State` the way the contracts' storage changed. `State` is
 three parts: `Shared` (the account registry, the collateral balances, the oracle inputs of the mark, the collateral manager's limits and the touched report) and
 `Perps` (markets, positions and funding, a mirror of each market's order book with its settlement queue, the resting gaps) and `Spot` (markets, their books, the ledger, the fees).
 `State::apply` is one `match`, the event table: each arm names the emitter and calls the handler of the part that owns the event, and **a part reaches shared state
@@ -57,4 +57,4 @@ once. Not errors: an undecodable log, `Inexact`, `None` gaps or prices.
   it from the versions entry. A forced close releases nothing but is known only by the marker after its fills, so the release is made and taken back there (`Perps::take_back`).
 - **Spot is followed or not, for a whole state**: `Spot` is `None` until an import at v0.1.32 or later sets it (`follows_spot`), and its events are then ignored.
 - **The manager's limits are held for the keeper plugin**: `ConfigUpdated` does not name its bucket (a transaction's first is the global one); per-token ones are not held.
-- Not reduced: `SetInterestRate`, `SetFundingDampener`, `SetFundingClamp`, spot's fee tiers, limits and builder fees. `Diverges:` the per-transaction oracle pin; fractional leverage is an error where the contract truncates (`docs/audit/2026-11-contract-mirror.md`, section 2).
+- Not reduced: `SetInterestRate`, `SetFundingDampener`, `SetFundingClamp`, spot's fee tiers, limits and builder fees, spot's growth discounts and either protocol's fee envelope (the floors a discounted taker rate is held to). `Diverges:` the per-transaction oracle pin; fractional leverage is an error where the contract truncates (`docs/audit/2026-11-contract-mirror.md`, section 2).

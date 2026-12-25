@@ -393,6 +393,20 @@ pub fn diff_states(
             right.relayer_fee_tier(&relayer),
         );
     }
+    let keys: BTreeSet<u16> = both
+        .iter()
+        .flat_map(|s| s.growth_discounts().map(|(market, _)| market))
+        .collect();
+    fee_keys += keys.len();
+    for market in keys {
+        field(
+            "fee",
+            &format!("market {market}"),
+            "growthDiscountBps",
+            &left.growth_discount(market),
+            &right.growth_discount(market),
+        );
+    }
     compared("fee", fee_keys + 1);
 
     // The rules of contracts v0.1.32: each trusted maker's margin scale, and whether a partial reduce releases.

@@ -16,10 +16,10 @@ reducer = false
 from = 26616862          # the block of the v0.1.30 upgrade
 contracts = "v0.1.30"    # the label stored in every segment's Meta; one of risex_state::REDUCED_TAGS
 reducer = true           # state exists in this range
-# The storage layout that reads this range's state (audit/layout/SOURCE). The v0.1.32 layout reads the storage of
-# v0.1.30 and v0.1.31 the same: what the later tags add was padding (the oracle's `delisted` and `tradingHalted`
-# bytes) or a namespace nothing had written (the trusted makers).
-layout = "v0.1.32"
+# The storage layout that reads this range's state (audit/layout/SOURCE). The v0.1.33 layout reads the storage of
+# v0.1.30 to v0.1.32 the same: what the later tags add was padding (the oracle's `delisted` and `tradingHalted`
+# bytes) or a namespace or mapping nothing had written (the trusted makers, the growth discounts).
+layout = "v0.1.33"
 # tracked = [...]        # omitted: the addresses of config/mainnet.toml [emitters]
 
 # Per proxy of config/mainnet.toml [emitters], the implementation it runs in this range, read from its EIP-1967
@@ -48,7 +48,7 @@ token_manager      = ["0xa08219568d3105c84094e415a0acc1fd9ce378b8"]
 from = 27364401
 contracts = "v0.1.31"
 reducer = true
-layout = "v0.1.32"
+layout = "v0.1.33"
 
 [version.implementations]
 perps_manager      = ["0xe24d8970a1f9a440d8a9a651edfa66d10d6dcb59"]
@@ -74,7 +74,7 @@ token_manager      = ["0x902d576a6033874a56134f3bfbff26dfa1910170"]
 from = 30494440
 contracts = "v0.1.32"
 reducer = true
-layout = "v0.1.32"
+layout = "v0.1.33"
 
 [version.implementations]
 perps_manager      = ["0xc9494fc8a332e91453c7e1ea975df30a516ba0b0"]
@@ -82,6 +82,31 @@ orders_manager     = ["0x550fd141f10719c05c6275d5a411cfa88cd1e0f1"]
 oracle             = ["0x3e1ce6180bf175afffc4fc7d3b9042ff575ab01b"]
 funding            = ["0xd272ec309a34b0ab30587ed6c6773685badd4fcd"]
 fee_manager        = ["0xeca438fe9d2ab0ea8ed258f71b2ebdb283a4ff7f"]
+collateral_manager = ["0xb6d732a45b75dbe0c00df86786502c5302435fdc"]
+collateral_limit_keeper = ["0x74bc2b8f6a5b9c3a2185c8b63dcced060595c946"]
+authorization      = ["0x7efc4acba0693225eba37fc7c898f6879b7cad36"]
+account_registry   = ["0x7cfe6f2843428d085ea4f30770521f6c8b1ea2d5"]
+router             = ["0x64b660d2ad2ca56559fc6e405afeae60e55d5f93"]
+stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
+fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
+spot_manager       = ["0xe81d5885918203722c3e6cf69b38cb55bccfe7dd"]
+token_manager      = ["0x10a4c182811faa2835bb8909eacb18c59386a9a1"]
+
+# The v0.1.33 upgrade: the fee manager alone, in the transaction that also maps `setGrowthDiscount` to a role
+# (docs/audit/2026-12-release-v0.1.33.md, section 1). It adds a growth discount per market, which scales the fee
+# rates the order events carry, and changes no rule of a fill.
+[[version]]
+from = 30581816
+contracts = "v0.1.33"
+reducer = true
+layout = "v0.1.33"
+
+[version.implementations]
+perps_manager      = ["0xc9494fc8a332e91453c7e1ea975df30a516ba0b0"]
+orders_manager     = ["0x550fd141f10719c05c6275d5a411cfa88cd1e0f1"]
+oracle             = ["0x3e1ce6180bf175afffc4fc7d3b9042ff575ab01b"]
+funding            = ["0xd272ec309a34b0ab30587ed6c6773685badd4fcd"]
+fee_manager        = ["0x61ba83f17e36d050e1cf0ba32f107ab86f27fdbc"]
 collateral_manager = ["0xb6d732a45b75dbe0c00df86786502c5302435fdc"]
 collateral_limit_keeper = ["0x74bc2b8f6a5b9c3a2185c8b63dcced060595c946"]
 authorization      = ["0x7efc4acba0693225eba37fc7c898f6879b7cad36"]

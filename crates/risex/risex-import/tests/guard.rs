@@ -55,7 +55,7 @@ fn refusal(
 #[test]
 fn the_shipped_layout_reads_every_reducer_range() {
     let (emitters, versions, layout) = inputs();
-    assert_eq!(layout.source(), Some("v0.1.32"));
+    assert_eq!(layout.source(), Some("v0.1.33"));
     for block in [27_000_000, BLOCK, 30_494_440] {
         let mut storage = proxies(&emitters, &versions, block);
         check_import_block(&mut storage, (&emitters, &versions, &layout), block).unwrap();
@@ -86,7 +86,7 @@ fn a_layout_of_another_release_is_refused_naming_both() {
     let mut storage = proxies(&emitters, &versions, BLOCK);
     let error = refusal(&mut storage, (&emitters, &versions, &layout), BLOCK);
     assert!(
-        error.contains("`v0.1.32`") && error.contains("`v0.1.99`"),
+        error.contains("`v0.1.33`") && error.contains("`v0.1.99`"),
         "{error}"
     );
     // No SOURCE beside the layout is a layout of no known release.

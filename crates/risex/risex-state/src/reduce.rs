@@ -376,6 +376,12 @@ impl State {
             {
                 Ok(perps.update_default_taker_fee(e))
             }
+            Ev::UpdateGrowthDiscount(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
+                perps.set_growth_discount(e.marketId, e.newDiscountBps);
+                Ok(Applied::Changed)
+            }
             Ev::SnapshotPremiumIndex(e) if *emitter == c.funding => {
                 perps.snapshot_premium_index(shared, e)
             }

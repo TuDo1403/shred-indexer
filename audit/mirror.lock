@@ -1,4 +1,4 @@
-# risex-contracts v0.1.32 deb89fe34ce722869769121a5ad28deefad12fcb
+# risex-contracts v0.1.33 623e454d3f896cc3beefee953b69a9c281171e0b
 dependencies/solady-0.1.26/src/utils/FixedPointMathLib.sol:64 mulWad 064e4889a27f6cc3 crates/risex/risex-state/src/sol/FixedPointMathLib.rs::mulWad
 dependencies/solady-0.1.26/src/utils/FixedPointMathLib.sol:79 sMulWad cb5e919834db4041 crates/risex/risex-state/src/sol/FixedPointMathLib.rs::sMulWad
 dependencies/solady-0.1.26/src/utils/FixedPointMathLib.sol:109 mulWadUp 485930d5241a9451 crates/risex/risex-state/src/sol/FixedPointMathLib.rs::mulWadUp
@@ -98,7 +98,7 @@ src/libraries/storages/perps/market/TrustedMakerStorage.sol:39 marginScaleOf 8d8
 src/protocols/collateral/extensions/CollateralPerps.sol:89 getStoredTotalTokenBalanceInUSDCByUserId e22d38077205f52e crates/risex/risex-views/src/account.rs::stored
 src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:112 settleDelisted a33e115161847d44 crates/risex/risex-state/src/perps/fills.rs::Perps::settle_delisted
 src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding be4e0129fa519485 crates/risex/risex-state/src/state.rs::Funding::restart
-src/protocols/fee/FeeManager.sol:842 _addBuilderFeeBps 444646ee3467c382 crates/risex/risex-state/src/book/event.rs::composite_rate
+src/protocols/fee/FeeManager.sol:888 _addBuilderFeeBps 444646ee3467c382 crates/risex/risex-state/src/book/event.rs::composite_rate
 src/protocols/oracles/extensions/OraclePerps.sol:87 getPerpsPrices 867730ef9ce9001b crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:247 _viewFeeds 007ee49360c3c054 crates/risex/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:259 _frozenPrices 55fa577cfdf545ef crates/risex/risex-state/src/oracle.rs::Oracle::prices

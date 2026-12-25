@@ -329,6 +329,26 @@ impl State {
         self.perps.default_maker_fee = maker;
         self.perps.default_taker_fee = taker;
     }
+
+    /// A market's growth discount in the perps protocol, parts per million; 0 = off (contracts v0.1.33).
+    pub fn growth_discount(&self, market: u16) -> u32 {
+        self.perps
+            .growth_discounts
+            .get(&market)
+            .copied()
+            .unwrap_or_default()
+    }
+    /// Seeds or replaces a market's growth discount, as the contract stores it: 0 = off.
+    pub fn set_growth_discount(&mut self, market: u16, discount: u32) {
+        self.perps.set_growth_discount(market, discount);
+    }
+    /// Every growth discount that is on, by market, in no particular order.
+    pub fn growth_discounts(&self) -> impl Iterator<Item = (u16, u32)> + '_ {
+        self.perps
+            .growth_discounts
+            .iter()
+            .map(|(market, discount)| (*market, *discount))
+    }
     /// The share of the full margin a trusted maker's Cross positions need, parts per million; 0 = the full margin.
     pub fn maker_scale(&self, user: u32) -> u32 {
         self.perps.maker_scale(user)

@@ -1,6 +1,7 @@
 //! Spot against the contracts themselves: orders sent to a fork of mainnet, with the maker fees, rebates and builder
 //! fees that mainnet has not charged yet (`fixtures/spot/README.md`). After every transaction each number the
 //! contracts gave is ours.
+#![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, B256, Bytes, I256, U256, address};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode_raw};

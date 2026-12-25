@@ -66,15 +66,12 @@ impl Spot {
         let mut tokens = BTreeMap::<Address, SpotAmounts>::new();
         for token in self.tokens.keys() {
             let stored = self.balance(*token, user);
-            let balance = stored;
-            tokens.insert(
-                *token,
-                SpotAmounts {
-                    stored,
-                    balance,
-                    ..SpotAmounts::default()
-                },
-            );
+            let of = SpotAmounts {
+                stored,
+                balance: stored,
+                ..SpotAmounts::default()
+            };
+            tokens.insert(*token, of);
         }
         for (id, market) in &self.markets {
             let book = self.held_book(*id)?;

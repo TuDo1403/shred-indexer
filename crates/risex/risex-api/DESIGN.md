@@ -52,7 +52,7 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
   of `heavy_concurrency` permits and waits for it while the request has time (`Timeout`), so a burst of cold pages
   queues instead of bouncing; a state replay takes a permit or is `Busy` at once.
 - **State**: `stored::read` answers from the history tables (a few lookups) where it can, else `range_for` names the range before the permit and
-  `state_at_in` replays it under one; the answer is `risex_views::account_view` of the state with the account's `inex` marks from the anchor to the
+  `state_at_in` replays it under one; the answer is `risex_views::account_view` of the state, with `spot` (`null` where the state does not follow it, `[]` for none) and the account's `inex` marks from the anchor to the
   point when that table covers the range, else `inexact: null`. The tables cannot say at an anchor block, in the open segment, where a market has no
   book (a view lists every such market as a leg) or where the account has no record (only a replay tells an empty account from an unknown one). A
   block no held range holds is `NotCovered` listing the held ranges (`held_and_set_aside`: ranges whose anchor this build reads).

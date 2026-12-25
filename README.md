@@ -1,6 +1,6 @@
 # risex-shred-indexer
 
-An event-sourced indexer for the RISEx perps contracts on RISE, fed by the shred stream. It rebuilds the
+An event-sourced indexer for the RISEx perps and spot contracts on RISE, fed by the shred stream. It rebuilds the
 contracts' state from their events, bit for bit, keeps a pending copy that is ahead of the sealed chain by
 the shreds, and tells a consumer which accounts are liquidatable within microseconds of the shred that
 caused it.

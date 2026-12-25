@@ -83,8 +83,8 @@ A state written by another reducer (another state revision) is not damage: `serv
 reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision; an anchor of another revision is
 no damage either, and its range has no state for this build (section 17).
 
-A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
-it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
+A start uses a state only under the config it was imported with: the eleven contracts the state acts on, the collateral tokens
+and the spot tokens it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]`, `[tokens]` and `[spot_tokens]`. A state that differs (a token listed
 since, an address that moved) is refused like another reducer's, but not at the same point. Another reducer's snapshot and
 anchor are set aside (ignored, and left where they are) when they are read, and an older snapshot of this build that fits, outside
 every range of the log, is then taken. A snapshot of another config is set aside when it is read; the log's state is checked when it
@@ -602,7 +602,9 @@ and lists `covered` (the block ranges it is exact for) and `gaps` (the blocks fr
 answer does not cover, and transactions in them are missing from the timeline: the index builder is catching up, which
 ends by itself, or the log has a hole, section 19). `gaps: []` means `covered` is the whole of that span. A state
 answer's `as_of` is the point it is of, `{"block", "tx"}`, with `tx` null for the end of a block: not the head. A
-transaction answer (`/v1/txs/<hash>`) has no `as_of`. `/v1/status` gives the head as `head`.
+transaction answer (`/v1/txs/<hash>`) has no `as_of`. A state answer's `view.spot` lists the account's spot tokens (`stored`, the ledger's
+balance; `balance`, with the maker fills still to be settled; `locked`; `available`), `[]` when it has none, and is `null` when the
+state does not follow spot (section 17): not known, not zero. `/v1/status` gives the head as `head`.
 
 What each refusal means (every body is `{"error", "message", …}`):
 
@@ -626,15 +628,19 @@ moving and the service goes on answering from what is on disk.
 
 ## 17. Moving to a release that tracks more contracts, and scaling out
 
-**The tracked list grew by two**: the collateral limit keeper (`collateral_limit_keeper`) and the collateral token USDC.e (`usdc_e`,
-tracked for its `Transfer` logs, which are the manager's TVL). The reducer now holds the manager's balance of each token and the keeper's
-policy, so the state revision changed: a snapshot of the old release is kept aside and the chain's state imported again (section 2).
+**The tracked list grew by two**: the spot protocol (`spot_manager`) and its ledger (`token_manager`). The state now holds spot, so the
+state revision changed: a snapshot of the old release is kept aside and the chain's state imported again (section 2). An import at a
+block of v0.1.32 (30,494,440) or later follows spot; an older one does not, and never starts to while it is replayed. (The release
+before grew it by the collateral limit keeper and by USDC.e, tracked for its `Transfer` logs, which are the manager's TVL.)
 
 - **Seal or remove the live log's open segment before the first start** of this release, and of any later one that changes the tracked
   list (a token added or removed, a contract moved). `log/open.rxl` was written for the old tracked list, and the writer refuses it (`LogError::Meta`). Either stop the old release right after it sealed a segment (every 1,000 blocks), or stop it and
   remove `log/open.rxl`: its blocks, at most 1,000, become a hole in the log (section 19) that `shred-indexer backfill`
   fills with the new list (section 18).
-- **Logs recorded before this release hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
+- **Logs recorded before this release hold no spot logs.** A state that follows spot stops on them: a spot trade among the blocks is missed, and
+  the next balance event does not start from the balance held (`SpotBalance`). The first import of this release is past them; to have spot in
+  older blocks, fill the log again from them (section 18) and anchor it at v0.1.32 or later.
+- **Logs recorded before the release before hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
   before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
   `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
   after the first block of the new list. The start does not mix them for the live run: it refuses an own snapshot of the new config that lies inside
@@ -644,6 +650,7 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   are configuration, and a state follows only the tokens its import was made with. The release makes the next start import again
   under it (after the first step above: the token is a tracked emitter, so the writer refuses the open segment): `serve` finds the state is not
   the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
+  A token the spot ledger lists is the same, in `[spot_tokens]`; its contract is not tracked, so the open segment stays.
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`), and for a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor, which is slow: that is a release that leaves the state revision alone, whose anchors the new build still reads (a release that changes the revision is the next paragraph).

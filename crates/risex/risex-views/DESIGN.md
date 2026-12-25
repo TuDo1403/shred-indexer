@@ -11,7 +11,7 @@ guess. It depends on `risex-state`, `alloy` and `serde`; `risex-risk` (the monit
 
 | File | Responsibility |
 |---|---|
-| `src/account.rs` | Account views and records; `gather` (reads a leg's inputs), `join_row`, `stored`, `active_users` |
+| `src/account.rs` | Account views and records; `gather` (reads a leg's inputs), `join_row`, `stored`, `active_users`; `spot_amounts`, a read of `risex-state`'s |
 | `src/market.rs` | `MarketView`, `market_view`, best prices, `size_until_price` |
 | `src/row.rs` | `MarketRow`, `market_row`: what one market adds to every holder's fold; `MarketShape`, `market_shape` |
 | `src/sweep.rs` | `sweep`: every account's view in one pass; `unhealthy`: the full pass the monitor is held to |
@@ -55,5 +55,6 @@ guess. It depends on `risex-state`, `alloy` and `serde`; `risex-risk` (the monit
   not track (`SupportedTokenUpdated`): they differ only for a balance left in a token whose support was removed.
 - `market_view`'s depth scans every order of the book, as the per-side index of levels is not mirrored (`shortcut:` in
   `market.rs`). `sweep` does not find an account whose only trace is an order in a market without a book.
+- **Spot is in the record and not in the view**: it takes no part in the margin, so no fold or market row changes it.
 - Not compared with the chain, resting on unit tests: pending maker chunks, a stale or missing mark, a market without a
   book, Isolated health (`2026-11-views-verification.md`, sections 4 and 6).

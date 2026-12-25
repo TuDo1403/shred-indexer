@@ -12,8 +12,10 @@ pub const RULES: &[Rule] = &[Rule {
     level: Level::Account,
     kind: Kind::Protocol,
     cost: Cost::Cheap,
-    // The indexer's own bad-debt check, not a contracts invariant: the contracts allow an Isolated balance below
-    // zero while the position is liquidatable, and this row flags it before it is liquidated too.
+    // Counted (the negative-equity gauge and its alert), never paged: the contracts allow it while a position is
+    // liquidatable.
+    alarm: false,
+    // The indexer's own bad-debt check, not a contracts invariant.
     cites: "",
     check: equity_not_negative,
 }];

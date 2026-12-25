@@ -104,6 +104,7 @@ const fn row(id: &'static str, level: Level, kind: Kind, cost: Cost) -> Rule {
         level,
         kind,
         cost,
+        alarm: true,
         cites: "",
         check: holds,
     }
@@ -146,6 +147,11 @@ fn every_id_is_unique_and_its_alert_is_the_id_with_underscores() {
     for rule in RULES {
         assert!(ids.insert(rule.id), "{} twice", rule.id);
         assert_eq!(rule.alert, rule.id.replace('.', "_"));
+        assert!(
+            rule.alarm || rule.kind != Kind::Mirror,
+            "{}: a Mirror rule is an alarm",
+            rule.id
+        );
     }
 }
 

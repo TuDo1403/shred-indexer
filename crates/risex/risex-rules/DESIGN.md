@@ -34,6 +34,10 @@ counted by rule: never `Holds`, never `Broken`.
   a break is a fact about the chain: page, and go on.
 - `Mirror`: our derived values disagree with each other. The state is wrong: a live run stops.
 
+A rule with `alarm: false` is only counted: it neither pages nor fails an offline replay. A `Mirror` rule always has
+`alarm: true`. The equity rule has `false`: the contracts allow a negative Isolated balance while the position is
+liquidatable, so it is counted by the existing negative-equity gauge and alert.
+
 ## Costs
 
 - `Cheap`: reads only its owner's own data, so its cost does not grow with the number of accounts, though it does follow

@@ -106,6 +106,10 @@ pub struct Rule {
     pub kind: Kind,
     /// When it can run.
     pub cost: Cost,
+    /// Whether a break is an alarm. A broken alarm [`Kind::Protocol`] rule pages, a broken [`Kind::Mirror`] rule
+    /// stops the run, and both fail an offline replay; a rule with `false` is only counted. `Mirror` rules always have
+    /// `true`.
+    pub alarm: bool,
     /// The contracts' invariant it mirrors, `""` when it mirrors none.
     pub cites: &'static str,
     /// The verdict for an owner of [`Rule::level`].

@@ -113,7 +113,7 @@ pub struct Rule {
     /// stops the run, and both fail an offline replay; a rule with `false` is only counted. `Mirror` rules always have
     /// `true`.
     pub alarm: bool,
-    /// The contracts' invariant it mirrors, `""` when it mirrors none.
+    /// The contracts' invariant or guard it mirrors, `""` when it mirrors none.
     pub cites: &'static str,
     /// The verdict for an owner of [`Rule::level`].
     pub check: fn(&State, Owner) -> Verdict,

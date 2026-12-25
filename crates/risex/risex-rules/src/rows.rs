@@ -35,8 +35,8 @@ pub const RULES: &[Rule] = &[
         kind: Kind::Protocol,
         cost: Cost::Cheap,
         alarm: true,
-        // The contracts have no spot invariant suite at v0.1.33.
-        cites: "",
+        // The guard of a withdrawal: the contracts have no spot invariant suite at v0.1.33.
+        cites: "TokenManager._executeWithdraw: InsufficientBalance",
         check: spot_not_negative,
     },
     Rule {
@@ -137,8 +137,10 @@ fn equity_not_negative(state: &State, owner: Owner) -> Verdict {
     Verdict::Holds
 }
 
-/// No spot token of the account is below zero, as stored and as available (what the pending fills and the locks
-/// of the resting orders leave). A state that does not follow spot holds nothing to break it.
+/// No spot token of the account is below zero as available: what is stored, with the pending fills and less the locks
+/// of the resting orders. The stored balance is not asked, because the contracts let it stay below zero while the
+/// proceeds of a fill wait for their chunk (`ITokenManager.updateTradingBalanceByUserId`). A state that does not follow
+/// spot holds nothing to break it.
 fn spot_not_negative(state: &State, owner: Owner) -> Verdict {
     let Owner::Account(user) = owner else {
         return Verdict::Unknown;
@@ -150,7 +152,7 @@ fn spot_not_negative(state: &State, owner: Owner) -> Verdict {
         return Verdict::Unknown;
     };
     for (token, of) in amounts {
-        if of.stored.is_negative() || of.available.is_negative() {
+        if of.available.is_negative() {
             let (stored, available) = (of.stored, of.available);
             let detail = format!("token {token}: stored {stored}, available {available}");
             return Verdict::Broken(detail);

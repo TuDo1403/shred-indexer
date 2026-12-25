@@ -39,7 +39,7 @@ fn book(orders: &[(Side, u32, u32)]) -> Book {
     book
 }
 
-/// [`state`] with one spot market over `book`, in which [`USER`] holds `quote` of USDC.
+/// [`state`] with one spot market over `book`, in which [`USER`] holds 1 of the base and `quote` of USDC.
 fn with_spot(book: Book, quote: i128) -> State {
     let mut spot = Spot::new([(BASE, 18), (USDC, 6)]);
     let market = SpotMarket {
@@ -47,6 +47,7 @@ fn with_spot(book: Book, quote: i128) -> State {
         quote: USDC,
     };
     spot.set_market(SPOT_M, market, book);
+    spot.set_balance(BASE, USER, i(W));
     spot.set_balance(USDC, USER, i(quote));
     let mut s = state();
     s.set_spot(Some(spot));
@@ -54,7 +55,29 @@ fn with_spot(book: Book, quote: i128) -> State {
 }
 
 #[test]
-fn a_spot_balance_or_available_amount_below_zero_breaks() {
+fn a_spot_balance_below_zero_holds_while_a_fill_covers_it() {
+    // USER's sell of 1 at 100 is taken and its chunk has not settled: 100 is available and not stored yet.
+    let sold = |quote| {
+        let mut book = book(&[(Side::Sell, 1000, 1000)]);
+        book.take(1000, 1000, 0).unwrap();
+        ask(
+            SPOT_NOT_NEGATIVE,
+            &with_spot(book, quote),
+            Owner::Account(USER),
+        )
+    };
+    assert_eq!(sold(-100 * W), Verdict::Holds);
+    let (stored, available) = (-100 * W - 1, -1);
+    assert_eq!(
+        sold(stored),
+        Verdict::Broken(format!(
+            "token {USDC}: stored {stored}, available {available}"
+        ))
+    );
+}
+
+#[test]
+fn an_available_spot_amount_below_zero_breaks() {
     let of_user = |s: &State| ask(SPOT_NOT_NEGATIVE, s, Owner::Account(USER));
     assert_eq!(of_user(&with_spot(book(&[]), 100 * W)), Verdict::Holds);
     assert_broken(of_user(&with_spot(book(&[]), -1)));

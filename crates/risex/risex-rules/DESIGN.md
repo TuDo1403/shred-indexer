@@ -12,8 +12,7 @@ the live run) reads the same rows. Pure, as `risex-views` is: no I/O, clock or t
 
 One row: an id, an alert name (the id with `_` for `.`), the owners it is asked about (`Level`), its `Kind`, its
 `Cost`, the contracts' invariant it mirrors (if any), and a pure function of the state and one owner that answers
-`Holds`, `Broken` with the figures, or `Unknown`. It reads the state through public getters and `risex-views`, never a
-field.
+`Holds`, `Broken` with the figures, or `Unknown`. It reads the state through public getters and `risex-views` only.
 
 **A rule never guesses.** What the state cannot say (no mark, a dropped book, a sum that does not fit) is `Unknown`,
 counted by rule: never `Holds`, never `Broken`.
@@ -41,7 +40,8 @@ counted by rule: never `Holds`, never `Broken`.
   so the check builds what it then compares. The live run asks them on the sealed state itself, not a copy.
 - A `Mirror` row compares two values in one function (`agree`, `listed`). No public call makes a state disagree with
   itself, so those functions are tested on two values, and the rows on states that hold.
-- `cites` is empty where no suite at contracts v0.1.33 covers the rule, as for spot balances.
+- `cites` names an invariant of a suite at contracts v0.1.33, or a guard where no suite covers the rule, as for spot.
+  The spot row asks what is available only: what is stored may be below zero while a fill's proceeds wait for a chunk.
 
 ## Kinds
 

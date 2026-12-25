@@ -135,7 +135,7 @@ The row: `account.equity_not_negative` (`alert: "account_equity_not_negative"`, 
 
 | id | Level, Kind, Cost | Holds when |
 |---|---|---|
-| `account.spot_not_negative` | SpotAccount, Protocol, Cheap | every token's `stored` and `available` of `Spot::amounts(user)` is at least 0. No spot: `Holds`. `amounts` fails: `Unknown` |
+| `account.spot_not_negative` | SpotAccount, Protocol, Cheap | every token's `available` of `Spot::amounts(user)` is at least 0 (not `stored`: the contracts let it stay below zero while a fill's proceeds wait for their chunk). No spot: `Holds`. `amounts` fails: `Unknown` |
 | `book.perps.bid_below_ask`, `book.spot.bid_below_ask` | Book, Protocol, Full | `best_ticks` gives bid < ask, or a side is empty |
 | `book.perps.totals_match_scratch`, `book.spot.totals_match_scratch` | Book, Mirror, Full | for each user with an order: `resting_totals(user)`, when built, equals `resting_totals_from_scratch(user)`, and `projected_chunks(user)` equals the from-scratch chunks, compared as `risex-state/tests/order_totals.rs` and `pending_view.rs` do |
 | `market.open_interest_is_positions` | Market, Protocol, Full | `Market::open_interest` equals the sum of `size.unsigned_abs()` over `state.positions()` of that market |

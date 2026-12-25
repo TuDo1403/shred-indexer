@@ -107,12 +107,15 @@ where the state holds the inputs, at least one per level. Expected:
 | Level | Rule | Kind | Cost |
 |---|---|---|---|
 | Account | Cross balance and each Isolated balance are not below zero (today's `check_accounts`) | Protocol | Cheap |
-| Account | each spot token's stored balance and available amount are not below zero | Protocol | Cheap |
+| Account | each spot token's available amount is not below zero | Protocol | Cheap |
 | Book | best bid is below best ask (perps, spot) | Protocol | Full |
 | Book | the running totals equal the from-scratch totals; the projected chunks equal the from-scratch ones | Mirror | Full |
 | Market | open interest equals the sum of the positions' sizes | Protocol | Full |
 | Pool | the manager's balance of a token covers what the accounts can withdraw of it (projected) | Protocol | Full |
 | Global | `State::user_markets` is a superset of the markets each account is in | Mirror | Full |
+
+The spot row does not ask the stored balance: the contracts let it stay below zero while the proceeds of a fill wait for their
+chunk (`ITokenManager.updateTradingBalanceByUserId`).
 
 Only the account rows are cheap today: a book's best price costs a walk of its orders. So in this first table the plugin's
 pass over every market, book and pool has no row of its own; it is built and tested with a table made for the test, and the

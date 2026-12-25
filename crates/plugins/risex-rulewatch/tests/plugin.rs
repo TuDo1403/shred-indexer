@@ -180,7 +180,9 @@ impl Run {
     fn rebuild(&mut self, s: &State) {
         let mut records = Vec::new();
         Plugin::<Risex>::full(&mut self.plugin, s, &Keys::all(), &mut records);
-        let frames = std::iter::once(Frame::Reset).chain(records.into_iter().map(Frame::Record));
+        let frames = std::iter::once(Frame::Reset)
+            .chain(records.into_iter().map(Frame::Record))
+            .chain(std::iter::once(Frame::Commit(AT)));
         told(&mut self.worker, frames);
     }
 
@@ -214,7 +216,11 @@ impl Run {
             ..Touched::default()
         };
         let records = self.extract(s, &touched);
-        told(&mut self.worker, records.into_iter().map(Frame::Record))
+        let frames = records.into_iter().map(Frame::Record);
+        told(
+            &mut self.worker,
+            frames.chain(std::iter::once(Frame::Commit(AT))),
+        )
     }
 }
 
@@ -249,6 +255,18 @@ fn an_account_no_transaction_touched_is_not_asked() {
     set(&mut s, 5, -2);
     assert_eq!(run.extract(&s, &Touched::default()), []);
     assert_eq!(run.flush(&s, &[6]), []);
+}
+
+/// A price move can end a break as it can begin one: an account whose alert is on is asked at every flush.
+#[test]
+fn an_alert_goes_off_when_the_rule_holds_again_without_the_account_being_touched() {
+    let mut s = state();
+    let mut run = Run::start(&s);
+    set(&mut s, 5, -2);
+    assert_eq!(run.flush(&s, &[5]), [alert("account", 5, true)]);
+    assert_eq!(run.flush(&s, &[]), []);
+    set(&mut s, 5, 0);
+    assert_eq!(run.flush(&s, &[]), [alert("account", 5, false)]);
 }
 
 #[test]
@@ -327,7 +345,10 @@ fn nothing_is_said_during_a_doubt_and_the_change_is_said_when_it_ends() {
     let mut s = state();
     set(&mut s, 5, -2);
     let mut run = Run::start(&s);
-    assert_eq!(told(&mut run.worker, [Frame::Suspect(AT)]), []);
+    assert_eq!(
+        told(&mut run.worker, [Frame::Suspect(AT), Frame::Commit(AT)]),
+        []
+    );
     set(&mut s, 5, 0);
     set(&mut s, 6, -2);
     set(&mut s, 7, -2);
@@ -337,12 +358,37 @@ fn nothing_is_said_during_a_doubt_and_the_change_is_said_when_it_ends() {
     // A reader that asks for everything meanwhile is told what was said before the doubt.
     assert_eq!(full_output(&run.worker), [alert("account", 5, true)]);
     assert_eq!(
-        told(&mut run.worker, [Frame::Settled]),
+        told(&mut run.worker, [Frame::Settled, Frame::Commit(AT)]),
         [alert("account", 5, false), alert("account", 6, true)]
     );
     assert_eq!(full_output(&run.worker), [alert("account", 6, true)]);
     set(&mut s, 6, 0);
     assert_eq!(run.flush(&s, &[6]), [alert("account", 6, false)]);
+}
+
+/// The host's order for a worker that fell behind in a doubt: the doubt follows the records, before the `Commit`.
+#[test]
+fn a_worker_rebuilt_during_a_doubt_keeps_what_was_said_until_it_ends() {
+    let mut s = state();
+    set(&mut s, 5, -2);
+    let mut run = Run::start(&s);
+    told(&mut run.worker, [Frame::Suspect(AT), Frame::Commit(AT)]);
+    let changed = [(5, false), (6, true)].map(|(user, broken)| {
+        Frame::Record(RuleRecord {
+            rule: 0,
+            owner: Owner::Account(user),
+            broken,
+        })
+    });
+    let frames = std::iter::once(Frame::Reset)
+        .chain(changed)
+        .chain([Frame::Suspect(AT), Frame::Commit(AT)]);
+    assert_eq!(told(&mut run.worker, frames), []);
+    assert_eq!(full_output(&run.worker), [alert("account", 5, true)]);
+    assert_eq!(
+        told(&mut run.worker, [Frame::Settled, Frame::Commit(AT)]),
+        [alert("account", 5, false), alert("account", 6, true)]
+    );
 }
 
 #[test]
@@ -369,13 +415,15 @@ fn after_a_rollback_the_alerts_are_those_of_a_fresh_worker() {
     let frames = std::iter::once(Frame::Suspect(AT))
         .chain(std::iter::once(Frame::Reset))
         .chain(records.into_iter().map(Frame::Record))
-        .chain(std::iter::once(Frame::Settled));
+        .chain([Frame::Settled, Frame::Commit(AT)]);
     told(&mut run.worker, frames);
 
     let fresh = Run::start(&restored);
     assert_eq!(full_output(&fresh.worker), [alert("account", 7, true)]);
     assert_eq!(full_output(&run.worker), full_output(&fresh.worker));
-    // The plugin went back too: what the restored state does not break is a change again.
+    // The plugin went back too: what the restored state does not break is a change again, and account 7, which it
+    // does, is none.
+    set(&mut s, 7, -2);
     assert_eq!(
         run.flush(&s, &[5]),
         [alert("account", 5, true), alert("pool", 0, true)]

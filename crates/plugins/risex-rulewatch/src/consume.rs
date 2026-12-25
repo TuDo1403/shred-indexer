@@ -11,11 +11,13 @@ use crate::extract::RuleRecord;
 #[derive(Debug)]
 pub struct RuleWorker {
     rules: &'static [Rule],
-    /// The rule's index, [`Owner::subject`] and the owner of each broken pair: sorted, so that the pairs of one alert are
-    /// together. Several owners can share a subject (every pool's is 0).
-    broken: BTreeSet<(u16, u64, Owner)>,
-    /// The rule and subject of each alert that is on, as last said.
+    /// The rule's index and the owner of each broken pair.
+    broken: BTreeSet<(u16, Owner)>,
+    /// The rule and [`Owner::subject`] of each alert that is on, as last said. Several owners can share a subject (every
+    /// pool's is 0).
     said: BTreeSet<(u16, u64)>,
+    /// `broken` may have changed since the alerts were last said.
+    changed: bool,
     /// Between `Suspect` and `Settled`: what is held changes and nothing is said.
     suspect: bool,
 }
@@ -27,6 +29,7 @@ impl RuleWorker {
             rules,
             broken: BTreeSet::new(),
             said: BTreeSet::new(),
+            changed: false,
             suspect: false,
         }
     }
@@ -41,23 +44,17 @@ impl RuleWorker {
         }
     }
 
-    /// Says the alert of `key` if whether it is on differs from what was last said.
-    fn say(&mut self, key: (u16, u64), fx: &mut Effects<()>) {
-        // `Account(0)` is the least owner.
-        let first = (key.0, key.1, Owner::Account(0));
-        let on = self
+    /// Says each alert whose state differs from what was last said.
+    fn say(&mut self, fx: &mut Effects<()>) {
+        let on: BTreeSet<_> = self
             .broken
-            .range(first..)
-            .next()
-            .is_some_and(|&(rule, subject, _)| (rule, subject) == key);
-        let change = if on {
-            self.said.insert(key)
-        } else {
-            self.said.remove(&key)
-        };
-        if change {
-            fx.alerts.push(self.alert(key, on));
+            .iter()
+            .map(|&(rule, owner)| (rule, owner.subject()))
+            .collect();
+        for &key in on.symmetric_difference(&self.said) {
+            fx.alerts.push(self.alert(key, on.contains(&key)));
         }
+        self.said = on;
     }
 }
 
@@ -73,31 +70,30 @@ impl Worker for RuleWorker {
                 owner,
                 broken,
             }) => {
-                let subject = owner.subject();
                 if broken {
-                    self.broken.insert((rule, subject, owner));
+                    self.broken.insert((rule, owner));
                 } else {
-                    self.broken.remove(&(rule, subject, owner));
+                    self.broken.remove(&(rule, owner));
                 }
-                if !self.suspect {
-                    self.say((rule, subject), fx);
-                }
+                self.changed = true;
             }
             Frame::Suspect(_) => self.suspect = true,
-            Frame::Settled => {
+            Frame::Settled => self.suspect = false,
+            // `said` stays: it is what the sink holds, and a rebuild in a doubt must neither raise nor clear. The doubt
+            // itself goes, as its `Settled` may have been dropped: one that is still open is sent again after the records.
+            Frame::Reset => {
+                self.broken.clear();
+                self.changed = true;
                 self.suspect = false;
-                let mut keys = self.said.clone();
-                keys.extend(
-                    self.broken
-                        .iter()
-                        .map(|&(rule, subject, _)| (rule, subject)),
-                );
-                for key in keys {
-                    self.say(key, fx);
+            }
+            // Only here, where every flush and every rebuild ends: a `Suspect` of the same batch has been seen by now.
+            Frame::Commit(_) => {
+                if self.changed && !self.suspect {
+                    self.changed = false;
+                    self.say(fx);
                 }
             }
-            Frame::Reset => *self = Self::new(self.rules),
-            Frame::Commit(_) | Frame::Time { .. } => {}
+            Frame::Time { .. } => {}
         }
     }
 

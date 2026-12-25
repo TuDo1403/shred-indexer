@@ -29,6 +29,13 @@ pub struct RuleWatch {
     broken: BTreeSet<(u16, Owner)>,
 }
 
+const fn account(owner: Owner) -> Option<u32> {
+    match owner {
+        Owner::Account(user) => Some(user),
+        _ => None,
+    }
+}
+
 impl RuleWatch {
     /// The plugin over `rules`, of which it asks the cheap protocol ones that are alarms.
     pub const fn new(rules: &'static [Rule]) -> Self {
@@ -47,14 +54,16 @@ impl RuleWatch {
         }
     }
 
-    /// Asks about the noted accounts and every other owner, and hands `changed` each verdict that differs from what is
-    /// held. `Unknown` changes nothing: only `Holds` ends a break.
+    /// Asks about the noted accounts, those held broken and every other owner, and hands `changed` each verdict that
+    /// differs from what is held. `Unknown` changes nothing: only `Holds` ends a break.
     fn ask(&mut self, s: &State, mut changed: impl FnMut(RuleRecord)) {
         let Self {
             rules,
             noted,
             broken: held,
         } = self;
+        // A break can end with no transaction of the account (a price move). Normally none is held.
+        noted.extend(held.iter().filter_map(|&(_, owner)| account(owner)));
         noted.sort_unstable();
         noted.dedup();
         let wanted = |rule: &Rule| rule.alarm && rule.kind == Kind::Protocol;
@@ -102,18 +111,13 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for RuleWatch {
         self.ask(s, |record| out.push(record));
     }
 
-    // The same questions as a flush, about every account. A pair held broken is asked again wherever its account is now,
-    // and stays while the answer is `Unknown`, so a worker that is rebuilt does not lose its page.
+    // The same questions as a flush, about every account. A pair held broken stays while the answer is `Unknown`, so a
+    // worker that is rebuilt does not lose its page.
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<RuleRecord>) {
-        let accounts = [Level::Account, Level::SpotAccount]
-            .into_iter()
-            .flat_map(|level| owners(s, level))
-            .chain(self.broken.iter().map(|&(_, owner)| owner))
-            .filter_map(|owner| match owner {
-                Owner::Account(user) => Some(user),
-                _ => None,
-            });
-        self.noted.extend(accounts);
+        for level in [Level::Account, Level::SpotAccount] {
+            self.noted
+                .extend(owners(s, level).into_iter().filter_map(account));
+        }
         self.ask(s, |_| {});
         out.extend(self.broken.iter().map(|&(rule, owner)| RuleRecord {
             rule,

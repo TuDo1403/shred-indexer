@@ -18,7 +18,8 @@ The rest of the table is asked by the full pass at each periodic snapshot.
 ## What is asked
 
 - The rules that are `Kind::Protocol`, `Cost::Cheap` and `alarm`: of either account level about each account a transaction
-  touched (`Touched::users` and `Touched::spot`), of the other levels about every owner, at every flush.
+  touched (`Touched::users` and `Touched::spot`) and each held broken, whose rule can hold again with no transaction of its
+  own; of the other levels about every owner. At every flush.
 - `RuleRecord` is a change: a pair of a rule and an owner that broke, or holds again. `Unknown` is no change.
 - **The accepted gap:** an account whose rule breaks with no transaction of its own (a price move) is seen by the full pass.
 
@@ -31,12 +32,14 @@ breaks the rule: every pool's subject is 0, so two pools share one alert, which 
 
 - **Only `Holds` clears an alert.** A market that loses its mark in an incident must not clear the page. So `full`, which a
   worker that fell behind is rebuilt from, keeps a pair that is now `Unknown`: it asks what a flush asks, about every
-  account of both levels and every account held broken, and emits all that is held.
+  account of both levels too, and emits all that is held.
 - **A flush and `full` cannot disagree about an account:** both ask it the rules of both account levels, whichever venue it
   is in, through the same function. (The pass over the whole state asks a rule only of the accounts of its level.)
 - **After a rollback the alerts are those of a fresh start** from the restored state: `rolled_back` forgets what was held.
-- **Nothing is said in a doubt** (`Suspect` to `Settled`): what is held goes on changing, and `Settled` says each alert that
-  differs from what was last said. `full_output` gives what was last said.
+- **Nothing is said in a doubt** (`Suspect` to `Settled`). Records change what is held; the alerts that differ from what was
+  last said are said at a `Commit` outside a doubt. The host ends every flush and rebuild with one, after any `Suspect`.
+  `Reset` keeps what was said, which is what the sink has on and what `full_output` gives: a worker rebuilt during a doubt
+  raises and clears nothing until the doubt ends.
 - **A flush with nothing touched and nothing broken allocates nothing**, while no cheap rule is about another level
   (`check_cheap` lists the owners of such a level). An account asked costs what its rules cost: the gate's
   `rules_extract`.
@@ -45,4 +48,4 @@ breaks the rule: every pool's subject is 0, so two pools share one alert, which 
 
 - An owner that is no account and leaves the state while broken (a dropped book) is not asked again: its alert stays on
   until it is back and holds, or until a rollback or a restart.
-- A worker rebuilt during a doubt starts from the state in doubt, and says what that state breaks.
+- Every account held broken is asked at every flush, touched or not: a break of many accounts at once costs that much.

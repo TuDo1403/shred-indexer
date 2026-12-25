@@ -10,7 +10,7 @@ use risex_state::{
     book::Book,
     position::MarginMode,
     spot::{Spot, SpotMarket},
-    state::State,
+    state::{Market, State},
 };
 use risex_testkit::one_market::*;
 use risex_views::account_view;
@@ -38,8 +38,9 @@ fn isolated(quote: i128) -> State {
 
 /// Makes `user`'s collateral over two tokens not fit, so that its balances are unknown.
 fn overflow(state: &mut State, user: u32) {
-    state.set_balance(USDC, user, I256::MAX);
+    // Two tokens the manager does not follow, so that no pool's sum takes these in.
     state.set_balance(OTHER, user, I256::MAX);
+    state.set_balance(Address::repeat_byte(2), user, I256::MAX);
 }
 
 #[test]
@@ -83,6 +84,12 @@ fn an_account_with_unknown_balances_is_unknown_not_broken() {
 fn check_all_names_the_rule_and_the_owner_and_counts_unknowns() {
     let mut s = base(-100 * W);
     overflow(&mut s, 9);
+    // So that the market's rule holds: the open interest is the one position's.
+    let config = Market {
+        open_interest: 2 * W as u128,
+        ..market()
+    };
+    s.set_market(M, config);
     let checked = check_all(&s);
     assert_eq!(checked.broken.len(), 1);
     let broken = &checked.broken[0];

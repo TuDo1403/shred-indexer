@@ -38,26 +38,26 @@ fn open(book: &Book, side: Side) -> impl Iterator<Item = (u32, u32)> + '_ {
         .filter_map(|(id, order)| Some((order.tick, book.open_steps(id).filter(|open| *open > 0)?)))
 }
 
+/// The best bid and the best ask ticks of `book` among the orders takers can still match.
+pub fn best_ticks(book: &Book) -> (Option<u32>, Option<u32>) {
+    let ticks = |side| open(book, side).map(|(tick, _)| tick);
+    (ticks(Side::Buy).max(), ticks(Side::Sell).min())
+}
+
 /// The view of `market`. `None` when the state has no such market.
 pub fn market_view(state: &State, market: u16) -> Option<MarketView> {
     let config = state.market(market)?;
     let book = state.book(market);
-    let best = |side| {
-        let ticks = open(book?, side).map(|(tick, _)| tick);
-        let tick = match side {
-            Side::Buy => ticks.max(),
-            Side::Sell => ticks.min(),
-        };
-        Some(toPriceUnchecked(tick?, book?.step_price()))
-    };
+    let (bid, ask) = book.map_or((None, None), best_ticks);
+    let price = |tick: Option<u32>| Some(toPriceUnchecked(tick?, book?.step_price()));
     Some(MarketView {
         market,
         prices: state.prices(market),
         external_mark: state.external_mark(market),
         funding: config.funding,
         open_interest: config.open_interest,
-        best_bid: best(Side::Buy),
-        best_ask: best(Side::Sell),
+        best_bid: price(bid),
+        best_ask: price(ask),
     })
 }
 

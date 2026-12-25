@@ -15,5 +15,7 @@ risex-state.workspace = true
 risex-views.workspace = true
 
 [dev-dependencies]
+# Test-only: an event for the reducer, to drop a book as only it can.
+risex-abi.workspace = true
 # Test-only: the one-market state the views are tested on.
 risex-testkit.workspace = true

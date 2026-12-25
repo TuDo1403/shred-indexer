@@ -4331,6 +4331,7 @@ name = "risex-rules"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "risex-abi",
  "risex-state",
  "risex-testkit",
  "risex-views",

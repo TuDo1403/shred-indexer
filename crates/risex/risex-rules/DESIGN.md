@@ -28,6 +28,15 @@ counted by rule: never `Holds`, never `Broken`.
 | `Pool` | each collateral token the manager follows |
 | `Global` | one, the state itself |
 
+## Rows
+
+- A rule about one venue holds for a book of the other, as an alert's subject is a bare id. Spot rows hold in a state
+  that does not follow spot. A spot account row is `Unknown` for every account while any spot book is dropped.
+- `pool.manager_covers_collateral` nets debts: the signed sum of the collateral balances in the token.
+- A `Mirror` row compares two values in one function (`agree`, `listed`). No public call makes a state disagree with
+  itself, so those functions are tested on two values, and the rows on states that hold.
+- `cites` is empty where no suite at contracts v0.1.33 covers the rule, as for spot balances.
+
 ## Kinds
 
 - `Protocol`: the state is acceptable, by the contracts' rule or by the indexer's own safety check. On a correct mirror,

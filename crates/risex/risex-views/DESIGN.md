@@ -12,7 +12,7 @@ guess. It depends on `risex-state`, `alloy` and `serde`; `risex-risk` (the monit
 | File | Responsibility |
 |---|---|
 | `src/account.rs` | Account views and records; `gather` (reads a leg's inputs), `join_row`, `stored`, `active_users`; `spot_amounts`, a read of `risex-state`'s |
-| `src/market.rs` | `MarketView`, `market_view`, best prices, `size_until_price` |
+| `src/market.rs` | `MarketView`, `market_view`, `best_ticks`, `size_until_price` |
 | `src/row.rs` | `MarketRow`, `market_row`: what one market adds to every holder's fold; `MarketShape`, `market_shape` |
 | `src/sweep.rs` | `sweep`: every account's view in one pass; `unhealthy`: the full pass the monitor is held to |
 | `src/lib.rs` | The surface, and `HashMap`/`HashSet`, `risex-state`'s hash maps, which `risex-risk` shares |

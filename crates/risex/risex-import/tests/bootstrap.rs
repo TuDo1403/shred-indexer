@@ -18,7 +18,8 @@ use risex_layout::{
     locate::{Step, locate, token_balance_slot},
     ns::{
         ACCOUNT_REGISTRY as REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, MARKET_BOOK,
-        PERPS_MARKET, PERPS_ORACLE, PORTFOLIO, TOKEN as TOKEN_NS, TRADING_ACCOUNT, TRUSTED_MAKER,
+        PERPS_MARKET, PERPS_ORACLE, PORTFOLIO, SPOT_MARKET, TOKEN as TOKEN_NS, TRADING_ACCOUNT,
+        TRUSTED_MAKER,
     },
     roots::Roots,
 };
@@ -79,6 +80,10 @@ struct Fixture {
     roots: Roots,
     layout: Layout,
     map: MapStorage,
+    /// The protocol whose books are written.
+    protocol: Address,
+    /// The spot tokens of the config; `None` = the release is not one spot is followed at.
+    spot: Option<Vec<(Address, u8)>>,
 }
 
 impl Fixture {
@@ -88,6 +93,8 @@ impl Fixture {
             roots: Roots::load(FsPath::new(ROOTS_TOML)).unwrap(),
             layout: Layout::load(FsPath::new(LAYOUT_JSON)).unwrap(),
             map: MapStorage(BTreeMap::new()),
+            protocol: C.perps_manager,
+            spot: None,
         };
         f.put(
             C.account_registry,
@@ -213,9 +220,9 @@ impl Fixture {
         *word = (*word & !mask) | ((value << shift) & mask);
     }
 
-    fn book_path<'a>(market: u16, tail: &[Step<'a>]) -> Vec<Step<'a>> {
+    fn book_path<'a>(&self, market: u16, tail: &[Step<'a>]) -> Vec<Step<'a>> {
         let head = [
-            Step::Scope(C.perps_manager),
+            Step::Scope(self.protocol),
             Step::Member("bookByMarketId"),
             key(market.into()),
         ];
@@ -231,7 +238,7 @@ impl Fixture {
         self.put(
             C.orders_manager,
             MARKET_BOOK,
-            &Self::book_path(market, tail),
+            &self.book_path(market, tail),
             U256::from(value),
         );
     }
@@ -300,6 +307,7 @@ impl Fixture {
                 tokens: &tokens,
                 balance_slots: &balance_slots,
                 relayers: &relayers,
+                spot_tokens: self.spot.as_deref(),
             },
         )
     }
@@ -329,6 +337,10 @@ const fn tier(maker: i16, taker: i16) -> FeeTier {
 /// three: in the high bits of the root slot and the two after it, the root being the hash of the set's slot and the
 /// library's seed.
 fn list_tokens(f: &mut Fixture, tokens: &[Address]) {
+    list_tokens_at(f, C.collateral_manager, tokens);
+}
+
+fn list_tokens_at(f: &mut Fixture, manager: Address, tokens: &[Address]) {
     let set = f.slot(
         TOKEN_NS,
         &[Step::Member("supportedTokens"), Step::Member("_spacer")],
@@ -338,10 +350,7 @@ fn list_tokens(f: &mut Fixture, tokens: &[Address]) {
     );
     for (i, token) in tokens.iter().enumerate() {
         f.map.0.insert(
-            (
-                C.collateral_manager,
-                U256::from_be_bytes(root.0) + U256::from(i),
-            ),
+            (manager, U256::from_be_bytes(root.0) + U256::from(i)),
             U256::from_be_slice(token.as_slice()) << 96,
         );
     }
@@ -437,6 +446,7 @@ fn a_token_with_no_balance_slot_is_refused_naming_it() {
             tokens: &[(TOKEN, 6)],
             balance_slots: &[],
             relayers: &[],
+            spot_tokens: None,
         },
     )
     .unwrap_err();
@@ -1011,4 +1021,117 @@ fn a_storage_error_inside_the_books_fails_the_whole_import() {
     };
     let error = f.import_from(&mut storage).unwrap_err();
     assert!(format!("{error:#}").contains("did not answer"), "{error:#}");
+}
+
+const ETH: Address = Address::repeat_byte(0xe7);
+const SPOT_ID: u16 = 0x8001;
+
+/// The fixture with one spot market, ETH against [`TOKEN`] on a grid of 1,000 by 10, at a followed release.
+fn spot_fixture() -> Fixture {
+    let mut f = Fixture::new();
+    f.spot = Some(vec![(TOKEN, 6), (ETH, 18)]);
+    f.protocol = C.spot_manager;
+    list_tokens_at(&mut f, C.token_manager, &[TOKEN, ETH]);
+    f.put(
+        C.spot_manager,
+        SPOT_MARKET,
+        &[Step::Member("totalMarkets")],
+        U256::from(1),
+    );
+    for (name, value) in [
+        ("baseToken", U256::from_be_slice(ETH.as_slice())),
+        ("quoteToken", U256::from_be_slice(TOKEN.as_slice())),
+        ("stepSize", U256::from(1_000)),
+        ("stepPrice", U256::from(10)),
+    ] {
+        put_spot_config(&mut f, name, value);
+    }
+    f.put_book(SPOT_ID, &["queue", "config", "stepSize"], 1_000);
+    f.put_book(SPOT_ID, &["queue", "config", "stepPrice"], 10);
+    f
+}
+
+fn put_spot_config(f: &mut Fixture, name: &'static str, value: U256) {
+    let path = [
+        Step::Member("spotMarketConfig"),
+        key(SPOT_ID.into()),
+        Step::Member(name),
+    ];
+    f.put(C.spot_manager, SPOT_MARKET, &path, value);
+}
+
+#[test]
+fn spot_markets_books_balances_and_fees_are_imported() {
+    let mut f = spot_fixture();
+    // User 2's sell, in the spot protocol's book of the shared orders manager.
+    f.put_order((SPOT_ID, (2 << 1) | 1), (500, 0), true);
+    let balance = [
+        Step::Member("balance"),
+        Step::Key(TOKEN.into_word()),
+        key(3),
+    ];
+    let minus = I256::try_from(-45).unwrap().into_raw();
+    f.put(C.token_manager, TOKEN_NS, &balance, minus);
+    let fees = [
+        Step::Scope(C.spot_manager),
+        Step::Member("feeBalances"),
+        Step::Key(TOKEN.into_word()),
+        Step::Member("totalCollected"),
+    ];
+    f.put(C.fee_manager, FEE, &fees, U256::from(46));
+
+    let (state, report) = f.import();
+    let spot = state.spot().unwrap();
+    let market = spot.markets().next().unwrap();
+    assert_eq!(
+        (market.0, market.1.base, market.1.quote),
+        (SPOT_ID, ETH, TOKEN)
+    );
+    let book = spot.book(SPOT_ID).unwrap();
+    assert_eq!((book.step_size(), book.step_price()), (1_000, 10));
+    assert_eq!(book.user_orders(2).count(), 1);
+    assert_eq!(spot.balance(TOKEN, 3), I256::try_from(-45).unwrap());
+    // Another token, and the same token at the collateral manager, are other balances.
+    assert!(spot.balance(ETH, 3).is_zero() && state.balance(TOKEN, 3).is_zero());
+    assert_eq!(spot.fees(TOKEN), U256::from(46));
+    let read = report.spot.unwrap();
+    assert_eq!((read.markets, read.orders, read.balances), (1, 1, 1));
+    // The perps market of the same number has its own, empty book.
+    assert_eq!(state.book(1).unwrap().orders().count(), 0);
+}
+
+#[test]
+fn a_release_spot_is_not_followed_at_imports_without_it() {
+    let mut f = spot_fixture();
+    f.spot = None;
+    let (state, report) = f.import();
+    assert!(state.spot().is_none() && report.spot.is_none());
+}
+
+/// Spot has no way to go on without a part of it, so each of these ends the import and names what it found.
+#[test]
+fn spot_storage_the_config_or_the_book_disagrees_with_is_refused() {
+    let unknown = Address::repeat_byte(0x71);
+    let named = unknown.to_string();
+    let mut listed = spot_fixture();
+    list_tokens_at(&mut listed, C.token_manager, &[TOKEN, ETH, unknown]);
+    assert!(refusal(&listed).contains(&named));
+    let mut traded = spot_fixture();
+    let word = U256::from_be_slice(unknown.as_slice());
+    put_spot_config(&mut traded, "baseToken", word);
+    assert!(refusal(&traded).contains(&named));
+    let mut grid = spot_fixture();
+    grid.put_book(SPOT_ID, &["queue", "config", "stepPrice"], 11);
+    assert!(refusal(&grid).contains("1000 by 11"), "{}", refusal(&grid));
+    // An order in its owner's bitmap with no metadata: the book cannot be read.
+    let mut broken = spot_fixture();
+    let bitmap = [
+        Step::Member("orderById"),
+        Step::Member("openOrdersByUserId"),
+        key(2),
+        Step::Member("buyBitmap"),
+    ];
+    broken.put_book_at(SPOT_ID, &bitmap, 1);
+    let error = refusal(&broken);
+    assert!(error.contains("the book of spot market 32769"), "{error}");
 }

@@ -56,6 +56,32 @@ pub struct Emitters {
     spot_tokens: HashMap<Address, u8>,
 }
 
+/// Names each token of the config's `table` that the state does not hold with the same decimals, and the reverse.
+fn compare_tokens(
+    differences: &mut Vec<String>,
+    table: &str,
+    config: &HashMap<Address, u8>,
+    held: HashMap<Address, u8>,
+) {
+    let mut tokens: Vec<&Address> = config.keys().chain(held.keys()).collect();
+    tokens.sort_unstable();
+    tokens.dedup();
+    for token in tokens {
+        match (config.get(token), held.get(token)) {
+            (Some(config), Some(held)) if config == held => {}
+            (Some(config), Some(held)) => differences.push(format!(
+                "token {token} has {config} decimals in the config's [{table}] and {held} in the state"
+            )),
+            (Some(_), None) => differences.push(format!(
+                "token {token} is in the config's [{table}] and the state does not follow it"
+            )),
+            (None, _) => differences.push(format!(
+                "token {token} is followed by the state and is not in the config's [{table}]"
+            )),
+        }
+    }
+}
+
 impl Emitters {
     /// A set with no contracts.
     pub fn empty() -> Self {
@@ -133,7 +159,7 @@ impl Emitters {
     }
 
     /// Whether `state` was imported under this config, or each way it was not. The reducer acts on the eleven
-    /// contracts and the collateral tokens its state holds, and the stop rule, the node and the log act on these:
+    /// contracts and the collateral and spot tokens its state holds, and the stop rule, the node and the log act on these:
     /// a state whose contracts or tokens differ runs on the old ones with no cause (a contract that moved), or
     /// stops at the first event of the difference (a token listed since). Only an import seeds either, from
     /// exactly this config, so equal contracts and equal tokens with equal decimals are what an import leaves.
@@ -177,23 +203,13 @@ impl Emitters {
                 }
             }
         }
-        let mut tokens: Vec<Address> = self.tokens.keys().copied().collect();
-        tokens.extend(state.manager_tokens());
-        tokens.sort_unstable();
-        tokens.dedup();
-        for token in tokens {
-            match (self.tokens.get(&token), state.token_decimals(&token)) {
-                (Some(config), Some(held)) if *config == held => {}
-                (Some(config), Some(held)) => differences.push(format!(
-                    "token {token} has {config} decimals in the config and {held} in the state"
-                )),
-                (Some(_), None) => differences.push(format!(
-                    "token {token} is in the config's [tokens] and the state does not follow it"
-                )),
-                (None, _) => differences.push(format!(
-                    "token {token} is followed by the state and is not in the config's [tokens]"
-                )),
-            }
+        let held = state.manager_tokens();
+        let held = held.filter_map(|token| Some((token, state.token_decimals(&token)?)));
+        compare_tokens(&mut differences, "tokens", &self.tokens, held.collect());
+        // A state without spot follows none of its tokens, whatever the config names.
+        if let Some(spot) = state.spot() {
+            let held = spot.tokens().collect();
+            compare_tokens(&mut differences, "spot_tokens", &self.spot_tokens, held);
         }
         if differences.is_empty() {
             Ok(())

@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use alloy::primitives::Address;
 use risex_config::Emitters;
-use risex_state::state::State;
+use risex_state::{spot::Spot, state::State};
 
 const NAMES: [&str; 11] = [
     "perps_manager",
@@ -112,4 +112,27 @@ fn every_difference_is_named() {
     for named in ["fee_manager", &USDC.to_string(), &DAI.to_string()] {
         assert!(error.contains(named), "{named} in {error}");
     }
+}
+
+/// Spot tokens are compared where the state follows spot, and only there.
+#[test]
+fn a_spot_token_the_state_does_not_hold_as_the_config_does_is_named() {
+    let text = |tokens: &str| {
+        let mut text = String::from("chain_id = 4153\n[emitters]\n");
+        for (name, byte) in NAMES.iter().zip(1u8..) {
+            writeln!(text, "{name} = \"{}\"", Address::repeat_byte(byte)).unwrap();
+        }
+        Emitters::parse(&format!("{text}[spot_tokens]\n{tokens}")).unwrap()
+    };
+    let config = text(&format!("\"{USDC}\" = 6\n\"{DAI}\" = 18\n"));
+    let mut state = imported(&config);
+    assert_eq!(config.fits(&state), Ok(()));
+    state.set_spot(Some(Spot::new(config.spot_token_decimals())));
+    assert_eq!(config.fits(&state), Ok(()));
+    let error = text(&format!("\"{USDC}\" = 8\n")).fits(&state).unwrap_err();
+    assert!(
+        error.contains("8 decimals in the config's [spot_tokens]"),
+        "{error}"
+    );
+    assert!(error.contains(&DAI.to_string()), "{error}");
 }

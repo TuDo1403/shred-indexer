@@ -48,6 +48,7 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         tokens: &tokens,
         balance_slots: &slots,
         relayers: &[],
+        spot_tokens: None,
     };
     let at = ImportAt {
         chain_id: emitters.chain_id(),

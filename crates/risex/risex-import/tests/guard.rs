@@ -145,6 +145,11 @@ fn the_import_function_runs_the_guard_before_it_reads() {
         "{error}"
     );
     let mut storage = proxies(&emitters, &versions, BLOCK);
-    let (_, report) = import(&mut storage, BLOCK).unwrap();
+    let (state, report) = import(&mut storage, BLOCK).unwrap();
     assert_eq!(report.users, 0);
+    // Spot is followed from the release that the reducer was checked against on.
+    assert!(state.spot().is_none());
+    let mut storage = proxies(&emitters, &versions, 30_494_440);
+    let (state, _) = import(&mut storage, 30_494_440).unwrap();
+    assert_eq!(state.spot().unwrap().tokens().count(), 3);
 }

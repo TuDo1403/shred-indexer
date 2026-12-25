@@ -10,4 +10,5 @@ pub mod guard;
 pub mod import;
 pub mod reader;
 mod rpc;
+pub mod spot;
 pub mod state;

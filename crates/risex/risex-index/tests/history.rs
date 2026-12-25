@@ -28,6 +28,7 @@ fn head(stored: i64, markets: &[u16]) -> AccountHead {
         stored: Some(I256::try_from(stored).unwrap()),
         margin_scale: 0,
         markets: markets.to_vec(),
+        spot: None,
     }
 }
 
@@ -297,7 +298,7 @@ mod stored {
     use risex_state::state::State;
 
     use crate::common::build;
-    use risex_views::{account_record, account_view, market_row, view_of};
+    use risex_views::{account_record, account_view, market_row, spot_amounts, view_of};
 
     pub(crate) const ANCHOR: u64 = 26_946_852;
     pub(crate) const FIRST: u64 = 26_946_853;
@@ -459,6 +460,7 @@ mod stored {
                     let stored = view_of(&record, |m| rows.iter().find(|r| r.market == m).copied());
                     assert_eq!(stored, replayed, "user {user} at {block}:{tx:?}");
                     assert_eq!(record.address, state.account(user), "address of {user}");
+                    assert_eq!(record.spot, spot_amounts(state, user), "spot of {user}");
                 }
                 None => {
                     // Nothing stored means nothing held: the view is the empty one.
@@ -571,20 +573,25 @@ mod synthetic {
     use std::sync::atomic::AtomicBool;
 
     use alloy::{
-        primitives::{Address, B256, I256, Log, U256, address},
+        primitives::{Address, B256, I256, Log, U256, Uint, address},
         sol_types::SolEvent,
     };
     use rise_history::add_anchor;
     use rise_log::{LoggedBlock, Meta, OpenSegment};
     use rise_source::{Block, TxLogs};
-    use risex_abi::RisexEvents::{DepositedCollateral, SetMakerMarginScale};
+    use risex_abi::RisexEvents::{
+        BalanceUpdated, Deposited_0, DepositedCollateral, OnSettleMakerChunk_0, OnTakeLevel_0,
+        PlaceOrder, SetMakerMarginScale,
+    };
     use risex_dapp::Risex;
-    use risex_index::{Index, Pos};
+    use risex_index::{Index, Pos, build::BuildReport};
     use risex_state::{
         book::Book,
+        position::Position,
+        spot::{Spot, SpotMarket},
         state::{Contracts, Funding, Market, State},
     };
-    use risex_views::{account_view, market_row, view_of};
+    use risex_views::{account_record, account_view, market_row, view_of};
 
     use crate::common::build;
 
@@ -592,6 +599,10 @@ mod synthetic {
     const OM: Address = address!("00000000000000000000000000000000000000a2");
     const CM: Address = address!("00000000000000000000000000000000000000a3");
     const USDC: Address = address!("00000000000000000000000000000000000000c0");
+    const SPOT: Address = Address::repeat_byte(0x5a);
+    const TM: Address = Address::repeat_byte(0x5b);
+    const ETH: Address = Address::repeat_byte(0xe7);
+    const SPOT_ID: u16 = 0x8001;
     const M: u16 = 1;
     const W: i128 = 1_000_000_000_000_000_000;
     const NOW: u64 = 1_000_000;
@@ -609,8 +620,8 @@ mod synthetic {
             account_registry: address!("00000000000000000000000000000000000000a6"),
             oracle: address!("00000000000000000000000000000000000000a7"),
             stork: address!("00000000000000000000000000000000000000a8"),
-            spot_manager: Address::repeat_byte(0x5a),
-            token_manager: Address::repeat_byte(0x5b),
+            spot_manager: SPOT,
+            token_manager: TM,
         });
         s.set_market(
             M,
@@ -657,61 +668,61 @@ mod synthetic {
         Log { address: PM, data }
     }
 
-    /// Block `number` at `NOW + after` seconds, with `log` at transaction 4 when there is one.
-    fn block(number: u64, after: u64, log: Option<Log>) -> Block {
+    /// Block `number` at `NOW + after` seconds, with `logs` at transaction 4 when there are any.
+    fn block(number: u64, after: u64, logs: Vec<Log>) -> Block {
         Block {
             parent_hash: None,
             number,
             hash: B256::repeat_byte(number as u8),
             timestamp: NOW + after,
-            txs: log
-                .map(|log| TxLogs {
+            txs: (!logs.is_empty())
+                .then(|| TxLogs {
                     tx_index: 4,
                     tx_hash: B256::repeat_byte(0x40),
                     from: Address::repeat_byte(1),
                     first_log_index: 0,
-                    logs: vec![log],
+                    logs,
                 })
                 .into_iter()
                 .collect(),
         }
     }
 
-    #[test]
-    fn a_point_before_the_first_tx_sees_the_time_move() {
+    /// A log of `blocks` that starts from `state` at block 100, and what its build wrote.
+    fn built(state: &State, blocks: &[Block]) -> (tempfile::TempDir, BuildReport) {
         let dir = tempfile::tempdir().unwrap();
         let meta = Meta {
             chain_id: 4153,
-            contracts: "v0.1.30".into(),
-            tracked: vec![CM, PM],
+            contracts: "v0.1.32".into(),
+            tracked: vec![CM, PM, OM, SPOT, TM],
         };
         let mut open = OpenSegment::open(dir.path(), &meta).unwrap();
-        // The mark goes stale 150 seconds after its feed was written: block 103 is past that. Block 104 changes
-        // the account's margin scale and nothing else of it.
-        for b in [
-            block(101, 10, None),
-            block(102, 20, Some(deposit(102_000_000))),
-            block(103, 200, Some(deposit(103_000_000))),
-            block(104, 210, Some(margin_scale(500_000))),
-        ] {
-            open.append(&LoggedBlock::from_block(&b, &meta.tracked))
+        for b in blocks {
+            open.append(&LoggedBlock::from_block(b, &meta.tracked))
                 .unwrap();
         }
         open.seal(3).unwrap();
         let path = dir.path().join("start-100.snap");
-        let start = block(100, 0, None);
-        rise_store::write(
-            &path,
-            &risex_state::reducer_version(),
-            4153,
-            100,
-            start.hash,
-            NOW,
-            &state(),
-        )
-        .unwrap();
+        let version = risex_state::reducer_version();
+        let hash = block(100, 0, Vec::new()).hash;
+        rise_store::write(&path, &version, 4153, 100, hash, NOW, state).unwrap();
         add_anchor::<Risex>(dir.path(), &path).unwrap();
-        build(dir.path(), &AtomicBool::new(false)).unwrap();
+        let report = build(dir.path(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(report.inexact_failed, None);
+        (dir, report)
+    }
+
+    #[test]
+    fn a_point_before_the_first_tx_sees_the_time_move() {
+        // The mark goes stale 150 seconds after its feed was written: block 103 is past that. Block 104 changes
+        // the account's margin scale and nothing else of it.
+        let blocks = [
+            block(101, 10, Vec::new()),
+            block(102, 20, vec![deposit(102_000_000)]),
+            block(103, 200, vec![deposit(103_000_000)]),
+            block(104, 210, vec![margin_scale(500_000)]),
+        ];
+        let (dir, _) = built(&state(), &blocks);
 
         let index = Index::open(&dir.path().join("index")).unwrap();
         let history = risex_dapp::history::open(dir.path()).unwrap();
@@ -745,5 +756,147 @@ mod synthetic {
                 "{block}:{tx:?}"
             );
         }
+    }
+
+    // One step at 2,000: 0.001 ETH for 2 USDC.
+    const TICK: u32 = 200_000;
+    const MAKER: Address = Address::repeat_byte(8);
+    const TAKER: Address = Address::repeat_byte(7);
+
+    fn i(n: i128) -> I256 {
+        I256::try_from(n).unwrap()
+    }
+
+    /// 7 with 1 ETH and a perps position, 8 with 100 USDC and nothing in perps.
+    fn spot_start() -> State {
+        let step = STEP as i128;
+        let mut start = state();
+        let position = Position {
+            size: step,
+            quote: -100 * step,
+            leverage: 20,
+            ..Position::default()
+        };
+        start.set_position(M, 7, position);
+        start.register(MAKER, 8);
+        let mut spot = Spot::new([(USDC, 6), (ETH, 18)]);
+        let market = SpotMarket {
+            base: ETH,
+            quote: USDC,
+        };
+        spot.set_market(SPOT_ID, market, Book::new(STEP, 10_000_000_000_000_000, 0));
+        spot.set_balance(ETH, 7, i(W));
+        spot.set_balance(USDC, 8, i(100 * W));
+        start.set_spot(Some(spot));
+        start
+    }
+
+    /// 7 deposits, 8 rests a buy of ten steps, 7 sells four into it, and the four are settled.
+    fn spot_blocks() -> [Block; 4] {
+        let (maker, taker, step) = (MAKER, TAKER, STEP as i128);
+        let log = |address, data| Log { address, data };
+        let moves = |account, token, old, new| {
+            let e = BalanceUpdated {
+                account,
+                token,
+                oldBalance: i(old),
+                newBalance: i(new),
+            };
+            log(TM, e.encode_log_data())
+        };
+        let order = |id: u64, steps| {
+            let mut e = PlaceOrder {
+                protocol: SPOT,
+                marketId: SPOT_ID,
+                orderId: Uint::from(id),
+                ..Default::default()
+            };
+            e.orderParams.sizeSteps = steps;
+            e.orderParams.priceTicks = Uint::from(TICK);
+            log(OM, e.encode_log_data())
+        };
+        let deposited = Deposited_0 {
+            payer: taker,
+            account: taker,
+            token: USDC,
+            amount: U256::from(50_000_000),
+        };
+        let take = OnTakeLevel_0 {
+            marketId: SPOT_ID,
+            takerOrderId: Uint::from((7 << 2) | 2),
+            tickLevel: Uint::from(TICK),
+            matchedSize: 4 * u128::from(STEP),
+            takerFee: I256::ZERO,
+        };
+        let chunk = OnSettleMakerChunk_0 {
+            marketId: SPOT_ID,
+            makerOrderId: Uint::from(8 << 1),
+            tickLevel: Uint::from(TICK),
+            claimSize: 4 * u128::from(STEP),
+            makerFee: I256::ZERO,
+            makerFullyClaimed: false,
+        };
+        [
+            block(101, 10, vec![log(TM, deposited.encode_log_data())]),
+            block(102, 20, vec![order((8 << 2) | 1, 10)]),
+            block(
+                103,
+                30,
+                vec![
+                    moves(taker, ETH, W, W - 4 * step),
+                    moves(taker, USDC, 50 * W, 58 * W),
+                    log(SPOT, take.encode_log_data()),
+                    order((7 << 2) | 2, 4),
+                ],
+            ),
+            block(
+                104,
+                40,
+                vec![
+                    moves(maker, ETH, 0, 4 * step),
+                    moves(maker, USDC, 100 * W, 92 * W),
+                    log(SPOT, chunk.encode_log_data()),
+                ],
+            ),
+        ]
+    }
+
+    /// 8 holds nothing in perps, and no event of the fill names it until its chunk is settled, yet its balance and
+    /// lock move with the fill.
+    #[test]
+    fn a_spot_change_is_stored_and_rewrites_no_perps_leg() {
+        // At the start the market's row, both heads and 7's leg; then the heads alone, both for the fill.
+        let (dir, report) = built(&spot_start(), &spot_blocks());
+        assert_eq!(report.changes, 4 + 1 + 1 + 2 + 1);
+
+        let index = Index::open(&dir.path().join("index")).unwrap();
+        let history = risex_dapp::history::open(dir.path()).unwrap();
+        let since = Pos {
+            block: 100,
+            tx: u16::MAX,
+        };
+        for block in 101..=104 {
+            for (tx, at) in [(Some(3), 3), (None, u16::MAX)] {
+                let reached = history.state_at(u64::from(block), tx).unwrap();
+                for user in [7, 8] {
+                    let pos = Pos { block, tx: at };
+                    let record = index.record_at(user, pos, since).unwrap().unwrap();
+                    let replayed = account_record(&reached.state, user);
+                    assert_eq!(record, replayed, "{user} at {block}:{tx:?}");
+                }
+            }
+        }
+        // The fill, not settled: 8's stored balance is whole, its balance and lock are not.
+        let filled = Pos {
+            block: 103,
+            tx: u16::MAX,
+        };
+        let spot = index.record_at(8, filled, since).unwrap().unwrap().spot;
+        let usdc = spot.unwrap()[&USDC];
+        assert_eq!((usdc.stored, usdc.balance), (i(100 * W), i(92 * W)));
+        assert_eq!(
+            (usdc.locked, usdc.available),
+            (U256::from(12 * W), i(80 * W))
+        );
     }
 }

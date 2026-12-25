@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use alloy::primitives::B256;
+use alloy::primitives::{B256, I256};
 use common::{
     ALICE, ALICE_ID, ANCHOR, BIG, BOB, BOB_ID, CAROL, Fixture, H1, H2, H3, OPEN, S1, S2, TOKEN,
     alice_all, amount, build_index, ids, seal_blocks, tx_hash,
@@ -1401,4 +1401,41 @@ fn a_new_anchor_inside_covered_blocks_is_replayed_until_the_index_is_built_again
     build_index(f.path());
     let source = f.source();
     assert_eq!(state_at(&source, 110, None).unwrap().replay.blocks, 0);
+}
+
+/// `null` where the state does not follow spot; from an anchor that does, each token or `[]`, the same read or replayed.
+#[test]
+fn an_answer_lists_spot_only_where_the_state_follows_it() {
+    let f = Fixture::new(false);
+    let mut spot = risex_state::spot::Spot::new([(common::TOKEN, 6)]);
+    spot.set_balance(common::TOKEN, ALICE_ID, I256::try_from(7).unwrap());
+    let mut state = common::start();
+    state.set_spot(Some(spot));
+    let path = f.path().join("mid.snap");
+    let b = common::block(105, false);
+    let version = risex_state::reducer_version();
+    rise_store::write(&path, &version, 4153, 105, b.hash, b.timestamp, &state).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(f.path(), &path).unwrap();
+    build_index(f.path());
+
+    let alice = serde_json::json!([{
+        "token": format!("{:#x}", common::TOKEN),
+        "stored": "7", "balance": "7", "locked": "0", "available": "7",
+    }]);
+    let expected = [
+        (ALICE_ID, 104, serde_json::Value::Null),
+        // Two blocks: a second replay to one block starts from the state the first kept there, and applies none.
+        (ALICE_ID, 108, alice),
+        (BOB_ID, 110, serde_json::json!([])),
+    ];
+    let read = |source: &Source| {
+        expected.clone().map(|(user, block, _)| {
+            let at = Point { block, tx: None };
+            let out = source.account_state(AccountId::User(user), at).unwrap();
+            (out.replay.blocks == 0, out.view["spot"].clone())
+        })
+    };
+    let want = |stored| expected.clone().map(|(_, _, spot)| (stored, spot));
+    assert_eq!(read(&f.source()), want(true));
+    assert_eq!(read(&without_history(&f)), want(false));
 }

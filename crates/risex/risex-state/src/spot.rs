@@ -14,7 +14,7 @@ pub use amounts::SpotAmounts;
 use crate::{HashMap, book::Book, ids::Side, wire::ordered_map};
 use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One spot market. Its grid is its book's: the contract copies the book config's steps into the market's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -108,6 +108,15 @@ impl Spot {
     /// Every balance held, by `(token, user)`, in no particular order.
     pub fn balances(&self) -> impl Iterator<Item = ((Address, u32), I256)> + '_ {
         self.balances.iter().map(|(key, balance)| (*key, *balance))
+    }
+
+    /// Every account with a balance or a resting order, ascending.
+    pub fn users(&self) -> BTreeSet<u32> {
+        let held = self.balances.iter().filter(|(_, held)| !held.is_zero());
+        let orders = self.books.values().flat_map(Book::orders);
+        held.map(|((_, user), _)| *user)
+            .chain(orders.map(|(id, _)| id.owner()))
+            .collect()
     }
 
     /// The trading fees collected in a token and not withdrawn, WAD.

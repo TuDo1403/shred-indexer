@@ -2,9 +2,12 @@
 //! where the state engine replays up to a segment of blocks under a heavy permit. The answer is the replay's:
 //! wherever the tables cannot say so, [`read`] says nothing and the caller replays.
 
+use std::collections::BTreeMap;
+
 use alloy::primitives::{Address, B256};
 use rise_history::StateRange;
 use risex_index::{Index, IndexError, Table};
+use risex_state::spot::SpotAmounts;
 use risex_views::AccountView;
 
 use crate::{AccountId, Point};
@@ -16,6 +19,7 @@ pub(crate) struct Stored {
     pub(crate) user: u32,
     pub(crate) address: Address,
     pub(crate) view: AccountView,
+    pub(crate) spot: Option<BTreeMap<Address, SpotAmounts>>,
 }
 
 /// The account's state at `at`, or `None` where the tables are not enough and the replay must answer:
@@ -74,6 +78,7 @@ pub(crate) fn read(
             user,
             address,
             view,
+            spot: record.spot,
         }))
     })();
     // A block the inexact pass has not been through yet is the state engine's replay to answer, not an error.

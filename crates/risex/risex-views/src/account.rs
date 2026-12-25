@@ -14,9 +14,11 @@ use risex_state::{
     position::{MarginMode, Position},
     projection::project,
     sol::LibMarginTotals,
+    spot::SpotAmounts,
     state::State,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Why a number of a view is `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +130,8 @@ pub struct AccountRecord {
     pub margin_scale: u32,
     /// Its active markets and every market without a book, ascending id.
     pub legs: Vec<LegRecord>,
+    /// Its spot tokens ([`spot_amounts`]).
+    pub spot: Option<BTreeMap<Address, SpotAmounts>>,
 }
 
 /// One leg of an [`AccountRecord`]. A known leg holds only its [`LegInput`]: `gather` returns the same position,
@@ -212,7 +216,14 @@ pub fn account_record(state: &State, user: u32) -> AccountRecord {
         stored: stored(state, user),
         margin_scale: state.maker_scale(user),
         legs,
+        spot: spot_amounts(state, user),
     }
+}
+
+/// What the account holds and locks in spot, by token: empty when nothing. `None` when the state does not follow spot
+/// or an error dropped one of its books.
+pub fn spot_amounts(state: &State, user: u32) -> Option<BTreeMap<Address, SpotAmounts>> {
+    state.spot()?.amounts(user).ok()
 }
 
 /// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.

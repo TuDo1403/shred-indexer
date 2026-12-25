@@ -18,10 +18,10 @@
 //! (position `tx = u16::MAX`). A value older than that belongs to an earlier range, which another state
 //! produced, and must not be used: the reads take a `since` position and treat an older entry as absent.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use alloy::primitives::{Address, B256, I256};
-use risex_state::{state::State, touched::Touched};
+use risex_state::{spot::SpotAmounts, state::State, touched::Touched};
 use risex_views::{
     AccountRecord, AccountView, LegRecord, MarketRow, MarketShape, account_record, active_users,
     market_row, market_shape, view_of,
@@ -47,6 +47,8 @@ pub struct AccountHead {
     pub margin_scale: u32,
     /// The markets it has a leg in, ascending.
     pub markets: Vec<u16>,
+    /// Its spot tokens; `None` when the state does not follow spot.
+    pub spot: Option<BTreeMap<Address, SpotAmounts>>,
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, IndexError> {
@@ -179,6 +181,7 @@ impl Index {
             stored: head.stored,
             margin_scale: head.margin_scale,
             legs,
+            spot: head.spot,
         }))
     }
 
@@ -320,6 +323,9 @@ impl Recorder {
             bytes: 0,
         };
         recorder.touched.users = active_users(state);
+        if let Some(spot) = state.spot() {
+            recorder.touched.users.extend(spot.users());
+        }
         recorder.note(state, at, write, true);
         recorder
     }
@@ -361,6 +367,7 @@ impl Recorder {
         if shaped {
             touched.users.extend(self.heads.keys().copied());
         }
+        touched.users.append(&mut touched.spot);
         touched.users.sort_unstable();
         touched.users.dedup();
         for &user in &touched.users {
@@ -378,6 +385,7 @@ impl Recorder {
             head.address == record.address
                 && head.stored == record.stored
                 && head.margin_scale == record.margin_scale
+                && head.spot == record.spot
                 && head
                     .markets
                     .iter()
@@ -389,6 +397,7 @@ impl Recorder {
             stored: record.stored,
             margin_scale: record.margin_scale,
             markets: record.legs.iter().map(LegRecord::market).collect(),
+            spot: record.spot,
         });
         for leg in record.legs {
             let key = (user, leg.market());

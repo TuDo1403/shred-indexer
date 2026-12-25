@@ -13,10 +13,11 @@ use crate::{
     sol::{LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee, LibTick::toPriceUnchecked},
 };
 use alloy::primitives::{Address, I256, U256};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// One token of an account, WAD.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct SpotAmounts {
     /// The balance the ledger stores, without the maker fills still to be settled.
     pub stored: I256,

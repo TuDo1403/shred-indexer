@@ -1,6 +1,6 @@
 # risex-gate: design
 
-The eighteen cases the speed gate counts (`docs/benchmarking.md`; the thresholds and where they come from are
+The nineteen cases the speed gate counts (`docs/benchmarking.md`; the thresholds and where they come from are
 in `docs/audit/2026-11-gates.md`). Wall-clock time cannot be gated on a shared runner, so each case is counted
 twice, and `scripts/check-gate.sh` compares the merge base with the head:
 
@@ -35,9 +35,9 @@ plugin's calls (`note`, `time`, `extract`; the table says which) a thousand roun
 | `delist_extract` | `risex-delist`'s `note` of a transaction with no delisting in it, and `extract`: no record |
 | `limits_extract` | `risex-limits`'s `extract`: the manager's TVL summed and the derived one computed, no record |
 | `host_shred` | the fixture through `rise_engine::host::Host`: risk at one shard (a direct call) and funding, stale, drift, delist and limits (a worker thread each, and a consumer thread for each of the six), lossless, to the end of the run. Several threads: the allocations are not exact (`allocs_stable: false`) |
+| `rules_extract` | `risex-rulewatch`'s `note` of a spot fill between two accounts, and `extract`: the cheap protocol rules asked about both, no record. The fixture has no spot, so `setup` seeds two markets, with a pending fill and a lock |
 
-Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P, NOTE, TIME>`, 13 to 17), `host.rs` (18), `count.rs` and
-`bin/alloc-count.rs` (the counter), `benches/instructions.rs`.
+Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P, NOTE, TIME>`, 13 to 17 and 19), `host.rs` (18), `count.rs` and `bin/alloc-count.rs` (the counter), `benches/instructions.rs`.
 
 ## Invariants
 
@@ -46,7 +46,7 @@ Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P, 
   back by a mirror, gives that same shard's units. A case that did the wrong work would be counted as happily.
 - **`feed_write` against `monitor_replay` is the writer's cost** per pass (equal allocations: the writer allocates
   nothing, which `tests/cases.rs` asserts); `feed_read` is the reader's. An `_extract` case allocates nothing in
-  steady state (asserted 0): the bar a new plugin's extract meets.
+  steady state (asserted 0): the bar a new plugin's extract meets. `rules_extract` alone allocates: a map of spot amounts per account.
 - **The bench binds a case to its name**, not its place in `CASES` (a test keeps the two lists equal).
 ## Decisions and limits
 

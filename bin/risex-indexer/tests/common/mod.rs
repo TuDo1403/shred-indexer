@@ -37,6 +37,7 @@ use risex_indexer::{
     start::{Start, find_start, locate},
 };
 use risex_risk::{RING_ID, Risk, RiskReport, RiskWorker, Unit};
+use risex_rules::{Cost, Kind, Level, Owner, Rule, Verdict};
 use risex_state::state::{Contracts, State};
 use tokio::{
     runtime::{Builder, Runtime},
@@ -174,6 +175,24 @@ pub fn tracked_with_token() -> Emitters {
 /// monitor and no exact settling.
 pub fn glue<B>(node: B) -> RisexGlue<B> {
     RisexGlue::new(node, tracked(), no_implementations())
+}
+
+/// A rule about the whole state, for a table of a test's own (`RisexGlue::with_rules`).
+pub const fn global_rule(
+    id: &'static str,
+    kind: Kind,
+    check: fn(&State, Owner) -> Verdict,
+) -> Rule {
+    Rule {
+        id,
+        alert: id,
+        level: Level::Global,
+        kind,
+        cost: Cost::Full,
+        alarm: true,
+        cites: "",
+        check,
+    }
 }
 
 /// A versions file of one entry from block 0 that lists no implementation: any upgrade of a proxy of ours

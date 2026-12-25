@@ -81,8 +81,20 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
         }
     }
 
-    /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.
-    pub(super) async fn snapshots(&mut self, block: &Block) {
+    /// Counts a block just applied, and says whether the periodic snapshot is to be written at it. Not in a condemned
+    /// run, and one write at a time, so that an older state never renames over a newer one: a write still running
+    /// is not waited for, the next block tries again.
+    pub(super) fn snapshot_due(&mut self) -> bool {
+        self.since_snapshot += 1;
+        self.options.snapshot_every != 0
+            && self.since_snapshot >= self.options.snapshot_every
+            && !self.condemned
+            && self.writing.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Starts the history snapshot of the sealed state as of `block`, when due, and the periodic one when `due`, which
+    /// is what [`Self::snapshot_due`] said of this block.
+    pub(super) async fn snapshots(&mut self, block: &Block, due: bool) {
         if let Some(log_dir) = &self.paths.log
             && self.options.history_every != 0
             && !self.history_stopped
@@ -112,20 +124,8 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             ));
         }
 
-        self.since_snapshot += 1;
-        if self.options.snapshot_every != 0
-            && self.since_snapshot >= self.options.snapshot_every
-            && !self.condemned
-        {
-            // One write at a time, so that an older state never renames over a newer one. A write still
-            // running is not waited for, the next block tries again.
-            if self
-                .writing
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-            {
-                return;
-            }
+        // The block's own cause condemns the run after `due` was said.
+        if due && !self.condemned {
             if let Some(write) = self.writing.take() {
                 reap(
                     write,

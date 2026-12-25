@@ -20,6 +20,7 @@ use risex_drift::Drift;
 use risex_funding::Funding;
 use risex_limits::Limits;
 use risex_risk::Risk;
+use risex_rulewatch::RuleWatch;
 use risex_stale::Stale;
 
 use crate::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
@@ -134,6 +135,14 @@ pub const DELIST: Entry = Entry {
     replay_only: false,
 };
 
+/// The rule table: one worker, which raises an alert per rule and subject while a cheap protocol rule is broken.
+pub const RULEWATCH: Entry = Entry {
+    name: <RuleWatch as Plugin<Risex>>::NAME,
+    options: |options, _| RuleWatch::from_options(Some(options)).map(drop),
+    build: |options, _| slot(RuleWatch::from_options(options)),
+    replay_only: false,
+};
+
 /// The airdrop: one worker, which averages each user's balance of a token over the replay's range and writes the
 /// Merkle tree of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
 pub const AIRDROP: Entry = Entry {
@@ -144,7 +153,9 @@ pub const AIRDROP: Entry = Entry {
 };
 
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING, LIMITS, STALE, DRIFT, DELIST, AIRDROP];
+pub const TABLE: &[Entry] = &[
+    RISK, FUNDING, LIMITS, STALE, DRIFT, DELIST, AIRDROP, RULEWATCH,
+];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -364,7 +375,8 @@ mod tests {
                 && unknown.contains("drift")
                 && unknown.contains("delist")
                 && unknown.contains("limits")
-                && unknown.contains("airdrop"),
+                && unknown.contains("airdrop")
+                && unknown.contains("rules"),
             "{unknown}"
         );
         assert!(parse("risk:").is_err());
@@ -521,6 +533,19 @@ mod tests {
         // Without its token it parses, and the build refuses it, naming the option.
         let refused = plugins(&given("airdrop"), None).err().unwrap();
         assert!(refused.to_string().contains("token"), "{refused}");
+    }
+
+    #[test]
+    fn rules_takes_no_option_and_refuses_anything_else_naming_it() {
+        assert_eq!(parse("rules"), Ok("rules".to_owned()));
+        let built = plugins(&["rules".to_owned()], None).unwrap().unwrap();
+        assert_eq!(built.hosted.len(), 1);
+        assert!(!built.hosted[0].critical());
+        let refused = parse("rules:only=account").unwrap_err();
+        assert!(
+            refused.contains("rules takes no options") && refused.contains("only=account"),
+            "{refused}"
+        );
     }
 
     /// A live run refuses a replay-only plugin by name, however it is given; a replay takes it.

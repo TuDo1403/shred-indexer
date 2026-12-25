@@ -4084,6 +4084,7 @@ dependencies = [
  "risex-import",
  "risex-index",
  "risex-layout",
+ "risex-rules",
  "risex-state",
  "risex-views",
  "serde",
@@ -4187,6 +4188,7 @@ dependencies = [
  "risex-funding",
  "risex-limits",
  "risex-risk",
+ "risex-rulewatch",
  "risex-stale",
  "risex-state",
  "risex-testkit",
@@ -4267,6 +4269,8 @@ dependencies = [
  "risex-layout",
  "risex-limits",
  "risex-risk",
+ "risex-rules",
+ "risex-rulewatch",
  "risex-stale",
  "risex-state",
  "risex-testkit",
@@ -4327,6 +4331,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-rules"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-abi",
+ "risex-state",
+ "risex-testkit",
+ "risex-views",
+]
+
+[[package]]
+name = "risex-rulewatch"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "rise-plugin",
+ "rise-source",
+ "risex-dapp",
+ "risex-rules",
+ "risex-state",
+ "risex-testkit",
+]
+
+[[package]]
 name = "risex-stale"
 version = "0.1.0"
 dependencies = [
@@ -4368,6 +4396,7 @@ dependencies = [
  "rise-source",
  "rise-store",
  "risex-risk",
+ "risex-rules",
  "risex-state",
  "risex-views",
 ]

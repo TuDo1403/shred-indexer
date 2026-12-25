@@ -236,7 +236,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         // A block that does not follow the last one applied is another fork's: nothing of it is applied or
         // logged, and the run ends whatever `on_error` says.
         let forked = block.parent_hash.filter(|parent| *parent != self.end.1);
-        let causes = if let Some(parent) = forked {
+        let mut causes = if let Some(parent) = forked {
             vec![Stopped {
                 block: block.number,
                 tx_index: 0,
@@ -250,6 +250,18 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         } else {
             self.apply(block).await
         };
+        // Decided once a block: `snapshots` writes on this answer, not on one of its own. A write in flight that ends
+        // between two answers would let a snapshot through that `drift` was not asked about.
+        let snapshot_due = forked.is_none() && self.snapshot_due();
+        if snapshot_due && let Some(cause) = self.glue.drift(self.reducer.state()) {
+            causes.push(Stopped {
+                block: block.number,
+                // No transaction's: after every one of the block, so that a transaction's cause comes first.
+                tx_index: u32::MAX,
+                tx_hash: B256::ZERO,
+                cause,
+            });
+        }
 
         // Durable before anything else can fail, and whatever `on_error` says: a replay of the log cannot see
         // a cause the dapp named or a log that does not decode, so state in history must end before the cause.
@@ -320,7 +332,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         }
 
         self.feed_full(block).await;
-        self.snapshots(block).await;
+        self.snapshots(block, snapshot_due).await;
         ControlFlow::Continue(())
     }
 

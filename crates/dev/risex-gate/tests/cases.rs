@@ -7,13 +7,13 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 use rise_feed::Step;
 use risex_gate::{
     CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, HostPass, LimitsExtract,
-    MonitorReplay, Reduce, StaleExtract,
+    MonitorReplay, Reduce, RulesExtract, StaleExtract,
 };
 use risex_risk::Verdict;
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 18);
+    assert_eq!(CASES.len(), 19);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -173,6 +173,23 @@ fn the_limits_case_sums_a_tvl_and_extracts_nothing() {
     assert_eq!(case.round(), 0);
 }
 
+/// The rules case asks about two accounts whose spot amounts the state knows, one with a pending fill and a lock, and
+/// nothing is broken: it says nothing, which is the case it is counted for.
+#[test]
+fn the_rules_case_works_out_two_accounts_spot_amounts_and_extracts_nothing() {
+    let mut case = RulesExtract::new();
+    let spot = case.state().spot().unwrap();
+    for (user, busy) in RulesExtract::USERS.into_iter().zip([true, false]) {
+        let amounts = spot.amounts(user).unwrap();
+        assert_eq!(amounts.len(), 3);
+        assert!(amounts.values().all(|of| of.available.is_positive()));
+        assert_eq!(amounts.values().any(|of| of.balance != of.stored), busy);
+        assert_eq!(amounts.values().any(|of| !of.locked.is_zero()), busy);
+    }
+    assert_eq!(case.round(), 0);
+    assert_eq!(case.round(), 0);
+}
+
 /// The host case runs the fixture through risk (a direct call) and the five other plugins (a worker thread each) and
 /// loses nothing: it ends in the state `reduce_all` ends in, with every thread whole and every frame taken.
 #[test]
@@ -296,6 +313,8 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     assert_eq!(first["drift_extract"].0, 0);
     assert_eq!(first["delist_extract"].0, 0);
     assert_eq!(first["limits_extract"].0, 0);
+    // Only the map of an account's spot amounts, one node for each of the two accounts asked about.
+    assert_eq!(first["rules_extract"].0, 2 * 1000);
     for (name, counts) in &first {
         let other = second[name];
         if stable.contains(name) {

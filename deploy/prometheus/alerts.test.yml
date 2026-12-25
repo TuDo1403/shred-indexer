@@ -1519,6 +1519,30 @@ tests:
         alertname: AccountsNegativeEquity
         exp_alerts: []
 
+  # RulesBroken: a gauge as old as the last periodic snapshot; held 1 m, and resolved at the first scrape that reads it
+  # at zero. It pages, by its own `severity` label.
+  - name: RulesBroken a broken protocol rule pages after 1 minute and resolves at the first scrape that counts none
+    interval: 1m
+    input_series:
+      # One owner breaks a rule at minutes 10 to 19.
+      - series: 'shred_indexer_rules_broken{job="shred-indexer",instance="indexer:9090"}'
+        values: '0x9 1x9 0x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RulesBroken
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: RulesBroken
+        exp_alerts:
+          - exp_labels: {severity: page, job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 19m
+        alertname: RulesBroken
+        exp_alerts:
+          - exp_labels: {severity: page, job: shred-indexer, instance: "indexer:9090"}
+      - eval_time: 20m
+        alertname: RulesBroken
+        exp_alerts: []
+
   # AccountCheckOld: the accounts check moves with each periodic snapshot (every 10 minutes); it pages when its block has
   # not moved for 30 minutes, held 5, in a process that has been up for more than 30 minutes and is neither parked nor
   # importing.

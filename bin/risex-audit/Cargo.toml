@@ -24,6 +24,7 @@ risex-index.workspace = true
 risex-layout.workspace = true
 rise-log.workspace = true
 rise-order.workspace = true
+risex-rules.workspace = true
 rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
 rise-store.workspace = true

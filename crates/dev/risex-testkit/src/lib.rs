@@ -13,6 +13,7 @@ use rise_source::{
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };
 use risex_risk::Verdict;
+use risex_rules::check_all;
 use risex_state::{ids::RestingOrderId, margin::Health, state::State};
 use risex_views::{sweep, unhealthy};
 
@@ -178,6 +179,16 @@ pub fn reference_units(state: &State, bookless: bool) -> Vec<(u32, Option<u16>, 
         .collect();
     units.sort_unstable_by_key(|&(user, market, _)| (user, market));
     units
+}
+
+/// Panics with the first broken alarm rule of `state`. A rule that is no alarm is only counted, so it never fails a
+/// test.
+#[track_caller]
+pub fn assert_rules(state: &State) {
+    let checked = check_all(state);
+    if let Some(broken) = checked.broken.iter().find(|broken| broken.rule.alarm) {
+        panic!("{} {:?}: {}", broken.rule.id, broken.owner, broken.detail);
+    }
 }
 
 #[cfg(test)]

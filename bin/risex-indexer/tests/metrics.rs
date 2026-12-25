@@ -1,4 +1,4 @@
-//! The metrics text: its names and types are an interface, so one table lists them all. The dapp's four gauges are
+//! The metrics text: its names and types are an interface, so one table lists them all. The dapp's six gauges are
 //! named by the glue (`GAUGES`) and read from there, so a name changed in the glue fails `FAMILIES` here.
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -14,7 +14,9 @@ use rise_engine::{
     metrics::render,
     status::{PluginDrops, ServiceFigures, Snapshot, Status, Ticked},
 };
-use risex_indexer::glue::{GAUGES, MARKETS, NEGATIVE_EQUITY, UNKNOWN, WITHOUT_MARK};
+use risex_indexer::glue::{
+    GAUGES, MARKETS, NEGATIVE_EQUITY, RULES_BROKEN, RULES_UNKNOWN, UNKNOWN, WITHOUT_MARK,
+};
 
 /// A status that no run has attached to yet already says which contracts the reducer implements.
 #[test]
@@ -94,6 +96,8 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_history_snapshot_failures_total", "counter"),
     ("shred_indexer_accounts_negative_equity", "gauge"),
     ("shred_indexer_accounts_unknown", "gauge"),
+    ("shred_indexer_rules_broken", "gauge"),
+    ("shred_indexer_rules_unknown", "gauge"),
     ("shred_indexer_accounts_checked_block", "gauge"),
     ("shred_indexer_importing", "gauge"),
     ("shred_indexer_parked", "gauge"),
@@ -204,6 +208,8 @@ fn every_metric_is_listed_with_its_type() {
         audit: vec![
             (NEGATIVE_EQUITY.0, NEGATIVE_EQUITY.1, 1),
             (UNKNOWN.0, UNKNOWN.1, 2),
+            (RULES_BROKEN.0, RULES_BROKEN.1, 3),
+            (RULES_UNKNOWN.0, RULES_UNKNOWN.1, 4),
         ],
         service: with_both(),
         ..Snapshot::default()
@@ -216,7 +222,7 @@ fn every_metric_is_listed_with_its_type() {
     assert_eq!(got, want);
 }
 
-/// The dapp's four gauges are named by the dapp before any value of them exists: a scrape before the first tick and
+/// The dapp's six gauges are named by the dapp before any value of them exists: a scrape before the first tick and
 /// the first audit shows each at 0, and a value, once there is one, replaces it and is not shown twice.
 #[test]
 fn a_snapshot_of_zeros_renders_every_metric() {

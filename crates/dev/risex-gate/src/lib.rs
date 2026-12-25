@@ -1,4 +1,4 @@
-//! The eighteen cases of the speed gate (`DESIGN.md`).
+//! The nineteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on the calling thread but case 18's, which runs six workers
 //! (risk's a direct call, five on threads) and a consumer thread for each plugin (the instruction count leaves the
@@ -34,7 +34,7 @@ use risex_views::{sweep, unhealthy};
 
 pub use count::{Counting, counts};
 pub use extract::{
-    DelistExtract, DriftExtract, Extract, FundingExtract, LimitsExtract, StaleExtract,
+    DelistExtract, DriftExtract, Extract, FundingExtract, LimitsExtract, RulesExtract, StaleExtract,
 };
 pub use host::HostPass;
 
@@ -415,7 +415,7 @@ fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's eighteen cases, in the order of the gate's tables.
+/// The gate's nineteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -560,6 +560,11 @@ pub const CASES: &[Case] = &[
         name: "host_shred",
         setup: || Box::new(HostPass::new()),
         run: |data| downcast::<HostPass>(data).run(),
+    },
+    Case {
+        name: "rules_extract",
+        setup: || Box::new(RulesExtract::new()),
+        run: |data| downcast::<RulesExtract>(data).run(),
     },
 ];
 

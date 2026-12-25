@@ -12,7 +12,7 @@ pub use account::{
     AccountRecord, AccountView, LegInput, LegRecord, MarketLeg, Unknown, account_record,
     account_view, active_users, gather, join_row, spot_amounts, stored, view_of,
 };
-pub use market::{MarketView, market_view, size_until_price};
+pub use market::{MarketView, best_ticks, market_view, size_until_price};
 pub use row::{MarketRow, MarketShape, market_row, market_shape};
 pub use sweep::{sweep, unhealthy};
 

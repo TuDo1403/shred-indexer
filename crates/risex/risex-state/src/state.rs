@@ -9,6 +9,7 @@ use crate::{
     position::Position,
     reduce::Inexact,
     shared::Shared,
+    spot::Spot,
     touched::{Collected, Report, Touched},
 };
 use alloy::primitives::{Address, I256, U256};
@@ -35,6 +36,10 @@ pub struct Contracts {
     pub oracle: Address,
     /// Stork, a third-party contract: emits `ValueUpdate`.
     pub stork: Address,
+    /// Emits the spot fill hooks and market-config events.
+    pub spot_manager: Address,
+    /// The ledger of spot balances: emits `BalanceUpdated`, spot deposits and withdrawals.
+    pub token_manager: Address,
 }
 
 /// One perps market: the config the formulas read, and its running totals.
@@ -96,13 +101,16 @@ pub struct FeeTier {
     pub taker: CustomFee,
 }
 
-/// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding.
+/// Settled state. Mutated only through [`State::apply`] and the setters used for seeding.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct State {
     /// What the registry, the balances, the oracle and the touched report are, for every protocol's part.
     pub(crate) shared: Shared,
     /// What the perps protocol holds.
     pub(crate) perps: Perps,
+    /// What the spot protocol holds; `None` = this state does not follow spot. Only an import seeds it: a balance
+    /// before the first event followed is in no event, so a replay cannot start following on its own.
+    pub(crate) spot: Option<Spot>,
 }
 
 impl State {
@@ -111,7 +119,18 @@ impl State {
         Self {
             shared: Shared::new(contracts),
             perps: Perps::default(),
+            spot: None,
         }
+    }
+
+    /// The spot part, or `None` for a state that does not follow spot: its spot events are ignored.
+    pub const fn spot(&self) -> Option<&Spot> {
+        self.spot.as_ref()
+    }
+
+    /// Seeds the spot part, read from storage.
+    pub fn set_spot(&mut self, spot: Option<Spot>) {
+        self.spot = spot;
     }
 
     /// The contracts this state reduces events of.
@@ -165,6 +184,7 @@ impl State {
         out.users.clear();
         out.markets.clear();
         out.oracle = false;
+        out.spot.clear();
         std::mem::swap(&mut self.shared.touch.lists.touched, out);
     }
 

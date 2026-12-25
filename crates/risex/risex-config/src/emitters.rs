@@ -19,6 +19,8 @@ struct File {
     tokens: HashMap<Address, u8>,
     #[serde(default)]
     token_balances: HashMap<Address, u64>,
+    #[serde(default)]
+    spot_tokens: HashMap<Address, u8>,
 }
 
 /// The text of the file at `path`.
@@ -50,6 +52,8 @@ pub struct Emitters {
     tokens: HashMap<Address, u8>,
     /// The `[token_balances]` of the file: the slot of each token's mapping of balances.
     balance_slots: HashMap<Address, u64>,
+    /// The `[spot_tokens]` of the file: the decimals of each token the spot ledger lists. Not emitters.
+    spot_tokens: HashMap<Address, u8>,
 }
 
 impl Emitters {
@@ -82,6 +86,7 @@ impl Emitters {
             names,
             tokens: file.tokens,
             balance_slots: file.token_balances,
+            spot_tokens: file.spot_tokens,
         })
     }
 
@@ -106,8 +111,8 @@ impl Emitters {
             .map(|(address, _)| *address)
     }
 
-    /// The nine contracts the reducer listens to, by their names in the config: a config that lacks one is an
-    /// error naming it. [`Self::fits`] keeps its own list of the nine names for its messages, tied to this one by
+    /// The eleven contracts the reducer listens to, by their names in the config: a config that lacks one is an
+    /// error naming it. [`Self::fits`] keeps its own list of the eleven names for its messages, tied to this one by
     /// the test `a_state_imported_under_a_config_fits_it`.
     pub fn contracts(&self) -> Result<Contracts, ConfigError> {
         let address =
@@ -122,10 +127,12 @@ impl Emitters {
             account_registry: address("account_registry")?,
             oracle: address("oracle")?,
             stork: address("stork")?,
+            spot_manager: address("spot_manager")?,
+            token_manager: address("token_manager")?,
         })
     }
 
-    /// Whether `state` was imported under this config, or each way it was not. The reducer acts on the nine
+    /// Whether `state` was imported under this config, or each way it was not. The reducer acts on the eleven
     /// contracts and the collateral tokens its state holds, and the stop rule, the node and the log act on these:
     /// a state whose contracts or tokens differ runs on the old ones with no cause (a contract that moved), or
     /// stops at the first event of the difference (a token listed since). Only an import seeds either, from
@@ -143,6 +150,8 @@ impl Emitters {
             account_registry,
             oracle,
             stork,
+            spot_manager,
+            token_manager,
         } = state.contracts();
         let named = [
             ("perps_manager", perps_manager),
@@ -154,6 +163,8 @@ impl Emitters {
             ("account_registry", account_registry),
             ("oracle", oracle),
             ("stork", stork),
+            ("spot_manager", spot_manager),
+            ("token_manager", token_manager),
         ];
         for (name, held) in named {
             match self.address(name) {
@@ -212,6 +223,11 @@ impl Emitters {
     /// Each collateral token of `[tokens]` with its ERC-20 decimals: no event carries them.
     pub fn token_decimals(&self) -> HashMap<Address, u8> {
         self.tokens.clone()
+    }
+
+    /// Each token of `[spot_tokens]` with its ERC-20 decimals: a spot deposit names an amount in the token's units.
+    pub fn spot_token_decimals(&self) -> HashMap<Address, u8> {
+        self.spot_tokens.clone()
     }
 
     /// The slot of the balance mapping of each token of `[tokens]` that the config gives one.

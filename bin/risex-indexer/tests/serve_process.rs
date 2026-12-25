@@ -343,6 +343,8 @@ fn indexed_log(dir: &std::path::Path) {
         account_registry: Address::repeat_byte(6),
         oracle: Address::repeat_byte(7),
         stork: Address::repeat_byte(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.register(ALICE, 9);
     let snap = dir.join("start.snap");

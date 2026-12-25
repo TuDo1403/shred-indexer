@@ -1,4 +1,4 @@
-//! Whether a state was imported under a config: the nine contracts it acts on and the collateral tokens it follows.
+//! Whether a state was imported under a config: the eleven contracts it acts on and the collateral tokens it follows.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::fmt::Write;
@@ -7,7 +7,7 @@ use alloy::primitives::Address;
 use risex_config::Emitters;
 use risex_state::state::State;
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 11] = [
     "perps_manager",
     "orders_manager",
     "collateral_manager",
@@ -17,11 +17,13 @@ const NAMES: [&str; 9] = [
     "account_registry",
     "oracle",
     "stork",
+    "spot_manager",
+    "token_manager",
 ];
 const USDC: Address = Address::repeat_byte(0x70);
 const DAI: Address = Address::repeat_byte(0x71);
 
-/// A config of the nine contracts at the addresses 1 to 9 in order, `moved` putting the one of that name elsewhere,
+/// A config of the eleven contracts at the addresses 1 to 11 in order, `moved` putting the one of that name elsewhere,
 /// and of `tokens` with their decimals.
 fn config(moved: Option<(&str, Address)>, tokens: &[(Address, u8)]) -> Emitters {
     let mut text = String::from("chain_id = 4153\n[emitters]\n");
@@ -39,7 +41,7 @@ fn config(moved: Option<(&str, Address)>, tokens: &[(Address, u8)]) -> Emitters 
     Emitters::parse(&text).unwrap()
 }
 
-/// The state an import under `config` seeds: its nine contracts and exactly its tokens.
+/// The state an import under `config` seeds: its eleven contracts and exactly its tokens.
 fn imported(config: &Emitters) -> State {
     let mut state = State::new(config.contracts().unwrap());
     for (token, decimals) in config.token_decimals() {

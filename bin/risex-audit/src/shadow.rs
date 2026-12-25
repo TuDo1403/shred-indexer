@@ -81,7 +81,7 @@ pub struct ShadowArgs {
     /// the transactions that have a log of a tracked contract, so `txs` in the report counts those.
     #[arg(long)]
     pub log: Option<PathBuf>,
-    /// Config file naming the emitters. Without it only the snapshot's nine contracts count when a log does
+    /// Config file naming the emitters. Without it only the snapshot's eleven contracts count when a log does
     /// not decode; with it a named emitter that is not a token counts too, as in the live run.
     #[arg(long)]
     pub config: Option<PathBuf>,

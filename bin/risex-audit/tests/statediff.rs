@@ -28,6 +28,8 @@ fn state() -> State {
         account_registry: contract(6),
         oracle: contract(7),
         stork: contract(8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     state.set_market(
         1,

@@ -42,6 +42,8 @@ const C: Contracts = Contracts {
     account_registry: Address::repeat_byte(0xa6),
     oracle: Address::repeat_byte(0xa7),
     stork: Address::repeat_byte(0xa8),
+    spot_manager: Address::repeat_byte(0x5a),
+    token_manager: Address::repeat_byte(0x5b),
 };
 const TOKEN: Address = Address::repeat_byte(0x70);
 const RELAYER: Address = Address::repeat_byte(0x4e);

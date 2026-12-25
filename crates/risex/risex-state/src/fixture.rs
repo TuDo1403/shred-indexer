@@ -6,7 +6,7 @@
 //!
 //! The hash containers hold one entry each, which is enough to give every field a value of its own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::HashMap;
 
@@ -22,6 +22,7 @@ use crate::{
     position::{MarginMode, Position},
     reduce::Inexact,
     shared::Shared,
+    spot::{Spot, SpotMarket, Take},
     state::{Contracts, CustomFee, FeeTier, Funding, Market, State},
     taker::TakenLevel,
 };
@@ -116,6 +117,8 @@ pub fn sample() -> State {
                 account_registry: Address::repeat_byte(6),
                 oracle: Address::repeat_byte(7),
                 stork: Address::repeat_byte(8),
+                spot_manager: Address::repeat_byte(0x5a),
+                token_manager: Address::repeat_byte(0x5b),
             },
             oracle,
             now: 1_700_000_123,
@@ -184,7 +187,7 @@ pub fn sample() -> State {
             market_fee_tiers: HashMap::from_iter([(market, tier(35, -45))]),
             default_maker_fee: -20,
             default_taker_fee: 450,
-            books: HashMap::from_iter([(market, book)]),
+            books: HashMap::from_iter([(market, book.clone())]),
             inexact: vec![(market, user, Inexact::RestingGap)],
             gaps,
             isolated_unknown: BTreeSet::from([(4, 12)]),
@@ -224,5 +227,25 @@ pub fn sample() -> State {
                 margin: 40,
             }],
         },
+        spot: Some(Spot {
+            markets: BTreeMap::from([(
+                0x8001,
+                SpotMarket {
+                    base: Address::repeat_byte(0x72),
+                    quote: token,
+                },
+            )]),
+            books: BTreeMap::from([(0x8001, book)]),
+            tokens: BTreeMap::from([(token, 6)]),
+            balances: HashMap::from_iter([((token, user), I256::unchecked_from(45))]),
+            fees: BTreeMap::from([(token, U256::from(46))]),
+            takes: vec![Take {
+                market: 0x8002,
+                user: 21,
+                side: Side::Sell,
+                steps: 47,
+                segments: vec![(501, 48)],
+            }],
+        }),
     }
 }

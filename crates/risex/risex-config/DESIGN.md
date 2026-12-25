@@ -28,16 +28,16 @@ Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `
 - **The shipped files agree with the reducer**: the `reducer = true` entries are labelled
   `risex_state::REDUCED_TAGS`, the first from block 26,616,862, and the newest is `CONTRACTS_TAG`; the live
   writer's `Meta` is the chain id, the newest tag and the emitters' addresses; `config/mainnet.toml` names all
-  nine contracts `contracts()` asks for, tracks the limit keeper and USDC.e, and gives every token a balance
+  eleven contracts `contracts()` asks for, tracks the limit keeper and USDC.e, and gives every token a balance
   slot (`tests/versions.rs`).
 
 ## Decisions and limits
 
-- **`contracts()` is the lookup by name the callers share**, and a config missing one of the nine (`perps_manager`,
+- **`contracts()` is the lookup by name the callers share**, and a config missing one of the eleven (`perps_manager`,
   `orders_manager`, `collateral_manager`, `collateral_limit_keeper`, `fee_manager`, `funding`, `account_registry`,
   `oracle`, `stork`) is `MissingEmitter` naming it. The other names in the file (`authorization`, `router`,
   `fallback_oracle`, `usdc_e`) are tracked by address only, so a misspelt one is not an error here. `fits` keeps its own
-  list of the nine names, for its messages, tied by `a_state_imported_under_a_config_fits_it`.
+  list of the eleven names, for its messages, tied by `a_state_imported_under_a_config_fits_it`.
 - **The map is keyed by address; lookup by name is a scan.** The per-log lookup is by address.
 - **A boundary exists only where the tracked list changes or a reducer could exist**, because the event log
   stores raw logs. The shipped file has four entries (`pre-v0.1.30`, `v0.1.30`, `v0.1.31`, `v0.1.32`), not one per

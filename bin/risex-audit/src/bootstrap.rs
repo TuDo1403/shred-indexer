@@ -139,6 +139,8 @@ mod tests {
             account_registry: c(6),
             oracle: c(7),
             stork: c(8),
+            spot_manager: Address::repeat_byte(0x5a),
+            token_manager: Address::repeat_byte(0x5b),
         });
         let dir = tempfile::tempdir()?;
         let out = dir.path().join("out.snap");

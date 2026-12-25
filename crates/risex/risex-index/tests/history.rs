@@ -609,6 +609,8 @@ mod synthetic {
             account_registry: address!("00000000000000000000000000000000000000a6"),
             oracle: address!("00000000000000000000000000000000000000a7"),
             stork: address!("00000000000000000000000000000000000000a8"),
+            spot_manager: Address::repeat_byte(0x5a),
+            token_manager: Address::repeat_byte(0x5b),
         });
         s.set_market(
             M,

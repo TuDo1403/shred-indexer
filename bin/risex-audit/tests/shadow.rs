@@ -183,7 +183,7 @@ async fn shadow_counts_the_logs_of_every_named_emitter_but_a_token() {
     assert_eq!(report.undecodable, 1);
 }
 
-/// Without `--config` the snapshot's nine contracts are the rule: a malformed log of one counts, a router's
+/// Without `--config` the snapshot's eleven contracts are the rule: a malformed log of one counts, a router's
 /// (which the reducer applies nothing of) does not.
 #[tokio::test]
 async fn shadow_without_a_config_counts_the_nine_contracts() {

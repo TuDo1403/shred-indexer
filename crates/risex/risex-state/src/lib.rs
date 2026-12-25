@@ -1,4 +1,4 @@
-//! Settled RISEx perps state rebuilt from events, bit for bit as contracts v0.1.30 to v0.1.32 store it.
+//! Settled RISEx state, perps and spot, rebuilt from events, bit for bit as contracts v0.1.30 to v0.1.32 store it.
 //!
 //! Pure: no I/O, no clocks, no floats. Every formula follows
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
@@ -17,6 +17,7 @@ mod perps;
 pub mod reduce;
 mod shared;
 pub mod sol;
+pub mod spot;
 pub mod state;
 pub mod touched;
 mod wire;
@@ -30,7 +31,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Bumped by hand whenever the encoding or the meaning of [`state::State`] changes. A snapshot records it
 /// beside the crate's version, which alone would not change between two commits; a test of this crate
 /// (`tests/snapshot.rs`) pins the encoding of a fixed state to it.
-pub const STATE_REVISION: u32 = 7;
+pub const STATE_REVISION: u32 = 8;
 
 /// The contracts tag the reducer implements: the newest of [`REDUCED_TAGS`].
 pub const CONTRACTS_TAG: &str = "v0.1.32";
@@ -43,6 +44,12 @@ pub const REDUCED_TAGS: [&str; 3] = ["v0.1.30", "v0.1.31", "v0.1.32"];
 /// Whether contracts `label` settle the closed slice of a voluntary partial reduce of an Isolated position: every
 /// release since v0.1.32. What an import seeds [`state::State::set_isolated_release`] with.
 pub fn releases_isolated(label: &str) -> bool {
+    !["v0.1.30", "v0.1.31"].contains(&label)
+}
+
+/// Whether an import at contracts `label` seeds spot ([`state::State::set_spot`]): every release since v0.1.32, the
+/// first whose spot storage and events were checked against this reducer.
+pub fn follows_spot(label: &str) -> bool {
     !["v0.1.30", "v0.1.31"].contains(&label)
 }
 

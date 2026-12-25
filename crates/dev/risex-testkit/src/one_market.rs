@@ -73,6 +73,8 @@ pub fn state() -> State {
         account_registry: Address::ZERO,
         oracle: Address::ZERO,
         stork: Address::ZERO,
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     add_market(&mut s, M);
     s.set_token_decimals(USDC, 6);

@@ -201,13 +201,44 @@ fn newest_is_the_last_entry() {
 }
 
 #[test]
-fn the_mainnet_config_names_all_nine_contracts() {
+fn the_mainnet_config_names_all_eleven_contracts() {
     let contracts = emitters().contracts().unwrap();
     assert_eq!(
         Some(contracts.perps_manager),
         emitters().address("perps_manager")
     );
     assert_eq!(Some(contracts.stork), emitters().address("stork"));
+}
+
+/// Spot is tracked from the first reducer entry on: both proxies are contracts of ours, so each entry lists the
+/// implementation they ran, and every token the spot ledger lists has its decimals.
+#[test]
+fn the_mainnet_config_tracks_spot() {
+    let emitters = emitters();
+    let contracts = emitters.contracts().unwrap();
+    let versions = mainnet();
+    for (name, proxy) in [
+        ("spot_manager", contracts.spot_manager),
+        ("token_manager", contracts.token_manager),
+    ] {
+        assert_eq!(emitters.ours(&proxy), Some(name));
+        for entry in versions.iter().filter(|entry| entry.reducer) {
+            assert!(entry.tracked.contains(&proxy), "{}", entry.contracts);
+            assert_eq!(entry.implementations[name].len(), 1, "{}", entry.contracts);
+        }
+    }
+    let mut decimals: Vec<u8> = emitters.spot_token_decimals().into_values().collect();
+    decimals.sort_unstable();
+    assert_eq!(decimals, [6, 6, 18]);
+    // A spot token is not collateral: only USDC.e is both.
+    let shared = emitters.spot_token_decimals();
+    assert_eq!(
+        shared
+            .keys()
+            .filter(|token| emitters.is_token(token))
+            .count(),
+        1
+    );
 }
 
 #[test]

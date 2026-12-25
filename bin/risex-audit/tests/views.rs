@@ -285,6 +285,8 @@ fn registered_account_the_state_holds_nothing_for_is_still_compared() {
         account_registry: zero,
         oracle: zero,
         stork: zero,
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     let usdc = Address::repeat_byte(0xc0);
     s.set_token_decimals(usdc, 6);
@@ -404,6 +406,8 @@ async fn a_snapshot_of_another_config_is_an_error_naming_the_difference() {
         account_registry: contract(7),
         oracle: contract(8),
         stork: contract(9),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     let snapshot = dir.path().join("in.snap");
     rise_store::write(
@@ -450,6 +454,8 @@ async fn an_out_that_cannot_be_made_is_refused_before_the_chain_is_asked() {
         "account_registry",
         "oracle",
         "stork",
+        "spot_manager",
+        "token_manager",
     ];
     let emitters: String = names
         .iter()
@@ -468,6 +474,8 @@ async fn an_out_that_cannot_be_made_is_refused_before_the_chain_is_asked() {
         account_registry: contract(7),
         oracle: contract(8),
         stork: contract(9),
+        spot_manager: contract(10),
+        token_manager: contract(11),
     });
     state.register(Address::repeat_byte(0xaa), 9);
     let snapshot = dir.path().join("in.snap");

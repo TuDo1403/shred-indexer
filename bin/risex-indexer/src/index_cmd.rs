@@ -193,6 +193,8 @@ mod tests {
             account_registry: contract(7),
             oracle: contract(8),
             stork: contract(9),
+            spot_manager: contract(0x5a),
+            token_manager: contract(0x5b),
         });
         let newest = rise_history::anchor_path(log.path(), 105);
         let (reducer, hash) = (

@@ -19,6 +19,8 @@ pub struct Touched {
     pub markets: Vec<u16>,
     /// The block's time moved, or the oracle was written as a whole.
     pub oracle: bool,
+    /// Users with a spot balance or spot order changed. May repeat. Apart from `users`: no margin reads spot.
+    pub spot: Vec<u32>,
 }
 
 /// What a state collects while it reports: the lists of [`Touched`], and the feeds that feed events named. A

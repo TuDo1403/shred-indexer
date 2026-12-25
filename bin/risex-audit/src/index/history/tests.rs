@@ -110,6 +110,8 @@ fn empty_state() -> State {
         account_registry: REGISTRY,
         oracle: contract(8),
         stork: contract(9),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     })
 }
 

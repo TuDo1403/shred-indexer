@@ -78,6 +78,8 @@ fn snapshot(path: &Path, at: u64, accounts: &[(Address, u32)]) {
         account_registry: addr(0xa6),
         oracle: addr(0xa7),
         stork: addr(0xa8),
+        spot_manager: Address::repeat_byte(0x5a),
+        token_manager: Address::repeat_byte(0x5b),
     });
     for &(a, user) in accounts {
         state.register(a, user);

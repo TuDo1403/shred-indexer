@@ -340,6 +340,36 @@ fn a_full_set_names_everything_broken_and_a_fresh_worker_raises_it() {
     assert_eq!(full_output(&run.worker), expected);
 }
 
+/// A table whose only account rule asked is about spot: a full set does not ask it of an account in perps alone.
+#[test]
+fn a_full_set_asks_no_account_of_a_level_without_a_wanted_rule() {
+    const SPOT: &[Rule] = &[
+        row(
+            "spot",
+            Level::SpotAccount,
+            Kind::Protocol,
+            Cost::Cheap,
+            |_, _| broken(),
+        ),
+        Rule {
+            alarm: false,
+            ..row(
+                "quiet",
+                Level::Account,
+                Kind::Protocol,
+                Cost::Cheap,
+                |_, _| broken(),
+            )
+        },
+    ];
+    let mut s = state();
+    set(&mut s, 5, 1);
+    let mut plugin = RuleWatch::new(SPOT);
+    let mut records = Vec::new();
+    Plugin::<Risex>::full(&mut plugin, &s, &Keys::all(), &mut records);
+    assert_eq!(records, []);
+}
+
 #[test]
 fn nothing_is_said_during_a_doubt_and_the_change_is_said_when_it_ends() {
     let mut s = state();

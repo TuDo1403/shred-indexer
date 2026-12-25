@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
-use risex_rules::{Kind, Level, Owner, RULES, Rule, Verdict, check_cheap, owners};
+use risex_rules::{Cost, Kind, Level, Owner, RULES, Rule, Verdict, check_cheap, owners};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::RuleWorker;
@@ -36,6 +36,11 @@ const fn account(owner: Owner) -> Option<u32> {
     }
 }
 
+/// The cheap rules the plugin asks.
+fn wanted(rule: &Rule) -> bool {
+    rule.alarm && rule.kind == Kind::Protocol
+}
+
 impl RuleWatch {
     /// The plugin over `rules`, of which it asks the cheap protocol ones that are alarms.
     pub const fn new(rules: &'static [Rule]) -> Self {
@@ -66,7 +71,6 @@ impl RuleWatch {
         noted.extend(held.iter().filter_map(|&(_, owner)| account(owner)));
         noted.sort_unstable();
         noted.dedup();
-        let wanted = |rule: &Rule| rule.alarm && rule.kind == Kind::Protocol;
         check_cheap(rules, wanted, s, noted, &mut |rule, owner, verdict| {
             let broken = match verdict {
                 Verdict::Broken(_) => true,
@@ -111,13 +115,17 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for RuleWatch {
         self.ask(s, |record| out.push(record));
     }
 
-    // The same questions as a flush, about every account. A pair held broken stays while the answer is `Unknown`, so a
-    // worker that is rebuilt does not lose its page.
+    // The same questions as a flush, about every account of a level that has one. A pair held broken stays while the
+    // answer is `Unknown`, so a worker that is rebuilt does not lose its page.
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<RuleRecord>) {
         for level in [Level::Account, Level::SpotAccount] {
-            self.noted
-                .extend(owners(s, level).into_iter().filter_map(account));
+            let asked = |rule: &Rule| rule.level == level && rule.cost == Cost::Cheap;
+            if self.rules.iter().any(|rule| asked(rule) && wanted(rule)) {
+                self.noted
+                    .extend(owners(s, level).into_iter().filter_map(account));
+            }
         }
+        // Relies on the plugin having one worker, the one rebuilt: the changes dropped here are news to any other.
         self.ask(s, |_| {});
         out.extend(self.broken.iter().map(|&(rule, owner)| RuleRecord {
             rule,

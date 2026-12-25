@@ -57,7 +57,7 @@ Pure, as `risex-views` is: no I/O, clock or thread. It depends on `risex-state` 
 ```rust
 pub enum Owner { Account(u32), Book(Venue, u16), Market(u16), Pool(Address), Global }
 pub enum Venue { Perps, Spot }
-pub enum Level { Account, Book, Market, Pool, Global }   // which owners a rule is asked about
+pub enum Level { Account, SpotAccount, Book, Market, Pool, Global }   // which owners a rule is asked about
 
 /// Protocol: the contracts' own rule. Mirror: our derived values agree with each other.
 pub enum Kind { Protocol, Mirror }

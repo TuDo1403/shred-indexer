@@ -68,7 +68,7 @@ pub enum Venue { Perps, Spot }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Owner { Account(u32), Book(Venue, u16), Market(u16), Pool(Address), Global }
 impl Owner { pub fn subject(&self) -> u64 }      // the account or market id, 0 for Pool and Global
-#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Level { Account, Book, Market, Pool, Global }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Level { Account, SpotAccount, Book, Market, Pool, Global }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind { Protocol, Mirror }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cost { Cheap, Full }
 #[derive(Clone, Debug, PartialEq, Eq)] pub enum Verdict { Holds, Broken(String), Unknown }
@@ -85,7 +85,7 @@ pub fn check_cheap(rules: &'static [Rule], wanted: fn(&Rule) -> bool, state: &St
                    each: &mut dyn FnMut(&'static Rule, Owner, Verdict));
 ```
 
-`owners`: `Account` is `active_users(state)` and `Spot::users()`; `Market` is `state.markets()`; `Book` is `(Perps, id)` of
+`owners`: `Account` is `active_users(state)`; `SpotAccount` is `Spot::users()`; `Market` is `state.markets()`; `Book` is `(Perps, id)` of
 `state.books()` and `(Spot, id)` of each spot market that has a book; `Pool` is `state.manager_tokens()`; `Global` is one.
 
 The row: `account.equity_not_negative` (`alert: "account_equity_not_negative"`, Account, Protocol, Cheap). It is
@@ -119,7 +119,7 @@ The row: `account.equity_not_negative` (`alert: "account_equity_not_negative"`, 
 - [ ] **Step 3: Implement** the crate. `check_all_with` computes `owners` once per level. Above the Account loop put
   `// shortcut: each account rule builds its own view, share one view per account when the table has many account rows`.
 - [ ] **Step 4: Run** `cargo nextest run -p risex-rules`. Expected: 9 passed.
-- [ ] **Step 5: Write `DESIGN.md`** (what a rule is, the five levels, the two kinds, the two costs, that a rule never guesses).
+- [ ] **Step 5: Write `DESIGN.md`** (what a rule is, the levels, the two kinds, the two costs, that a rule never guesses).
 - [ ] **Step 6: Commit** `feat(rules): a table of state rules by owner, with the account equity rule`.
 
 ### Task 2: The other first rows
@@ -135,7 +135,7 @@ The row: `account.equity_not_negative` (`alert: "account_equity_not_negative"`, 
 
 | id | Level, Kind, Cost | Holds when |
 |---|---|---|
-| `account.spot_not_negative` | Account, Protocol, Cheap | every token's `stored` and `available` of `Spot::amounts(user)` is at least 0. No spot: `Holds`. `amounts` fails: `Unknown` |
+| `account.spot_not_negative` | SpotAccount, Protocol, Cheap | every token's `stored` and `available` of `Spot::amounts(user)` is at least 0. No spot: `Holds`. `amounts` fails: `Unknown` |
 | `book.perps.bid_below_ask`, `book.spot.bid_below_ask` | Book, Protocol, Full | `best_ticks` gives bid < ask, or a side is empty |
 | `book.perps.totals_match_scratch`, `book.spot.totals_match_scratch` | Book, Mirror, Full | for each user with an order: `resting_totals(user)`, when built, equals `resting_totals_from_scratch(user)`, and `projected_chunks(user)` equals the from-scratch chunks, compared as `risex-state/tests/order_totals.rs` and `pending_view.rs` do |
 | `market.open_interest_is_positions` | Market, Protocol, Full | `Market::open_interest` equals the sum of `size.unsigned_abs()` over `state.positions()` of that market |
@@ -336,7 +336,7 @@ Behaviour, on the pattern of `crates/plugins/risex-stale`:
 - `note` pushes `Touched::users` and `Touched::spot`. `extract` sorts and dedups them, calls `check_cheap` wanting
   alarm rules of `Kind::Protocol`, and holds the set of broken `(rule, owner)`: `Broken` not in the set is a record `broken: true`,
   `Holds` in the set a record `broken: false`, `Unknown` nothing. Its buffers are taken and put back to keep capacity.
-- `full` clears what was noted and the set, asks every account of `owners` and every other owner, and emits a record
+- `full` clears what was noted and the set, asks every account of `owners` (both account levels) and every other owner, and emits a record
   per broken pair. `route` is `Route::All`. `rolled_back` is the default.
 - The worker holds the broken pairs and, per `(rule, Owner::subject)`, how many of them there are. A key going from 0
   raises `Alert { name: rule.alert, subject, active: true, severity: Severity::Page, value: 1 }`; back to 0 clears it.
